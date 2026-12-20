@@ -1,5 +1,6 @@
 # 项目协作要求
 
+- 所有修改直接提交到 `main`，不创建其他分支或 Pull Request。
 - 每次交付代码修改时递增版本，并同步应用显示、NACP 元数据、HTTP User-Agent、Actions 产物名称和文档。
 - 使用 GitHub Actions 编译 Switch 产物。用户从 GitHub 下载验证，不以本地 NRO 作为交付。
 - 推送后检查对应提交的 Actions，等待完成，报告真实结果及下载页面。失败时修复后重试，不把排队或运行中当作通过。
