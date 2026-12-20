@@ -1,5 +1,6 @@
 #include <switch.h>
 #include "ui.hpp"
+#include "browser.hpp"
 #include <stdexcept>
 #include <ntream/http.hpp>
 #include <ntream/search.hpp>
@@ -14,7 +15,7 @@
 
 namespace {
 using namespace ntream;
-constexpr const char* Version = "0.0.8";
+constexpr const char* Version = "0.0.9";
 std::string readFile(const std::string& path, std::size_t limit) {
     std::ifstream file(path, std::ios::binary);
     if (!file) throw std::runtime_error("Cannot open configuration/resource file");
@@ -58,20 +59,14 @@ void fetch(void* opaque) {
     }
     job.done.store(true, std::memory_order_release);
 }
-std::string shortText(const std::string& text, std::size_t limit = 90) {
-    if (text.size() <= limit) return text;
-    // Cut on a UTF-8 boundary, so rendering never receives a partial character.
-    auto end = limit;
-    while (end && (static_cast<unsigned char>(text[end]) & 0xc0) == 0x80) --end;
-    return text.substr(0, end) + "...";
-}
+
 }
 int main() {
     SearchUi ui;
     if (!ui.initialize()) {
         ui.close();
         consoleInit(nullptr);
-        std::printf("Ntream v0.0.8: graphics/shared font initialization failed. Press + to exit.\n");
+        std::printf("Ntream v0.0.9: graphics/shared font initialization failed. Press + to exit.\n");
         padConfigureInput(1, HidNpadStyleSet_NpadStandard);
         PadState fallbackPad;
         padInitializeDefault(&fallbackPad);
@@ -95,7 +90,9 @@ int main() {
     std::vector<GameResult> games;
     BrowseMode mode = BrowseMode::Latest;
     std::string query, message;
-    std::size_t selected = 0, page = 1;
+    std::size_t selected = 0, page = 1, detailSource = 0;
+    std::string capturedShare;
+    bool sharePanel = false;
     bool demo = false, detail = false, dirty = true, configurationReady = false;
     try {
         std::ifstream local("sdmc:/switch/Ntream/sources.json");
@@ -109,13 +106,26 @@ int main() {
         return std::any_of(jobs.begin(), jobs.end(), [](const auto& job) { return !job->collected; });
     };
     auto recompute = [&] {
+        std::string previousSource, previousUrl;
+        if (selected < games.size() && !games[selected].listings.empty()) {
+            previousSource = games[selected].listings.front().sourceId;
+            previousUrl = games[selected].listings.front().pageUrl;
+        }
         games = aggregateGames(loaded, mode, query);
+        const auto previous = std::find_if(games.begin(), games.end(), [&](const auto& game) {
+            return std::any_of(game.listings.begin(), game.listings.end(), [&](const auto& listing) {
+                return listing.sourceId == previousSource && listing.pageUrl == previousUrl;
+            });
+        });
+        if (previous != games.end()) selected = static_cast<std::size_t>(previous - games.begin());
         if (selected >= games.size()) selected = games.empty() ? 0 : games.size() - 1;
+        if (games.empty()) { detail = false; detailSource = 0; }
+        else if (detailSource >= games[selected].listings.size()) detailSource = 0;
         dirty = true;
     };
     auto load = [&] {
         if (busy()) return;
-        loaded.clear(); jobs.clear(); games.clear(); selected = 0; detail = false;
+        loaded.clear(); jobs.clear(); games.clear(); selected = 0; detail = false; detailSource = 0; sharePanel = false;
         if (demo) {
             try {
                 for (const auto& id : {std::string("a"), std::string("b")}) {
@@ -151,6 +161,15 @@ int main() {
         }
         recompute();
     };
+    auto openPage = [&](const std::string& url) {
+        // Every network worker is joined before launching the applet.
+        if (busy()) { message = "来源仍在加载，请结束后重试网页入口"; dirty = true; return; }
+        const auto result = browseForShare(url);
+        message = result.message;
+        sharePanel = !result.shareUrl.empty();
+        if (sharePanel) capturedShare = result.shareUrl;
+        dirty = true;
+    };
     load();
     while (appletMainLoop()) {
         for (auto& job : jobs) {
@@ -171,15 +190,17 @@ int main() {
         padUpdate(&pad);
         const auto buttons = padGetButtonsDown(&pad);
         if (buttons & HidNpadButton_Plus) break;
-        if (buttons & HidNpadButton_B) { detail = false; dirty = true; }
-        if (!busy()) {
+        if (buttons & HidNpadButton_B) { sharePanel = false; detail = false; dirty = true; }
+        if (buttons & HidNpadButton_ZL) openPage("https://www.gamer520.com/");
+        else if (buttons & HidNpadButton_ZR) openPage("https://www.switch618.com/");
+        if (!busy() && !sharePanel) {
             bool reload = false;
             if (buttons & HidNpadButton_Left) { mode = BrowseMode::Latest; page = 1; reload = true; }
             if (buttons & HidNpadButton_Right) { mode = BrowseMode::Popular; page = 1; reload = true; }
             if (buttons & HidNpadButton_X) { demo = !demo; page = 1; reload = true; }
             if (buttons & HidNpadButton_Y) reload = true;
-            if ((buttons & HidNpadButton_R) && !demo && mode != BrowseMode::Popular && page < 100) { ++page; reload = true; }
-            if ((buttons & HidNpadButton_L) && page > 1) { --page; reload = true; }
+            if ((buttons & HidNpadButton_R) && !detail && !demo && mode != BrowseMode::Popular && page < 100) { ++page; reload = true; }
+            if ((buttons & HidNpadButton_L) && !detail && page > 1) { --page; reload = true; }
             if (buttons & HidNpadButton_Minus) {
                 SwkbdConfig keyboard;
                 if (R_SUCCEEDED(swkbdCreate(&keyboard, 0))) {
@@ -195,9 +216,20 @@ int main() {
             }
             if (reload) load();
         }
-        if ((buttons & HidNpadButton_Down) && selected + 1 < games.size()) { ++selected; dirty = true; }
-        if ((buttons & HidNpadButton_Up) && selected > 0) { --selected; dirty = true; }
-        if ((buttons & HidNpadButton_A) && !games.empty()) { detail = true; dirty = true; }
+        if (!sharePanel) {
+            if ((buttons & HidNpadButton_Down) && !detail && selected + 1 < games.size()) { ++selected; detailSource = 0; dirty = true; }
+            if ((buttons & HidNpadButton_Up) && !detail && selected > 0) { --selected; detailSource = 0; dirty = true; }
+            if (detail && !games.empty()) {
+                const auto count = games[selected].listings.size();
+                if ((buttons & HidNpadButton_R) && detailSource + 1 < count) { ++detailSource; dirty = true; }
+                if ((buttons & HidNpadButton_L) && detailSource > 0) { --detailSource; dirty = true; }
+            }
+            if ((buttons & HidNpadButton_A) && !games.empty()) {
+                if (!detail) { detail = true; detailSource = 0; dirty = true; }
+                else if (demo) { message = "演示条目没有真实资源，请用 ZL/ZR 打开实际网站"; dirty = true; }
+                else openPage(games[selected].listings[detailSource].pageUrl);
+            }
+        }
         if (dirty) {
             ui.begin();
             const auto white = RGBA8_MAXALPHA(236, 241, 252);
@@ -213,12 +245,12 @@ int main() {
                 ui.text(36, 150 + i * 66, labels[i], 24, active == i ? accent : muted, 190);
             }
             ui.text(28, 410, demo ? "演示数据" : "在线来源 / 待核实", 20, accent, 210);
-            ui.text(28, 448, "Gamer520", 20, white, 210);
-            ui.text(28, 482, "Switch618", 20, white, 210);
+            ui.text(28, 448, "ZL  Gamer520", 20, white, 210);
+            ui.text(28, 482, "ZR  Switch618", 20, white, 210);
             ui.text(28, 570, "X 切换演示 / 在线", 18, muted, 210);
             ui.text(28, 606, "+ 退出", 18, muted, 210);
-            ui.text(280, 26, detail ? "游戏信息" : labels[active], 32, white, 670);
-            ui.text(280, 76, mode == BrowseMode::Search ? "关键词  " + query :
+            ui.text(280, 26, sharePanel ? "已获取夸克分享链接" : detail ? "游戏详情 / 网页入口" : labels[active], 32, white, 670);
+            ui.text(280, 76, sharePanel ? "从系统网页组件的分享跳转返回" : mode == BrowseMode::Search ? "关键词  " + query :
                 demo ? "虚构测试数据，不代表真实推荐或下载资源" : "网站接口待联网验证，当前为实验性接入", 19, muted, 950);
             ui.text(1010, 34, "第 " + std::to_string(page) + " 页", 20, muted, 230);
             int row = 112;
@@ -230,19 +262,31 @@ int main() {
                 if (row > 181) break;
             }
             ui.text(280, 210, "来源 " + std::to_string(loaded.size()) + "/" + std::to_string(demo ? loaded.size() : sources.size()) + "  /  共 " + std::to_string(games.size()) + " 项" + (busy() ? " / 正在加载来源..." : ""), 19, muted, 900);
-            if (detail && !games.empty()) {
+            if (sharePanel) {
+                ui.rect(274, 250, 970, 330, RGBA8_MAXALPHA(25, 35, 53));
+                ui.text(296, 280, "夸克分享地址", 26, accent, 920);
+                std::size_t offset = 0;
+                for (int line = 0; line < 4 && offset < capturedShare.size(); ++line) {
+                    auto end = std::min(offset + 72, capturedShare.size());
+                    while (end > offset && end < capturedShare.size() && (static_cast<unsigned char>(capturedShare[end]) & 0xc0) == 0x80) --end;
+                    ui.text(296, 330 + line * 28, capturedShare.substr(offset, end - offset), 18, white, 920);
+                    offset = end;
+                }
+                ui.text(296, 460, "链接已返回应用，尚未解析分享文件或开始下载", 21, muted, 920);
+                ui.text(296, 500, "当前仅存于内存，退出应用后清除", 20, muted, 920);
+                if (offset < capturedShare.size()) ui.text(296, 540, "长链接显示已截断，完整地址保留在内存", 18, muted, 920);
+                ui.text(280, 606, "B 返回列表", 21, white, 920);
+            } else if (detail && !games.empty()) {
                 const auto& game = games[selected];
                 ui.rect(274, 250, 970, 330, RGBA8_MAXALPHA(25, 35, 53));
                 ui.text(296, 270, game.title, 26, white, 920);
                 ui.text(296, 320, "版本  " + game.version + "    更新  " + game.updated, 18, muted, 920);
-                int y = 366;
-                for (const auto& listing : game.listings) {
-                    ui.text(296, y, listing.sourceName, 20, accent, 920);
-                    ui.text(296, y + 30, listing.pageUrl, 16, muted, 920);
-                    y += 70;
-                    if (y > 520) break;
-                }
-                ui.text(280, 606, "当前仅展示信息，网盘登录和下载尚未实现", 20, muted, 940);
+                const auto& listing = game.listings[detailSource];
+                ui.text(296, 366, "来源 " + std::to_string(detailSource + 1) + "/" + std::to_string(game.listings.size()) + "  " + listing.sourceName, 20, accent, 920);
+                ui.text(296, 406, listing.pageUrl, 16, muted, 920);
+                ui.text(296, 466, "A 打开真实详情网页   L/R 切换来源", 22, white, 920);
+                ui.text(296, 512, "在网页内操作和验证，点击夸克分享后尝试返回链接", 19, muted, 920);
+                ui.text(280, 606, "人机验证兼容性须真机确认，网页会话由系统组件管理", 19, muted, 940);
             } else {
                 const auto first = (selected / 5) * 5;
                 for (std::size_t i = first; i < std::min(first + 5, games.size()); ++i) {
@@ -256,11 +300,13 @@ int main() {
                 if (games.empty() && !busy()) {
                     ui.text(300, 300, "暂无结果", 28, white, 900);
                     ui.text(300, 350, mode == BrowseMode::Popular ? "来源尚未提供可验证的热门排名" : "请检查来源状态或修改关键词", 21, muted, 900);
-                    ui.text(300, 392, "按 X 可使用内置演示数据测试界面和搜索", 20, muted, 900);
+                    ui.text(300, 392, "ZL/ZR 可直接进入真实网站，X 切换演示数据", 20, muted, 900);
                 }
             }
-            ui.text(280, 650, shortText(message, 115), 15, muted, 950);
-            ui.text(280, 684, "左右 切换推荐   - 搜索   上下 选择   A 详情   B 返回   Y 刷新   L/R 翻页", 17, muted, 950);
+            ui.text(280, 650, message, 15, muted, 950);
+            ui.text(280, 684, sharePanel ? "B 返回列表   ZL/ZR 继续浏览网站   + 退出" :
+                detail ? "A 打开网页   L/R 切换来源   B 返回   ZL/ZR 打开网站   + 退出" :
+                "ZL/ZR 打开网站   A 详情   - 搜索   Y 刷新   X 演示/在线   + 退出", 17, muted, 950);
             ui.end();
             dirty = false;
         }

@@ -1,0 +1,11 @@
+#pragma once
+#include <string>
+
+namespace ntream {
+// Initial navigation uses HTTPS, an ordinary DNS host and no URL credentials.
+bool isBrowserUrl(const std::string& url);
+// Only a complete Quark /s/<share-id> URL is accepted as a captured share.
+// Query/fragment are retained because they may contain the extraction code.
+std::string quarkShareLink(const std::string& url);
+constexpr const char* QuarkShareCallback = "https://pan.quark.cn/s/";
+}
