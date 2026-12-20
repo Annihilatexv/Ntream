@@ -7,14 +7,17 @@ ifeq ($(strip $(DEVKITA64)),)
 $(error DEVKITA64 is not set)
 endif
 
-include $(DEVKITA64)/switch_rules
+ifeq ($(wildcard $(DEVKITPRO)/libnx/switch_rules),)
+$(error libnx Switch build rules missing; install switch-dev)
+endif
+include $(DEVKITPRO)/libnx/switch_rules
 
 .DEFAULT_GOAL := all
 TARGET := Ntream
 BUILD := build
 ARCH := -march=armv8-a+crc+crypto -mtune=cortex-a57 -mtp=soft -fPIE
 CXXFLAGS := -O2 -Wall -Wextra -std=c++17 -ffunction-sections $(ARCH) -I$(DEVKITPRO)/libnx/include
-LDFLAGS := -specs=$(DEVKITA64)/aarch64-none-elf/lib/switch.specs $(ARCH) -Wl,--gc-sections -L$(DEVKITPRO)/libnx/lib
+LDFLAGS := -specs=$(DEVKITPRO)/libnx/switch.specs $(ARCH) -Wl,--gc-sections -L$(DEVKITPRO)/libnx/lib
 .PHONY: all clean
 all: $(TARGET).nro
 
