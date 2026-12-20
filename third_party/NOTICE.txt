@@ -1,0 +1,13 @@
+Ntream third-party notices
+
+This prototype uses FreeType to render the Nintendo Switch system shared fonts.
+Portions of this software are copyright (C) 2024 The FreeType Project
+(www.freetype.org). All rights reserved.
+
+nlohmann/json v3.12.0 is distributed under the MIT License.
+Its complete copyright notice and license are included in nlohmann/LICENSE.MIT.
+
+The Switch build also links devkitPro-provided libnx, libcurl, zlib and the
+FreeType static dependencies resolved by the Switch toolchain's pkg-config.
+A complete dependency license review is still required before a formal release.
+System shared fonts are accessed at runtime and are not redistributed here.

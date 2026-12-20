@@ -37,21 +37,21 @@ int main() {
     check(aggregateGames({sourceA}, BrowseMode::Latest, "", 0).empty(), "zero limit");
     auto failed = sourceB; failed.error = "offline";
     check(aggregateGames({sourceA, failed}, BrowseMode::Latest, "").size() == 2, "one failed source does not hide successful source");
-    const auto noRanking = parseListings(a, R"({"schema":1,"games":[{"title":"Unknown heat","url":"https://example.com/game"}]})");
+    const auto noRanking = parseListings(a, R"json({"schema":1,"games":[{"title":"Unknown heat","url":"https://example.com/game"}]})json");
     check(aggregateGames({noRanking}, BrowseMode::Popular, "").empty(), "do not fabricate popularity");
-    const auto versions = parseListings(a, R"({"schema":1,"games":[{"title":"A","version":"base","url":"https://example.com/base"},{"title":"A","version":"dlc","url":"https://example.com/dlc"}]})");
+    const auto versions = parseListings(a, R"json({"schema":1,"games":[{"title":"A","version":"base","url":"https://example.com/base"},{"title":"A","version":"dlc","url":"https://example.com/dlc"}]})json");
     check(aggregateGames({versions}, BrowseMode::Latest, "").size() == 2, "retain different versions");
     check(!parseListings(a, "<html>challenge</html>").error.empty(), "reject HTML challenge as feed");
-    check(!parseListings(a, R"({"schema":99,"games":[]})").error.empty(), "reject unknown schema");
-    check(!parseListings(a, R"({"schema":1,"games":"wrong"})").error.empty(), "reject invalid games type");
-    check(parseListings(a, R"({"schema":1,"games":[]})").error.empty(), "valid empty feed");
-    check(parseListings(a, R"({"schema":1,"games":[{"title":"Unsafe","url":"javascript:alert(1)"}]})").games.empty(), "reject unsafe links");
-    const auto invalidDate = parseListings(a, R"({"schema":1,"games":[{"title":"Bad date","url":"https://example.com/","updated_at":"2025-02-29"}]})");
+    check(!parseListings(a, R"json({"schema":99,"games":[]})json").error.empty(), "reject unknown schema");
+    check(!parseListings(a, R"json({"schema":1,"games":"wrong"})json").error.empty(), "reject invalid games type");
+    check(parseListings(a, R"json({"schema":1,"games":[]})json").error.empty(), "valid empty feed");
+    check(parseListings(a, R"json({"schema":1,"games":[{"title":"Unsafe","url":"javascript:alert(1)"}]})json").games.empty(), "reject unsafe links");
+    const auto invalidDate = parseListings(a, R"json({"schema":1,"games":[{"title":"Bad date","url":"https://example.com/","updated_at":"2025-02-29"}]})json");
     check(invalidDate.games.size() == 1 && invalidDate.games[0].updated.empty(), "invalid calendar date is not ranked as recent");
-    const auto leapDate = parseListings(a, R"({"schema":1,"games":[{"title":"Leap","url":"https://example.com/","updated_at":"2024-02-29"}]})");
+    const auto leapDate = parseListings(a, R"json({"schema":1,"games":[{"title":"Leap","url":"https://example.com/","updated_at":"2024-02-29"}]})json");
     check(leapDate.games[0].updated == "2024-02-29", "valid leap date");
     SearchSource wp{"wp", "WordPress", "https://example.com/wp-json/wp/v2/posts", SourceFormat::WordPress, "", false};
-    auto wordpress = parseListings(wp, R"([{"title":{"rendered":"<b>Demo</b> &amp; Puzzle"},"link":"https://example.com/post","modified":"2026-01-05T09:00:00","_embedded":{"wp:featuredmedia":[{"source_url":"https://example.com/cover.png"}]}}])");
+    auto wordpress = parseListings(wp, R"json([{"title":{"rendered":"<b>Demo</b> &amp; Puzzle"},"link":"https://example.com/post","modified":"2026-01-05T09:00:00","_embedded":{"wp:featuredmedia":[{"source_url":"https://example.com/cover.png"}]}}])json");
     check(wordpress.error.empty() && wordpress.games.size() == 1 && wordpress.games[0].title == "Demo & Puzzle" && wordpress.games[0].cover == "https://example.com/cover.png", "standard WordPress adapter");
     check(encodeQuery("塞尔达 & Mario") == "%E5%A1%9E%E5%B0%94%E8%BE%BE%20%26%20Mario", "UTF-8 query percent encoding");
     const auto url = requestUrl(wp, BrowseMode::Search, "A&B", 2);
@@ -63,10 +63,10 @@ int main() {
     const auto config = parseSources(read("resources/sources.json"));
     check(config.size() == 2 && config[0].id == "gamer520" && config[1].id == "switch618", "selected candidate sources");
     rejected = false;
-    try { parseSources(R"({"schema":1,"sources":[{"id":"x","name":"x","endpoint":"http://example.com/","format":"json"}]})"); } catch (...) { rejected = true; }
+    try { parseSources(R"json({"schema":1,"sources":[{"id":"x","name":"x","endpoint":"http://example.com/","format":"json"}]})json"); } catch (...) { rejected = true; }
     check(rejected, "reject insecure source configuration");
     rejected = false;
-    try { parseSources(R"({"schema":1,"sources":[{"id":"x","name":"x","endpoint":"https://example.com/","format":"json"},{"id":"x","name":"x","endpoint":"https://example.org/","format":"json"}]})"); } catch (...) { rejected = true; }
+    try { parseSources(R"json({"schema":1,"sources":[{"id":"x","name":"x","endpoint":"https://example.com/","format":"json"},{"id":"x","name":"x","endpoint":"https://example.org/","format":"json"}]})json"); } catch (...) { rejected = true; }
     check(rejected, "reject duplicate source ids");
     check(displayText("<b>Title</b>&#x4E2D;&#25991;&#27;\x1b") == "Title中文", "decode Unicode and strip terminal controls");
     const auto deep = std::string(40, '[') + "0" + std::string(40, ']');

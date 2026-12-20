@@ -57,10 +57,11 @@ jobs:
           sha256sum Ntream.nro > checksums.sha256
       - uses: actions/upload-artifact@v4
         with:
-          name: Ntream-v0.0.5
+          name: Ntream-v0.0.6
           path: |
             Ntream.nro
             checksums.sha256
             third_party/nlohmann/LICENSE.MIT
             third_party/README.md
+            third_party/NOTICE.txt
           if-no-files-found: error

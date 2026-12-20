@@ -17,6 +17,7 @@ TARGET := Ntream
 BUILD := build
 ARCH := -march=armv8-a+crc+crypto -mtune=cortex-a57 -mtp=soft -fPIE
 CXXFLAGS := -O2 -Wall -Wextra -std=c++17 -ffunction-sections $(ARCH) -I$(DEVKITPRO)/libnx/include -Icore/include -Ithird_party -I$(DEVKITPRO)/portlibs/switch/include/freetype2 -I$(DEVKITPRO)/portlibs/switch/include
+FREETYPE_LIBS := $(shell PKG_CONFIG_LIBDIR=$(DEVKITPRO)/portlibs/switch/lib/pkgconfig $(DEVKITPRO)/portlibs/switch/bin/aarch64-none-elf-pkg-config --static --libs freetype2)
 LDFLAGS := -specs=$(DEVKITPRO)/libnx/switch.specs $(ARCH) -Wl,--gc-sections -L$(DEVKITPRO)/libnx/lib -L$(DEVKITPRO)/portlibs/switch/lib
 .PHONY: all clean
 all: $(TARGET).nro
@@ -38,10 +39,10 @@ $(BUILD)/ui.o: app/source/ui.cpp app/source/ui.hpp
 	$(CXX) $(CXXFLAGS) -c $< -o $@
 
 $(TARGET).elf: $(BUILD)/main.o $(BUILD)/http.o $(BUILD)/search.o $(BUILD)/ui.o
-	$(CXX) $(LDFLAGS) $^ -lcurl -lfreetype -lpng -lbz2 -lz -lnx -o $@
+	$(CXX) $(LDFLAGS) $^ -lcurl $(FREETYPE_LIBS) -lz -lnx -o $@
 
 $(TARGET).nacp: Makefile
-	nacptool --create "Ntream" "Ntream contributors" "0.0.5" $@
+	nacptool --create "Ntream" "Ntream contributors" "0.0.6" $@
 
 $(TARGET).nro: $(TARGET).elf $(TARGET).nacp $(wildcard resources/*)
 	elf2nro $(TARGET).elf $@ --nacp=$(TARGET).nacp --romfsdir=resources
