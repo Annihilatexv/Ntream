@@ -60,6 +60,9 @@ int main() {
     try { requestUrl(wp, BrowseMode::Popular, ""); } catch (...) { rejected = true; }
     check(rejected, "missing popular endpoint produces error");
     check(requestUrl(a, BrowseMode::Popular, "") == a.popularEndpoint, "select separate popular feed");
+    auto inlineImage = parseListings(wp, R"json([{"title":{"rendered":"Game"},"link":"https://example.com/game","content":{"rendered":"<img data-src='/images/game.jpg' src='data:placeholder'>"}}])json");
+    check(inlineImage.games.size() == 1 && inlineImage.games.front().cover == "https://example.com/images/game.jpg", "article lazy cover resolves on source site");
+    check(url.find("_embed=wp%3Afeaturedmedia") != std::string::npos, "request featured media relation");
     const auto config = parseSources(read("resources/sources.json"));
     check(config.size() == 2 && config[0].id == "gamer520" && config[1].id == "switch618", "selected candidate sources");
     rejected = false;

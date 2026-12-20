@@ -18,7 +18,7 @@ std::size_t receive(char* data, std::size_t size, std::size_t count, void* opaqu
 }
 bool initializeHttp() { return curl_global_init(CURL_GLOBAL_DEFAULT) == CURLE_OK; }
 void shutdownHttp() { curl_global_cleanup(); }
-HttpResponse httpsGet(const std::string& url, const std::string& caFile, std::size_t limit) {
+HttpResponse httpsGet(const std::string& url, const std::string& caFile, std::size_t limit, bool followImageRedirects) {
     HttpResponse result;
     if (url.compare(0, 8, "https://") != 0 || url.find('\0') != std::string::npos ||
         caFile.find('\0') != std::string::npos) {
@@ -38,13 +38,21 @@ HttpResponse httpsGet(const std::string& url, const std::string& caFile, std::si
 #else
     option(CURLOPT_PROTOCOLS, static_cast<long>(CURLPROTO_HTTPS));
 #endif
-    option(CURLOPT_FOLLOWLOCATION, 0L);
+    if (followImageRedirects) {
+#if LIBCURL_VERSION_NUM >= 0x075500
+        option(CURLOPT_REDIR_PROTOCOLS_STR, "https");
+#else
+        option(CURLOPT_REDIR_PROTOCOLS, static_cast<long>(CURLPROTO_HTTPS));
+#endif
+        option(CURLOPT_MAXREDIRS, 4L);
+        option(CURLOPT_FOLLOWLOCATION, 1L);
+    }
     option(CURLOPT_SSL_VERIFYPEER, 1L);
     option(CURLOPT_SSL_VERIFYHOST, 2L);
     option(CURLOPT_CONNECTTIMEOUT, 10L);
     option(CURLOPT_TIMEOUT, 20L);
     option(CURLOPT_NOSIGNAL, 1L);
-    option(CURLOPT_USERAGENT, "Ntream/0.0.11");
+    option(CURLOPT_USERAGENT, "Ntream/0.0.12");
     option(CURLOPT_WRITEFUNCTION, &receive);
     option(CURLOPT_WRITEDATA, &buffer);
     if (!caFile.empty()) option(CURLOPT_CAINFO, caFile.c_str());

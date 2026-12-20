@@ -125,7 +125,7 @@ std::string requestUrl(const SearchSource& source, BrowseMode mode,
         "No verified popular feed" : "Invalid source endpoint");
     if (source.format == SourceFormat::JsonFeed) return endpoint;
     auto url = endpoint + (endpoint.find('?') == std::string::npos ? "?" : "&");
-    url += "_embed=1&per_page=20&page=" + std::to_string(page);
+    url += "_embed=wp%3Afeaturedmedia&per_page=20&page=" + std::to_string(page);
     // Popular endpoints must supply their own ranking, never reorder by date.
     if (mode != BrowseMode::Popular) url += "&orderby=date&order=desc";
     if (mode == BrowseMode::Search) url += "&search=" + encodeQuery(query);
@@ -162,6 +162,45 @@ SourceResult parseListings(const SearchSource& source, const std::string& body) 
                     const auto media = item["_embedded"].find("wp:featuredmedia");
                     if (media != item["_embedded"].end() && media->is_array() && !media->empty() && (*media)[0].is_object())
                         game.cover = field((*media)[0], "source_url", 2048);
+                }
+                if (!game.cover.empty() && item.contains("_embedded")) {
+                    const auto& media = item["_embedded"]["wp:featuredmedia"][0];
+                    if (media.contains("media_details") && media["media_details"].contains("sizes")) {
+                        const auto& sizes = media["media_details"]["sizes"];
+                        for (const char* key : {"medium", "medium_large", "thumbnail"}) {
+                            if (!sizes.contains(key) || !sizes[key].is_object()) continue;
+                            auto url = field(sizes[key], "source_url", 2048);
+                            if (https(url)) { game.cover = url; break; }
+                        }
+                    }
+                }
+                if (item.contains("content") && item["content"].is_object()) {
+                    auto html = field(item["content"], "rendered", 512 * 1024);
+                    if (game.summary.empty()) game.summary = displayText(html);
+                    if (game.cover.empty()) {
+                        // Lazy-loading attributes on article images often hold the actual cover.
+                        std::size_t pos = 0;
+                        while ((pos = html.find("<img", pos)) != std::string::npos) {
+                            auto end = html.find('>', pos);
+                            if (end == std::string::npos) break;
+                            const auto tag = html.substr(pos, end - pos);
+                            pos = end + 1;
+                            for (const char* attr : {"data-original", "data-src", "data-lazy-src", "src"}) {
+                                auto at = tag.find(std::string(" ") + attr + "=");
+                                if (at == std::string::npos) continue;
+                                at += std::string(attr).size() + 2;
+                                if (at >= tag.size() || (tag[at] != 34 && tag[at] != 39)) continue;
+                                auto stop = tag.find(tag[at], at + 1);
+                                if (stop == std::string::npos) continue;
+                                auto url = displayText(tag.substr(at + 1, stop - at - 1));
+                                if (url.compare(0, 2, "//") == 0) url = "https:" + url;
+                                else if (!url.empty() && url.front() == '/' && https(game.pageUrl))
+                                    url = game.pageUrl.substr(0,game.pageUrl.find('/',8)) + url;
+                                if (https(url)) { game.cover = url; break; }
+                            }
+                            if (!game.cover.empty()) break;
+                        }
+                    }
                 }
             } else {
                 game.id = field(item, "game_id", 128);

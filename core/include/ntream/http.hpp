@@ -18,5 +18,5 @@ void shutdownHttp();
 // A custom PEM trust store is optional, e.g. for local TLS tests.
 // Certificate and hostname verification stay enabled.
 HttpResponse httpsGet(const std::string& url, const std::string& caFile = {},
-                      std::size_t limit = 1024 * 1024);
+                      std::size_t limit = 1024 * 1024, bool followImageRedirects = false);
 }

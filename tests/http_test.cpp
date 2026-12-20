@@ -20,6 +20,7 @@ int main(int argc, char** argv) {
     auto redirect = ntream::httpsGet(base + "redirect", ca);
     check(!redirect.ok() && redirect.status == 302, "do not follow redirects");
     check(!ntream::httpsGet(std::string("https://localhost/\0hidden", 25), ca).ok(), "reject embedded NUL");
+    check(ntream::httpsGet(base + "redirect", ca, 1024, true).body == "Ntream fixture", "image follows HTTPS redirect");
     ntream::shutdownHttp();
     return failures ? 1 : 0;
 }

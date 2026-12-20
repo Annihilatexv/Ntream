@@ -10,8 +10,8 @@
 #include <stb_image.h>
 
 void fetchCover(Cover& cover) {
-    auto response = ntream::httpsGet(cover.url, {}, 3 * 1024 * 1024);
-    if (!response.ok()) { cover.error = response.error; return; }
+    auto response = ntream::httpsGet(cover.url, {}, 3 * 1024 * 1024, true);
+    if (!response.ok()) { cover.error = response.status ? "HTTP " + std::to_string(response.status) : response.error; return; }
     auto bytes = reinterpret_cast<const unsigned char*>(response.body.data());
     int w, h, channels;
     int length = static_cast<int>(response.body.size());
