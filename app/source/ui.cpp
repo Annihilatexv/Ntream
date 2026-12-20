@@ -1,0 +1,90 @@
+#include "ui.hpp"
+#include <algorithm>
+
+bool SearchUi::initialize() {
+    if (R_FAILED(plInitialize(PlServiceType_User))) return false;
+    plReady = true;
+    if (FT_Init_FreeType(&library)) return false;
+    for (const auto type : {PlSharedFontType_ChineseSimplified, PlSharedFontType_Standard,
+                           PlSharedFontType_ExtChineseSimplified}) {
+        PlFontData data{};
+        if (R_SUCCEEDED(plGetSharedFontByType(&data, type))) {
+            FT_Face face = nullptr;
+            if (!FT_New_Memory_Face(library, static_cast<const FT_Byte*>(data.address), data.size, 0, &face))
+                fonts.push_back(face);
+        }
+    }
+    if (fonts.empty()) return false;
+    if (R_FAILED(framebufferCreate(&framebuffer, nwindowGetDefault(), 1280, 720, PIXEL_FORMAT_RGBA_8888, 2))) return false;
+    framebufferReady = true;
+    return R_SUCCEEDED(framebufferMakeLinear(&framebuffer));
+}
+SearchUi::~SearchUi() { close(); }
+void SearchUi::close() {
+    if (framebufferReady) framebufferClose(&framebuffer);
+    for (auto face : fonts) FT_Done_Face(face);
+    if (library) FT_Done_FreeType(library);
+    if (plReady) plExit();
+    fonts.clear();
+    library = nullptr; framebufferReady = false; plReady = false;
+}
+void SearchUi::begin() {
+    pixels = static_cast<std::uint32_t*>(framebufferBegin(&framebuffer, &stride));
+    stride /= sizeof(std::uint32_t);
+    rect(0, 0, 1280, 720, RGBA8_MAXALPHA(14, 19, 31));
+}
+void SearchUi::end() { framebufferEnd(&framebuffer); pixels = nullptr; }
+void SearchUi::rect(int x, int y, int width, int height, std::uint32_t color) {
+    if (!pixels) return;
+    for (int row = std::max(0, y); row < std::min(720, y + height); ++row)
+        for (int col = std::max(0, x); col < std::min(1280, x + width); ++col)
+            pixels[row * stride + col] = color;
+}
+void SearchUi::text(int x, int y, const std::string& value, int size, std::uint32_t color, int maxWidth) {
+    if (!pixels || fonts.empty()) return;
+    for (auto face : fonts) FT_Set_Pixel_Sizes(face, 0, size);
+    const int right = std::min(1280, x + maxWidth);
+    int pen = x;
+    for (std::size_t i = 0; i < value.size();) {
+        auto first = static_cast<unsigned char>(value[i++]);
+        unsigned long cp = first;
+        int extra = 0;
+        if ((first & 0xe0) == 0xc0) { cp = first & 31; extra = 1; }
+        else if ((first & 0xf0) == 0xe0) { cp = first & 15; extra = 2; }
+        else if ((first & 0xf8) == 0xf0) { cp = first & 7; extra = 3; }
+        else if (first >= 0x80) cp = '?';
+        for (int n = 0; n < extra; ++n) {
+            if (i >= value.size() || (static_cast<unsigned char>(value[i]) & 0xc0) != 0x80) { cp = '?'; break; }
+            cp = (cp << 6) | (static_cast<unsigned char>(value[i++]) & 63);
+        }
+        FT_Face selected = fonts.front();
+        for (auto face : fonts) if (FT_Get_Char_Index(face, cp)) { selected = face; break; }
+        if (FT_Load_Char(selected, cp, FT_LOAD_RENDER)) continue;
+        const auto glyph = selected->glyph;
+        const auto advance = static_cast<int>(glyph->advance.x >> 6);
+        if (pen + advance > right) break;
+        const auto& bitmap = glyph->bitmap;
+        const int left = pen + glyph->bitmap_left;
+        const int top = y + size - glyph->bitmap_top;
+        if (bitmap.pixel_mode == FT_PIXEL_MODE_GRAY) {
+            for (unsigned int row = 0; row < bitmap.rows; ++row) {
+                for (unsigned int col = 0; col < bitmap.width; ++col) {
+                    const int xx = left + static_cast<int>(col), yy = top + static_cast<int>(row);
+                    if (xx < x || xx >= right || yy < 0 || yy >= 720) continue;
+                    const int pitch = bitmap.pitch;
+                    const auto index = pitch >= 0 ? row * pitch + col : (bitmap.rows - 1 - row) * (-pitch) + col;
+                    const unsigned int alpha = bitmap.buffer[index];
+                    if (!alpha) continue;
+                    const auto old = pixels[yy * stride + xx];
+                    std::uint32_t blended = 0xff000000;
+                    for (unsigned int shift : {0U, 8U, 16U}) {
+                        const auto channel = (((color >> shift) & 255) * alpha + ((old >> shift) & 255) * (255 - alpha)) / 255;
+                        blended |= channel << shift;
+                    }
+                    pixels[yy * stride + xx] = blended;
+                }
+            }
+        }
+        pen += advance;
+    }
+}

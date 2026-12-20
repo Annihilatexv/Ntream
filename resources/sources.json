@@ -1,0 +1,17 @@
+{
+  "schema": 1,
+  "sources": [
+    {
+      "id": "gamer520",
+      "name": "Gamer520 (unverified API)",
+      "format": "wordpress",
+      "endpoint": "https://www.gamer520.com/wp-json/wp/v2/posts"
+    },
+    {
+      "id": "switch618",
+      "name": "Switch618 (unverified API)",
+      "format": "wordpress",
+      "endpoint": "https://www.switch618.com/wp-json/wp/v2/posts"
+    }
+  ]
+}

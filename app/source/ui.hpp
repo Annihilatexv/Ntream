@@ -1,0 +1,27 @@
+#pragma once
+#include <switch.h>
+#include <ft2build.h>
+#include FT_FREETYPE_H
+#include <cstdint>
+#include <string>
+#include <vector>
+
+class SearchUi {
+public:
+    bool initialize();
+    ~SearchUi();
+    void close();
+    void begin();
+    void end();
+    void rect(int x, int y, int width, int height, std::uint32_t color);
+    void text(int x, int y, const std::string& value, int size = 22,
+              std::uint32_t color = RGBA8_MAXALPHA(230, 235, 245), int maxWidth = 1200);
+private:
+    Framebuffer framebuffer{};
+    FT_Library library = nullptr;
+    std::vector<FT_Face> fonts;
+    bool framebufferReady = false;
+    bool plReady = false;
+    std::uint32_t* pixels = nullptr;
+    u32 stride = 0;
+};

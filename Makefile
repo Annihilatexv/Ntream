@@ -16,12 +16,12 @@ include $(DEVKITPRO)/libnx/switch_rules
 TARGET := Ntream
 BUILD := build
 ARCH := -march=armv8-a+crc+crypto -mtune=cortex-a57 -mtp=soft -fPIE
-CXXFLAGS := -O2 -Wall -Wextra -std=c++17 -ffunction-sections $(ARCH) -I$(DEVKITPRO)/libnx/include -Icore/include -I$(DEVKITPRO)/portlibs/switch/include
+CXXFLAGS := -O2 -Wall -Wextra -std=c++17 -ffunction-sections $(ARCH) -I$(DEVKITPRO)/libnx/include -Icore/include -Ithird_party -I$(DEVKITPRO)/portlibs/switch/include/freetype2 -I$(DEVKITPRO)/portlibs/switch/include
 LDFLAGS := -specs=$(DEVKITPRO)/libnx/switch.specs $(ARCH) -Wl,--gc-sections -L$(DEVKITPRO)/libnx/lib -L$(DEVKITPRO)/portlibs/switch/lib
 .PHONY: all clean
 all: $(TARGET).nro
 
-$(BUILD)/main.o: app/source/main.cpp core/include/ntream/http.hpp
+$(BUILD)/main.o: app/source/main.cpp app/source/ui.hpp core/include/ntream/http.hpp core/include/ntream/search.hpp
 	mkdir -p $(BUILD)
 	$(CXX) $(CXXFLAGS) -c $< -o $@
 
@@ -29,14 +29,22 @@ $(BUILD)/http.o: core/source/http.cpp core/include/ntream/http.hpp
 	mkdir -p $(BUILD)
 	$(CXX) $(CXXFLAGS) -c $< -o $@
 
-$(TARGET).elf: $(BUILD)/main.o $(BUILD)/http.o
-	$(CXX) $(LDFLAGS) $^ -lcurl -lz -lnx -o $@
+$(BUILD)/search.o: core/source/search.cpp core/include/ntream/search.hpp third_party/nlohmann/json.hpp
+	mkdir -p $(BUILD)
+	$(CXX) $(CXXFLAGS) -c $< -o $@
+
+$(BUILD)/ui.o: app/source/ui.cpp app/source/ui.hpp
+	mkdir -p $(BUILD)
+	$(CXX) $(CXXFLAGS) -c $< -o $@
+
+$(TARGET).elf: $(BUILD)/main.o $(BUILD)/http.o $(BUILD)/search.o $(BUILD)/ui.o
+	$(CXX) $(LDFLAGS) $^ -lcurl -lfreetype -lpng -lbz2 -lz -lnx -o $@
 
 $(TARGET).nacp: Makefile
-	nacptool --create "Ntream" "Ntream contributors" "0.0.3" $@
+	nacptool --create "Ntream" "Ntream contributors" "0.0.4" $@
 
-$(TARGET).nro: $(TARGET).elf $(TARGET).nacp
-	elf2nro $(TARGET).elf $@ --nacp=$(TARGET).nacp
+$(TARGET).nro: $(TARGET).elf $(TARGET).nacp $(wildcard resources/*)
+	elf2nro $(TARGET).elf $@ --nacp=$(TARGET).nacp --romfsdir=resources
 
 clean:
 	rm -rf $(BUILD) $(TARGET).elf $(TARGET).nacp $(TARGET).nro

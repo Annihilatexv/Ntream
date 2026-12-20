@@ -1,0 +1,7 @@
+{
+  "schema": 1,
+  "games": [
+    {"game_id":"demo-puzzle","title":"Demo Puzzle","aliases":["演示拼图"],"updated_at":"2026-01-04","popular_rank":1,"url":"https://example.org/demo-puzzle"},
+    {"game_id":"demo-garden","title":"Demo Garden","updated_at":"2026-01-01","popular_rank":2,"url":"https://example.org/demo-garden"}
+  ]
+}

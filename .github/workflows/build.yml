@@ -14,6 +14,8 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y libcurl4-openssl-dev pkg-config openssl
       - name: Test HTTPS core
         run: python3 tests/run_http.py
+      - name: Test game discovery and source parsers
+        run: python3 tests/run_search.py
   build:
     runs-on: ubuntu-latest
     container: devkitpro/devkita64:latest
@@ -31,6 +33,9 @@ jobs:
           "$DEVKITA64/bin/aarch64-none-elf-g++" --version
           command -v elf2nro
           command -v nacptool
+          if [ ! -f "$DEVKITPRO/portlibs/switch/include/curl/curl.h" ] || [ ! -f "$DEVKITPRO/portlibs/switch/include/freetype2/ft2build.h" ]; then
+            dkp-pacman -Syu --noconfirm --needed switch-curl switch-freetype
+          fi
       - name: Build
         run: make
       - name: Verify NRO
@@ -40,7 +45,7 @@ jobs:
           sha256sum Ntream.nro > checksums.sha256
       - uses: actions/upload-artifact@v4
         with:
-          name: Ntream-v0.0.3
+          name: Ntream-v0.0.4
           path: |
             Ntream.nro
             checksums.sha256
