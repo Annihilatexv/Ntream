@@ -306,6 +306,36 @@ GameDetail parse618Detail(const GameListing& listing, const std::string& body) {
     std::set<std::string> seen;
     std::string block;
     bool inPublic=false, ended=false, downloadSeen=false, headingSeen=false;
+    const auto articleId=postUrl(base,listing.pageUrl);
+    const auto slash=articleId.rfind('/');
+    const auto id=articleId.substr(slash+1,articleId.size()-slash-6);
+    const std::string galleryPrefix=base+"/wp-content/uploads/switch_org/"+id+"/";
+    std::string linkedImage;
+    auto addImage=[&](const std::string& url, const Tag& tag) {
+        const auto low=lower(url+" "+tag.get("class")+" "+tag.get("alt"));
+        if(url.empty() || url==out.cover || url==listing.cover || out.screenshots.size()>=24 ||
+           low.find("qrcode")!=std::string::npos || low.find("qr-code")!=std::string::npos ||
+           low.find("二维码")!=std::string::npos || low.find("avatar")!=std::string::npos ||
+           low.find("placeholder")!=std::string::npos) return;
+        if(seen.insert(url).second) out.screenshots.push_back(url);
+    };
+    auto isImageLink=[&](const std::string& url) {
+        auto path=lower(url.substr(0,url.find_first_of("?#")));
+        for(const char* suffix:{".webp",".jpg",".jpeg",".png",".gif",".avif"}) {
+            const std::string ext=suffix;
+            if(path.size()>ext.size() && path.compare(path.size()-ext.size(),ext.size(),ext)==0) return true;
+        }
+        return false;
+    };
+    auto isIntroHeading=[](const std::string& line) {
+        for(const char* label:{"游戏简介","游戏介绍","游戏截图","关于这款游戏"}) {
+            const std::string key=label;
+            if(line==key || (line.size()<=300 && line.size()>key.size() &&
+                line.compare(line.size()-key.size(),key.size(),key)==0)) return true;
+            if(line==key+"：" || line==key+":") return true;
+        }
+        return false;
+    };
     auto flush=[&] {
         const auto line=trim(displayText(block)); block.clear();
         if(line.empty() || ended) return;
@@ -313,7 +343,7 @@ GameDetail parse618Detail(const GameListing& listing, const std::string& body) {
         if(!inPublic) {
             if(has("资源下载") || has("下载价格")) downloadSeen=true;
             if(downloadSeen && (has("请先登录") || has("请先 登录") || has("登录后"))) out.loginRequired=true;
-            if(line=="游戏简介" || line=="游戏介绍" || line=="关于这款游戏" || line=="游戏截图") {
+            if(isIntroHeading(line)) {
                 inPublic=true;headingSeen=true;
             }
             return;
@@ -321,7 +351,7 @@ GameDetail parse618Detail(const GameListing& listing, const std::string& body) {
         if(line=="声明" || line=="声明：" || line=="声明:" || has("严正声明") ||
            line=="常见问题" || line=="阅读全文" || line=="相关下载" ||
            line.compare(0,std::string("评论").size(),"评论")==0) { ended=true; return; }
-        if(line=="游戏简介" || line=="关于这款游戏" || line=="游戏截图" || line=="游戏介绍") return;
+        if(isIntroHeading(line)) return;
         if(line.size()>32768-out.introduction.size()) return;
         if(!out.introduction.empty() && out.introduction.size()<32768) out.introduction+='\n';
         if(line.size()<=32768-out.introduction.size()) out.introduction+=line;
@@ -363,6 +393,7 @@ GameDetail parse618Detail(const GameListing& listing, const std::string& body) {
         }
         if(tag.closing) {
             if(!blocked && isBoundary(tag.name)) flush();
+            if(tag.name=="a") linkedImage.clear();
             for(std::size_t i=stack.size();i>0;--i) if(stack[i-1].name==tag.name) {
                 stack.resize(i-1);break;
             }
@@ -372,17 +403,22 @@ GameDetail parse618Detail(const GameListing& listing, const std::string& body) {
             tag.name=="head" || tag.name=="header" || hasClass(tag,"modal") ||
             hasClass(tag,"widget") || hasClass(tag,"download-box") || hasClass(tag,"sidebar");
         if(!blocked && isBoundary(tag.name)) flush();
-        if(!hidden && tag.name=="img") {
+        if(!hidden && tag.name=="a") {
             flush();
-            if(inPublic && !ended && out.screenshots.size()<24) {
-                const auto url=imageUrl(tag,base,560);
-                const auto low=lower(url+" "+tag.get("class")+" "+tag.get("alt"));
-                if(!url.empty() && url!=out.cover && url!=listing.cover &&
-                   low.find("qrcode")==std::string::npos && low.find("qr-code")==std::string::npos &&
-                   low.find("avatar")==std::string::npos && low.find("二维码")==std::string::npos &&
-                   low.find("placeholder")==std::string::npos &&
-                   seen.insert(url).second) out.screenshots.push_back(url);
-            }
+            const auto url=absolute(base,tag.get("href"));
+            linkedImage=isImageLink(url)?url:std::string{};
+            // The observed site gallery links are direct public image assets
+            // under the current article ID. Never synthesize image URLs.
+            if(!ended && !linkedImage.empty() &&
+               linkedImage.compare(0,galleryPrefix.size(),galleryPrefix)==0)
+                addImage(linkedImage,tag);
+        }
+        if(!hidden && (tag.name=="img" || tag.name=="source")) {
+            flush();
+            const auto url=imageUrl(tag,base,560);
+            const auto selected=linkedImage.empty()?url:linkedImage;
+            const bool ownGallery=selected.compare(0,galleryPrefix.size(),galleryPrefix)==0;
+            if(!ended && (inPublic || ownGallery)) addImage(selected,tag);
         }
         if(!voidTag(tag.name) && !tag.name.empty() && tag.name[0]!='!' && tag.name[0]!='?') {
             if(stack.size()>=128) {out.error="详情页面嵌套过深";break;}
@@ -390,11 +426,54 @@ GameDetail parse618Detail(const GameListing& listing, const std::string& body) {
         }
     }
     flush();
-    if(!headingSeen || (out.introduction.empty() && out.screenshots.empty())) {
+    if((!headingSeen && out.screenshots.empty()) || (out.introduction.empty() && out.screenshots.empty())) {
         if(out.error.empty()) out.error="未识别到618公开简介或截图，可能需要检查页面结构";
     }
     return out;
 }
+}
+bool valid618Code(const std::string& code) {
+    return code.size()==6 && std::all_of(code.begin(),code.end(),[](char c){return c>='0' && c<='9';});
+}
+std::string parse618LoginQr(const std::string& body) {
+    if(body.size()>4*1024*1024) return {};
+    const std::string base="https://www.switch618.com";
+    // Only an explicitly labelled WeChat QR from public login markup.
+    // Never infer a QR from unrelated page images, and never execute scripts.
+    for(std::size_t pos=0;pos<body.size();) {
+        const auto start=body.find('<',pos);
+        if(start==std::string::npos) break;
+        if(body.compare(start,4,"<!--")==0) {
+            const auto end=body.find("-->",start+4);
+            if(end==std::string::npos) break;
+            pos=end+3;continue;
+        }
+        std::size_t end=start+1;char quote=0;
+        for(;end<body.size();++end) {
+            const auto ch=body[end];
+            if(quote) {if(ch==quote) quote=0;}
+            else if(ch=='"' || ch=='\'') quote=ch;
+            else if(ch=='>' || ch=='<') break;
+        }
+        if(end==body.size()) break;
+        pos=end+1;
+        if(body[end]!='>') {pos=end;continue;}
+        auto tag=parseTag(std::string_view(body).substr(start+1,end-start-1));
+        if(!tag.closing && (tag.name=="script" || tag.name=="style" || tag.name=="template")) {
+            const auto close=body.find("</"+tag.name,pos);
+            if(close==std::string::npos) break;
+            pos=close;continue;
+        }
+        if(tag.name!="img" || tag.closing || tag.attrs.count("hidden") || tag.get("aria-hidden")=="true") continue;
+        const auto url=imageUrl(tag,base,280);
+        const auto label=lower(tag.get("alt")+" "+tag.get("title")+" "+tag.get("class")+" "+url);
+        const bool wx=label.find("wechat")!=std::string::npos || label.find("weixin")!=std::string::npos ||
+            label.find("微信公众号")!=std::string::npos || label.find("微信")!=std::string::npos;
+        const bool qr=label.find("qrcode")!=std::string::npos || label.find("qr-code")!=std::string::npos ||
+            label.find("二维码")!=std::string::npos || label.find("扫码")!=std::string::npos;
+        if(wx && qr && url.compare(0,base.size()+1,base+"/")==0) return url;
+    }
+    return {};
 }
 std::string siteAccountPage(const GameListing& listing) {
     if(listing.sourceId!="switch618") return {};

@@ -138,7 +138,7 @@ int main() {
     const auto data618=parseSiteDetail(listing618,R"html(<html><head><meta property="og:image" content="https://example.com/cover.webp"></head><body>
     <header><img src="/logo.png"></header><div><p>资源下载</p><p>下载价格免费</p><p>请先登录</p>
     <img src="/qrcode.png"><a href="https://example.com/private">下载</a></div>
-    <div class="theme-unknown"><h3><span>游戏</span><span>简介</span></h3><p>
+    <div class="theme-unknown"><h3><span>《示例游戏》的游戏</span><span>简介</span></h3><p>
     <a href="https://cdn.example.com/screen1.jpg"><img data-src="https://cdn.example.com/screen1.jpg"></a>
     <img data-srcset="https://cdn.example.com/screen2-small.webp 280w, https://cdn.example.com/screen2.webp 640w">
     <img src="https://cdn.example.com/screen1.jpg"><img src="https://example.com/cover.webp"></p>
@@ -154,6 +154,20 @@ int main() {
           data618.introduction.find("支持多人合作 & 探索")!=std::string::npos &&
           data618.introduction.find("站点声明")==std::string::npos &&
           data618.introduction.find("隐藏正文")==std::string::npos,"618 public intro and footer boundaries");
+    const auto linked618=parseSiteDetail(listing618,R"html(<article>
+    <p><a href="/wp-content/uploads/switch_org/123/123_i3.webp"><img src="/placeholder.png"></a></p>
+    <h3>《示例》的游戏简介</h3>
+    <a href="/wp-content/uploads/switch_org/123/123_i4.webp">图片</a>
+    <img data-src="/wp-content/uploads/switch_org/123/123_i5.webp">
+    <h4>关于这款游戏</h4><p>公开内容</p><p>阅读全文</p>
+    <img src="/wp-content/uploads/switch_org/123/irrelevant.webp"></article>)html");
+    check(linked618.error.empty() && linked618.screenshots.size()==3 &&
+          linked618.screenshots[0]=="https://www.switch618.com/wp-content/uploads/switch_org/123/123_i3.webp" &&
+          linked618.screenshots[1]=="https://www.switch618.com/wp-content/uploads/switch_org/123/123_i4.webp","618 named heading and linked article images");
+    check(parse618LoginQr(R"html(<img src="/advertisement.png"><img alt="微信公众号二维码" src="/wx.png">)html")==
+          "https://www.switch618.com/wx.png","recognize explicitly labelled native login QR");
+    check(parse618LoginQr(R"html(<img alt="微信二维码" src="https://untrusted.example/qr.png">)html").empty(),"reject unrelated QR origin");
+    check(valid618Code("123456") && !valid618Code("12345") && !valid618Code("12345a"),"validate native verification input");
     listing618.pageUrl="https://www.switch618.com.evil.example/123.html";
     check(!supportsSiteDetail(listing618) && siteAccountPage(listing618).empty(),"reject forged 618 account origin");
     const auto wrapped=detailLines("中文ABC\n第二行",4);

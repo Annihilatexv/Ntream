@@ -71,7 +71,10 @@ struct GameDetail {
     bool loginRequired = false;
 };
 bool supportsSiteDetail(const GameListing& listing);
-// Verified same-origin article for the site's own account UI; no credentials exported.
+// Public QR image only; no inferred authentication endpoint.
+std::string parse618LoginQr(const std::string& body);
+bool valid618Code(const std::string& code);
+// Verified same-origin article identity; native account UI only.
 std::string siteAccountPage(const GameListing& listing);
 GameDetail parseSiteDetail(const GameListing& listing, const std::string& body);
 // UTF-8-safe approximate wrap for the native detail text area.

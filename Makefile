@@ -46,10 +46,6 @@ $(BUILD)/share_link.o: core/source/share_link.cpp core/include/ntream/share_link
 	mkdir -p $(BUILD)
 	$(CXX) $(CXXFLAGS) -c $< -o $@
 
-$(BUILD)/browser.o: app/source/browser.cpp app/source/browser.hpp core/include/ntream/share_link.hpp
-	mkdir -p $(BUILD)
-	$(CXX) $(CXXFLAGS) -c $< -o $@
-
 $(BUILD)/cover.o: app/source/cover.cpp app/source/cover.hpp core/include/ntream/http.hpp third_party/stb_image.h
 	mkdir -p $(BUILD)
 	$(CXX) $(CXXFLAGS) -c $< -o $@
@@ -58,7 +54,7 @@ $(TARGET).elf: $(BUILD)/cover.o $(BUILD)/main.o $(BUILD)/http.o $(BUILD)/search.
 	$(CXX) $(LDFLAGS) $^ -lcurl -lwebp $(FREETYPE_LIBS) -lz -lnx -o $@
 
 $(TARGET).nacp: Makefile
-	nacptool --create "Ntream" "Ntream contributors" "0.0.20" $@
+	nacptool --create "Ntream" "Ntream contributors" "0.0.21" $@
 
 $(TARGET).nro: $(TARGET).elf $(TARGET).nacp $(wildcard resources/*)
 	elf2nro $(TARGET).elf $@ --nacp=$(TARGET).nacp --romfsdir=resources

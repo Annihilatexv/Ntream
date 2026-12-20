@@ -20,7 +20,7 @@
 
 namespace {
 using namespace ntream;
-constexpr const char* Version = "0.0.20";
+constexpr const char* Version = "0.0.21";
 std::string readFile(const std::string& path, std::size_t limit) {
     std::ifstream file(path, std::ios::binary);
     if (!file) throw std::runtime_error("Cannot open configuration/resource file");
@@ -72,22 +72,28 @@ bool saveBrowsePreferences(const BrowsePreferences& prefs) {
     std::remove(backup.c_str());
     return true;
 }
-// Use the website's own account form in the system web applet. The native
-// public metadata session is deliberately independent of browser credentials.
-std::string openAccountPage(const std::string& url) {
-    WebCommonConfig config{};
-    WebCommonReply reply{};
-    Result rc=webNewsCreate(&config,url.c_str());
-    if(R_SUCCEEDED(rc)) rc=webConfigSetEcClientCert(&config,false);
-    if(R_SUCCEEDED(rc)) rc=webConfigSetFooter(&config,true);
-    if(R_SUCCEEDED(rc)) rc=webConfigSetPointer(&config,true);
-    if(R_SUCCEEDED(rc)) rc=webConfigSetLeftStickMode(&config,WebLeftStickMode_Pointer);
-    if(R_SUCCEEDED(rc)) rc=webConfigShow(&config,&reply);
-    if(R_FAILED(rc)) {
-        char code[16];std::snprintf(code,sizeof(code),"%08X",static_cast<unsigned int>(rc));
-        return std::string("网页组件启动失败 0x")+code;
-    }
-    return "已返回应用；网页登录状态未同步到原生请求";
+struct LoginJob {
+    Thread thread{};
+    std::atomic<bool> done{false},cancel{false};
+    bool active=false;
+    std::string article,error;
+    Cover qr;
+};
+void fetchLogin(void* opaque) {
+    auto& job=*static_cast<LoginJob*>(opaque);
+    try {
+        for(const auto& url: {std::string("https://www.switch618.com/login"),job.article}) {
+            if(job.cancel.load()) break;
+            auto response=httpsGet(url,{},4*1024*1024,false,&job.cancel);
+            if(!response.ok()) continue;
+            const auto qr=parse618LoginQr(response.body);
+            if(qr.empty()) continue;
+            auto image=httpsGet(qr,{},2*1024*1024,false,&job.cancel);
+            if(image.ok() && decodeCover(job.qr,image.body)) {job.error.clear();break;}
+        }
+        if(job.qr.pixels.empty()) job.error="未找到可验证的原站微信二维码";
+    } catch (...) {job.error="登录页面读取失败";}
+    job.done.store(true,std::memory_order_release);
 }
 struct DetailJob {
     GameListing listing;
@@ -142,7 +148,7 @@ int main() {
     if (!ui.initialize()) {
         ui.close();
         consoleInit(nullptr);
-        std::printf("Ntream v0.0.20: graphics/shared font initialization failed. Press + to exit.\n");
+        std::printf("Ntream v0.0.21: graphics/shared font initialization failed. Press + to exit.\n");
         padConfigureInput(1, HidNpadStyleSet_NpadStandard);
         PadState fallbackPad;
         padInitializeDefault(&fallbackPad);
@@ -340,6 +346,12 @@ int main() {
     int galleryTop=0, accountButtonTop=-1000;
     bool detailGesture=false, detailDragged=false;
     std::string accountMessage;
+    LoginJob loginJob;
+    bool loginOpen=false;
+    int loginFocus=0;
+    std::string loginCode;
+    Cover loginQr;
+    auto closeLogin=[&] { if(loginJob.active) loginJob.cancel.store(true);loginOpen=false;loginCode.clear();loginQr={};dirty=true; };
     auto moveShot=[&](int direction) {
         const auto n=detailData.screenshots.size();
         if(n) {
@@ -383,11 +395,26 @@ int main() {
             }
         }
         if (pendingLoad && !busy()) { pendingLoad = false; load(); }
+        if(loginJob.active && loginJob.done.load(std::memory_order_acquire)) {
+            threadWaitForExit(&loginJob.thread);threadClose(&loginJob.thread);
+            if(loginOpen && !loginJob.cancel.load()) {
+                loginQr=std::move(loginJob.qr);accountMessage=loginJob.error;
+                dirty=true;
+            }
+            loginJob.active=false;
+        }
         padUpdate(&pad);
         auto buttons = padGetButtonsDown(&pad);
         HidTouchScreenState touch{};
         const bool touching = hidGetTouchScreenStates(&touch, 1) > 0 && touch.count > 0;
-        if (detail && !games.empty()) {
+        if(loginOpen) {
+            if(touching && !touchHeld) {
+                const int x=touch.touches[0].x,y=touch.touches[0].y;
+                if(x>=610 && x<1060 && y>=300 && y<360) {loginFocus=0;buttons|=HidNpadButton_A;}
+                else if(x>=610 && x<1060 && y>=380 && y<440) {loginFocus=1;buttons|=HidNpadButton_A;}
+                else if(x<350 || x>1130 || y<150 || y>580) buttons|=HidNpadButton_B;
+            }
+        } else if (detail && !games.empty()) {
             if(touching && !touchHeld) {
                 detailTouchX=touch.touches[0].x; detailTouchY=touch.touches[0].y;
                 detailGesture=true;detailDragged=false;
@@ -463,7 +490,35 @@ int main() {
         }
         touchHeld = touching;
         if (buttons & HidNpadButton_Plus) break;
-        if (detail && !games.empty()) {
+        if(loginOpen) {
+            if(buttons & HidNpadButton_B) closeLogin();
+            else {
+                if(buttons & (HidNpadButton_Up|HidNpadButton_Down)) {loginFocus=1-loginFocus;dirty=true;}
+                if(buttons & HidNpadButton_A) {
+                    if(loginFocus==0) {
+                        SwkbdConfig keyboard;
+                        if(R_SUCCEEDED(swkbdCreate(&keyboard,0))) {
+                            swkbdConfigMakePresetDefault(&keyboard);
+                            swkbdConfigSetGuideText(&keyboard,"6-digit WeChat code");
+                            swkbdConfigSetStringLenMax(&keyboard,6);
+                            char value[16]={};
+                            const auto rc=swkbdShow(&keyboard,value,sizeof(value));
+                            swkbdClose(&keyboard);
+                            if(R_SUCCEEDED(rc) && valid618Code(value)) loginCode=value;
+                            else if(R_SUCCEEDED(rc)) {loginCode.clear();accountMessage="请输入6位数字验证码";}
+                            for(volatile char* ptr=value;ptr<value+sizeof(value);++ptr) *ptr=0;
+                        }
+                    } else {
+                        // Do not send a user's code before the real site POST
+                        // action, fields and success verification are established.
+                        accountMessage="登录协议待核实，验证码未发送";
+                        loginCode.clear();
+                    }
+                    dirty=true;
+                }
+            }
+            buttons=0;
+        } else if (detail && !games.empty()) {
             if(buttons & HidNpadButton_B) {detail=false;resetDetail();}
             else {
                 if(buttons & HidNpadButton_Left) moveShot(-1);
@@ -479,11 +534,17 @@ int main() {
                 if(buttons & HidNpadButton_A) {
                     const auto url=siteAccountPage(games[selected].listings[detailSource]);
                     if(!url.empty()) {
-                        if(detailJob.active) detailJob.cancel.store(true,std::memory_order_relaxed);
-                        accountMessage=openAccountPage(url);
-                        // Returning from a web applet is not proof of authentication.
-                        // No native cookie import or private data requests are performed.
-                        if(detailJob.active && detailLoading) detailStarted=false;
+                        loginOpen=true;loginFocus=0;loginCode.clear();loginQr={};
+                        accountMessage="正在读取原站公开登录页面…";
+                        if(!loginJob.active && networkReady) {
+                            loginJob.article=url;loginJob.error.clear();loginJob.qr={};
+                            loginJob.cancel.store(false);loginJob.done.store(false);
+                            if(R_SUCCEEDED(threadCreate(&loginJob.thread,fetchLogin,&loginJob,nullptr,256*1024,0x2c,-2))) {
+                                loginJob.active=R_SUCCEEDED(threadStart(&loginJob.thread));
+                                if(!loginJob.active) threadClose(&loginJob.thread);
+                            }
+                        }
+                        if(!loginJob.active) accountMessage="登录页面暂不可读取";
                         dirty=true;
                     }
                 }
@@ -814,8 +875,8 @@ int main() {
                     ui.rect(x,y,w,92,panel);
                     accountButtonTop=y+4;
                     ui.rect(x+14,y+4,w-28,44,RGBA8_MAXALPHA(36,91,86));
-                    ui.text(x+28,y+12,detailData.loginRequired?"A  前往网站登录（微信验证码）":"A  打开网站账号页面",22,accent,900);
-                    ui.text(x+14,y+56,accountMessage.empty()?"在网页内完成官方登录；原生会话未同步":accountMessage,17,muted,920);
+                    ui.text(x+28,y+12,"A  微信验证码登录",22,accent,900);
+                    ui.text(x+14,y+56,"原生登录面板；认证接口尚待核实",17,muted,920);
                     y+=102;
                 } else if(detailData.links.empty()) {
                     ui.rect(x,y,w,42,panel);
@@ -864,7 +925,7 @@ int main() {
             }
             ui.text(280, 650, preferenceSaveFailed ? "来源选择保存失败，请检查 SD 卡；本次选择仍有效" : message, 15, muted, 950);
             ui.text(280, 684,
-                detail ? "←/→ 截图   ↑/↓ 滚动   L/R 来源   A 网站   Y 重试   B 返回" :
+                detail ? "←/→ 截图   ↑/↓ 滚动   L/R 来源   A 登录   Y 重试   B 返回" :
                 "上一页 L                 下一页 R                 刷新 Y", 17, muted, 950);
             if (filterOpen) {
                 const auto filters=currentFilters();
@@ -896,6 +957,23 @@ int main() {
                     ui.text(filterX+190,footer+6,"A 确定  L/R 筛选组  B 关闭",18,muted,440);
                 }
             }
+            if(loginOpen) {
+                ui.rect(350,150,780,430,RGBA8_MAXALPHA(39,52,72));
+                ui.rect(352,152,776,426,RGBA8_MAXALPHA(25,35,53));
+                ui.text(378,172,"Switch618 微信登录",28,white,700);
+                ui.rect(378,226,202,202,RGBA8_MAXALPHA(18,26,40));
+                if(!loginQr.pixels.empty()) ui.coverImage(378+(202-loginQr.width)/2,226+(202-loginQr.height)/2,loginQr);
+                else ui.text(390,308,loginJob.active?"读取二维码…":"二维码未获取",18,muted,180);
+                ui.text(610,224,"微信扫码关注，回复“登录”获取验证码",19,white,450);
+                ui.text(610,262,"验证码",18,muted,450);
+                ui.rect(610,300,450,60,loginFocus==0?accent:RGBA8_MAXALPHA(39,52,72));
+                ui.rect(612,302,446,56,RGBA8_MAXALPHA(18,26,40));
+                ui.text(626,314,loginCode.empty()?"输入6位验证码":"******",24,white,420);
+                ui.rect(610,380,450,60,loginFocus==1?RGBA8_MAXALPHA(69,82,103):RGBA8_MAXALPHA(39,52,72));
+                ui.text(626,392,"提交（协议未核实）",23,muted,420);
+                ui.text(378,463,accountMessage,19,muted,720);
+                ui.text(378,510,"验证码不上传、不保存；B 关闭",18,muted,700);
+            }
             ui.end();
             dirty = false;
         }
@@ -913,6 +991,9 @@ int main() {
     if(detailJob.active) {
         detailJob.cancel.store(true,std::memory_order_relaxed);
         threadWaitForExit(&detailJob.thread);threadClose(&detailJob.thread);
+    }
+    if(loginJob.active) {
+        loginJob.cancel.store(true);threadWaitForExit(&loginJob.thread);threadClose(&loginJob.thread);
     }
     if (romfsReady) romfsExit();
     if (networkReady) shutdownHttp();
