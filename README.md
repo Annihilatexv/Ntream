@@ -24,6 +24,8 @@ v0.0.13 的已核验构建为 [main #23](https://github.com/Annihilatexv/Ntream/
 
 - [开发计划书](docs/DEVELOPMENT_PLAN.md)
 - [搜索原型与真机验证](docs/SEARCH.md)
+- [游戏源接入开发规范](docs/SOURCE_INTEGRATION.md)（新增网站、栏目、原生筛选、解析、测试）
+- [新游戏源接入记录模板](docs/SOURCE_TEMPLATE.md)
 - [网页访问与夸克链接回传](docs/BROWSING.md)
 
 ## 平台
