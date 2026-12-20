@@ -111,11 +111,19 @@ BrowsePreferences parseBrowsePreferences(const std::string& body) {
     if (body.size() > 4096) return {};
     const auto root = Json::parse(body, nullptr, false);
     if (!root.is_object() || !root.contains("schema") || root["schema"] != 1) return {};
-    return {field(root, "latest_source_id", 128), field(root, "popular_source_id", 128)};
+    BrowsePreferences prefs{field(root, "latest_source_id", 128), field(root, "popular_source_id", 128), {}};
+    if (root.contains("site_selections") && root["site_selections"].is_object()) {
+        const auto& values = root["site_selections"];
+        for (auto it = values.begin(); it != values.end() && prefs.siteSelections.size() < 64; ++it)
+            if (it.key().size() <= 128 && it.value().is_string() &&
+                it.value().get_ref<const std::string&>().size() <= 128)
+                prefs.siteSelections[it.key()] = it.value().get<std::string>();
+    }
+    return prefs;
 }
 std::string serializeBrowsePreferences(const BrowsePreferences& prefs) {
     return Json{{"schema", 1}, {"latest_source_id", prefs.latestSourceId},
-                {"popular_source_id", prefs.popularSourceId}}.dump(2) + "\n";
+                {"popular_source_id", prefs.popularSourceId}, {"site_selections", prefs.siteSelections}}.dump(2) + "\n";
 }
 std::string resolveBrowseSource(const std::vector<SearchSource>& sources,
                                 BrowseMode mode, const BrowsePreferences& prefs) {

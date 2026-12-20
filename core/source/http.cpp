@@ -61,7 +61,7 @@ HttpResponse httpsGet(const std::string& url, const std::string& caFile, std::si
         option(CURLOPT_XFERINFODATA, const_cast<std::atomic<bool>*>(cancel));
     }
     option(CURLOPT_NOSIGNAL, 1L);
-    option(CURLOPT_USERAGENT, "Ntream/0.0.16");
+    option(CURLOPT_USERAGENT, "Ntream/0.0.17");
     option(CURLOPT_WRITEFUNCTION, &receive);
     option(CURLOPT_WRITEDATA, &buffer);
     if (!caFile.empty()) option(CURLOPT_CAINFO, caFile.c_str());

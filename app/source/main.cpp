@@ -18,7 +18,7 @@
 
 namespace {
 using namespace ntream;
-constexpr const char* Version = "0.0.16";
+constexpr const char* Version = "0.0.17";
 std::string readFile(const std::string& path, std::size_t limit) {
     std::ifstream file(path, std::ios::binary);
     if (!file) throw std::runtime_error("Cannot open configuration/resource file");
@@ -74,7 +74,7 @@ struct Job {
     SearchSource source;
     SourceResult result;
     BrowseMode mode = BrowseMode::Latest;
-    std::string query;
+    std::string query, websiteUrl;
     std::size_t page = 1;
     Thread thread{};
     bool started = false;
@@ -84,10 +84,10 @@ struct Job {
 void fetch(void* opaque) {
     auto& job = *static_cast<Job*>(opaque);
     try {
-        const auto url = requestUrl(job.source, job.mode, job.query, job.page);
-        const auto response = httpsGet(url, {}, 2 * 1024 * 1024);
+        const auto url = job.websiteUrl.empty() ? requestUrl(job.source, job.mode, job.query, job.page) : job.websiteUrl;
+        const auto response = httpsGet(url, {}, job.websiteUrl.empty() ? 2 * 1024 * 1024 : 4 * 1024 * 1024);
         if (response.ok()) {
-            job.result = parseListings(job.source, response.body);
+            job.result = job.websiteUrl.empty() ? parseListings(job.source, response.body) : parseSiteListings(job.source, response.body);
             if (job.mode == BrowseMode::Popular && job.source.format == SourceFormat::WordPress)
                 for (std::size_t i = 0; i < job.result.games.size(); ++i)
                     job.result.games[i].popularRank = static_cast<int>(i + 1);
@@ -107,7 +107,7 @@ int main() {
     if (!ui.initialize()) {
         ui.close();
         consoleInit(nullptr);
-        std::printf("Ntream v0.0.16: graphics/shared font initialization failed. Press + to exit.\n");
+        std::printf("Ntream v0.0.17: graphics/shared font initialization failed. Press + to exit.\n");
         padConfigureInput(1, HidNpadStyleSet_NpadStandard);
         PadState fallbackPad;
         padInitializeDefault(&fallbackPad);
@@ -137,6 +137,8 @@ int main() {
     bool detail = false, dirty = true, configurationReady = false;
     bool sourceFocus = false, pendingLoad = false, preferenceSaveFailed = false;
     BrowsePreferences prefs;
+    bool filterOpen = false;
+    std::size_t filterGroup = 0, filterChoice = 0;
     try { prefs = parseBrowsePreferences(readFile(BrowseConfig, 4096)); }
     catch (const std::exception&) {
         // Recover the previous preferences if interrupted during replacement.
@@ -156,6 +158,10 @@ int main() {
         return static_cast<std::size_t>(std::find_if(sources.begin(), sources.end(),
             [&](const auto& source) { return source.id == id; }) - sources.begin());
     };
+    auto currentFilters = [&] {
+        const auto index = sourceIndex();
+        return index < sources.size() ? siteFilters(sources[index], prefs) : std::vector<SiteFilter>{};
+    };
     auto busy = [&] {
         return std::any_of(jobs.begin(), jobs.end(), [](const auto& job) { return !job->collected; });
     };
@@ -165,7 +171,7 @@ int main() {
             previousSource = games[selected].listings.front().sourceId;
             previousUrl = games[selected].listings.front().pageUrl;
         }
-        games = aggregateGames(loaded, mode, query);
+        games = mode == BrowseMode::Search || currentFilters().empty() ? aggregateGames(loaded, mode, query) : siteGames(loaded);
         const auto previous = std::find_if(games.begin(), games.end(), [&](const auto& game) {
             return std::any_of(game.listings.begin(), game.listings.end(), [&](const auto& listing) {
                 return listing.sourceId == previousSource && listing.pageUrl == previousUrl;
@@ -188,12 +194,9 @@ int main() {
         message.clear();
         if (!networkReady) { message = "Network initialization failed"; dirty = true; return; }
         for (const auto& source : sourcesForMode(sources, mode, prefs)) {
-            if (mode == BrowseMode::Popular && source.popularEndpoint.empty()) {
-                loaded.push_back({source, {}, "此来源暂无已验证的热门榜单"});
-                continue;
-            }
             auto job = std::make_unique<Job>();
             job->source = source; job->mode = mode; job->query = query; job->page = page;
+            if (mode != BrowseMode::Search) job->websiteUrl = siteRequestUrl(source, prefs, page);
             Result rc = threadCreate(&job->thread, fetch, job.get(), nullptr, 256 * 1024, 0x2c, -2);
             if (R_SUCCEEDED(rc)) {
                 rc = threadStart(&job->thread);
@@ -222,6 +225,22 @@ int main() {
         if (!selectBrowseSource(sources, mode, sources[index].id, prefs)) return;
         preferenceSaveFailed = !saveBrowsePreferences(prefs);
         if (changed) { page = 1; requestReload(); }
+        dirty = true;
+    };
+    auto openFilter = [&](std::size_t group) {
+        const auto filters = currentFilters();
+        if (group >= filters.size() || detail || mode == BrowseMode::Search) return;
+        filterOpen = true; filterGroup = group; filterChoice = siteFilterIndex(filters[group], prefs);
+        dirty = true;
+    };
+    auto applyFilter = [&](std::size_t group, std::size_t choice) {
+        const auto filters = currentFilters();
+        if (group >= filters.size() || choice >= filters[group].options.size()) return;
+        const bool changed = siteFilterIndex(filters[group], prefs) != choice;
+        setSiteFilter(filters[group], choice, prefs);
+        preferenceSaveFailed = !saveBrowsePreferences(prefs);
+        filterOpen = false;
+        if (changed || filters[group].options[choice].value == "rand") { page = 1; requestReload(); }
         dirty = true;
     };
     const std::string coverDirectory = "sdmc:/switch/Ntream/cover-cache";
@@ -282,12 +301,18 @@ int main() {
         const bool touching = hidGetTouchScreenStates(&touch, 1) > 0 && touch.count > 0;
         if (touching && !touchHeld) {
             const int x = touch.touches[0].x, y = touch.touches[0].y;
-            if (x < 246 && y >= 140 && y < 324) {
+            if (filterOpen) {
+                if (x >= 300 && x < 1220 && y >= 116 && y < 168) {
+                    openFilter(static_cast<std::size_t>((x-300)/460));
+                } else if (x >= 300 && x < 1220 && y >= 190 && y < 590) {
+                    const auto choice = static_cast<std::size_t>((y-190)/50*2+(x-300)/460);
+                    applyFilter(filterGroup, choice);
+                } else if (y >= 620) { filterOpen = false; dirty = true; }
+            } else if (x < 246 && y >= 140 && y < 258) {
                 const int tab = (y-140)/66;
-                if (tab == 2) buttons |= HidNpadButton_Minus;
-                else if ((tab == 0 && mode != BrowseMode::Latest) || (tab == 1 && mode != BrowseMode::Popular)) {
-                    mode = tab == 0 ? BrowseMode::Latest : BrowseMode::Popular;
-                    page = 1; sourceFocus = false; requestReload();
+                if (tab == 1) buttons |= HidNpadButton_Minus;
+                else if (mode != BrowseMode::Latest || detail) {
+                    mode = BrowseMode::Latest; page = 1; sourceFocus = false; requestReload();
                 }
             } else if (!detail && mode != BrowseMode::Search &&
                        x >= 274 && x < 1246 && y >= 112 && y < 200) {
@@ -296,6 +321,8 @@ int main() {
                     sourceFocus = true;
                     switchSource(static_cast<std::size_t>(row * 4 + col));
                 }
+            } else if (!detail && mode != BrowseMode::Search && x >= 274 && x < 1246 && y >= 200 && y < 240) {
+                openFilter(static_cast<std::size_t>((x-274)/486));
             } else if (!detail && x >= 274 && x < 1246 && y >= 242 && y < 646) {
                 const auto index = selected/6*6 + (y-242)/202*3 + (x-274)/324;
                 if (index < games.size()) { sourceFocus = false; selected = index; buttons |= HidNpadButton_A; }
@@ -310,10 +337,34 @@ int main() {
         }
         touchHeld = touching;
         if (buttons & HidNpadButton_Plus) break;
+        if (filterOpen) {
+            const auto filters = currentFilters();
+            if (filterGroup >= filters.size()) { filterOpen = false; dirty = true; }
+            else {
+                const auto n = filters[filterGroup].options.size();
+                if (buttons & HidNpadButton_Left) {
+                    if (filterChoice % 2) --filterChoice;
+                    else if (filterGroup > 0) openFilter(filterGroup-1);
+                }
+                if (buttons & HidNpadButton_Right) {
+                    if (filterChoice % 2 == 0 && filterChoice+1 < n) ++filterChoice;
+                    else if (filterGroup+1 < filters.size()) openFilter(filterGroup+1);
+                }
+                if ((buttons & HidNpadButton_Up) && filterChoice >= 2) filterChoice -= 2;
+                if ((buttons & HidNpadButton_Down) && filterChoice+2 < filters[filterGroup].options.size()) filterChoice += 2;
+                if (buttons & HidNpadButton_L) openFilter(0);
+                if (buttons & HidNpadButton_R) openFilter(filters.size()-1);
+                if (buttons & HidNpadButton_A) applyFilter(filterGroup,filterChoice);
+                else if (buttons & (HidNpadButton_B | HidNpadButton_X)) filterOpen = false;
+                if (buttons) dirty = true;
+            }
+            buttons = 0;
+        }
         if (buttons & HidNpadButton_B) { detail = false; dirty = true; }
         if (buttons & HidNpadButton_X) {
-            mode = mode == BrowseMode::Popular ? BrowseMode::Latest : BrowseMode::Popular;
-            page = 1; sourceFocus = false; requestReload();
+            if (mode == BrowseMode::Search) {
+                mode = BrowseMode::Latest; page = 1; sourceFocus = false; requestReload();
+            } else { openFilter(0); buttons = 0; }
         }
         if (!detail && mode != BrowseMode::Search && !sources.empty()) {
             auto index = sourceIndex();
@@ -347,7 +398,7 @@ int main() {
                 }
                 reload = true;
             }
-            if ((buttons & HidNpadButton_R) && !detail && mode != BrowseMode::Popular && page < 100) { ++page; reload = true; }
+            if ((buttons & HidNpadButton_R) && !detail && page < (mode == BrowseMode::Search || currentFilters().empty() ? 100U : 10000U)) { ++page; reload = true; }
             if ((buttons & HidNpadButton_L) && !detail && page > 1) { --page; reload = true; }
             if (buttons & HidNpadButton_Minus) {
                 SwkbdConfig keyboard;
@@ -457,9 +508,9 @@ int main() {
             ui.rect(0, 0, 246, 720, RGBA8_MAXALPHA(20, 28, 44));
             ui.text(28, 26, "Ntream", 34, white, 210);
             ui.text(30, 72, std::string("v") + Version + " / 游戏发现", 18, muted, 210);
-            const char* labels[] = {"最新更新", "热门推荐", "聚合搜索"};
-            const int active = mode == BrowseMode::Latest ? 0 : mode == BrowseMode::Popular ? 1 : 2;
-            for (int i = 0; i < 3; ++i) {
+            const char* labels[] = {"游戏源", "聚合搜索"};
+            const int active = mode == BrowseMode::Search ? 1 : 0;
+            for (int i = 0; i < 2; ++i) {
                 if (active == i) ui.rect(18, 140 + i * 66, 210, 52, RGBA8_MAXALPHA(35, 65, 72));
                 ui.text(36, 150 + i * 66, labels[i], 24, active == i ? accent : muted, 190);
             }
@@ -468,7 +519,8 @@ int main() {
             ui.text(280, 26, detail ? "游戏详情" : labels[active], 32, white, 670);
             ui.text(280, 76, mode == BrowseMode::Search ? "关键词  " + query :
                 detail ? "方向键选择游戏，按 A 进入详情" :
-                "触屏 / ZL·ZR 切换来源，上键进入来源栏", 19, muted, 950);
+                "ZL/ZR 切源  X 筛选  " + std::to_string(games.size()) + " 项" +
+                (busy() ? " / 正在加载..." : ""), 19, muted, 950);
             ui.text(1010, 34, "第 " + std::to_string(page) + " 页", 20, muted, 230);
             if (!detail && mode != BrowseMode::Search) {
                 const auto current = sourceIndex();
@@ -481,11 +533,14 @@ int main() {
                         RGBA8_MAXALPHA(36,91,86) : RGBA8_MAXALPHA(25,35,53));
                     ui.text(x + 12, y + 7, sources[i].name, 20, activeSource ? white : muted, 211);
                 }
-                std::string status = "共 " + std::to_string(games.size()) + " 项";
-                if (busy()) status += " / 正在加载所选来源...";
-                else if (!loaded.empty() && !loaded.front().error.empty()) status = loaded.front().error;
-                ui.text(280, 210, status, 19,
-                    !loaded.empty() && !loaded.front().error.empty() ? RGBA8_MAXALPHA(255,180,132) : muted, 950);
+                const auto filters = currentFilters();
+                for (std::size_t i = 0; i < filters.size(); ++i) {
+                    const int x = 274 + static_cast<int>(i)*486;
+                    ui.rect(x, 200, 478, 38, RGBA8_MAXALPHA(35,65,72));
+                    ui.text(x+12, 206, filters[i].label + "  " +
+                        filters[i].options[siteFilterIndex(filters[i],prefs)].label + "  ▼", 20, accent, 450);
+                }
+                if (filters.empty()) ui.text(280,210,"自定义来源 / 原始订阅",19,muted,950);
             } else if (!detail) {
                 int row = 112;
                 for (const auto& result : loaded) {
@@ -526,13 +581,34 @@ int main() {
                 }
                 if (games.empty() && !busy()) {
                     ui.text(300, 300, "暂无结果", 28, white, 900);
-                    ui.text(300, 350, mode == BrowseMode::Popular ? "来源尚未提供可验证的热门排名" : "请检查来源状态或修改关键词", 21, muted, 900);
+                    ui.text(300, 350, !loaded.empty() && !loaded.front().error.empty() ?
+                        loaded.front().error : "请检查来源状态或修改筛选", 21, muted, 900);
                 }
             }
             ui.text(280, 650, preferenceSaveFailed ? "来源选择保存失败，请检查 SD 卡；本次选择仍有效" : message, 15, muted, 950);
             ui.text(280, 684,
                 detail ? "L/R 切换来源   B 返回   + 退出" :
                 "上一页 L                 下一页 R                 刷新 Y", 17, muted, 950);
+            if (filterOpen) {
+                const auto filters = currentFilters();
+                if (filterGroup < filters.size()) {
+                    ui.rect(266, 100, 990, 546, RGBA8_MAXALPHA(25,35,53));
+                    for (std::size_t i=0; i<filters.size(); ++i) {
+                        const int x=300+static_cast<int>(i)*460;
+                        ui.rect(x,116,450,46,i==filterGroup ? RGBA8_MAXALPHA(36,91,86) : RGBA8_MAXALPHA(20,28,44));
+                        ui.text(x+14,123,filters[i].label,24,i==filterGroup ? accent : muted,420);
+                    }
+                    const auto& filter=filters[filterGroup];
+                    for (std::size_t i=0; i<filter.options.size(); ++i) {
+                        const int x=300+static_cast<int>(i%2)*460, y=190+static_cast<int>(i/2)*50;
+                        const bool chosen=i==siteFilterIndex(filter,prefs);
+                        if (i==filterChoice) ui.rect(x,y,450,44,accent);
+                        ui.rect(x+2,y+2,446,40,chosen ? RGBA8_MAXALPHA(36,91,86) : RGBA8_MAXALPHA(20,28,44));
+                        ui.text(x+14,y+8,filter.options[i].label+(chosen ? "  ✓" : ""),22,chosen ? accent : white,420);
+                    }
+                    ui.text(300,620,"方向键选择  A 确定  L/R 切换筛选组  B 取消",19,muted,920);
+                }
+            }
             ui.end();
             dirty = false;
         }

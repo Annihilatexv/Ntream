@@ -1,5 +1,6 @@
 #pragma once
 #include <cstddef>
+#include <map>
 #include <string>
 #include <vector>
 
@@ -44,6 +45,7 @@ struct GameResult {
 struct BrowsePreferences {
     std::string latestSourceId;
     std::string popularSourceId;
+    std::map<std::string, std::string> siteSelections;
 };
 BrowsePreferences parseBrowsePreferences(const std::string& body);
 std::string serializeBrowsePreferences(const BrowsePreferences& prefs);
@@ -53,6 +55,15 @@ bool selectBrowseSource(const std::vector<SearchSource>& sources, BrowseMode mod
                         const std::string& id, BrowsePreferences& prefs);
 std::vector<SearchSource> sourcesForMode(const std::vector<SearchSource>& sources,
                                        BrowseMode mode, const BrowsePreferences& prefs);
+struct SiteOption { std::string value, label; };
+struct SiteFilter { std::string key, label; std::vector<SiteOption> options; };
+std::vector<SiteFilter> siteFilters(const SearchSource& source, const BrowsePreferences& prefs);
+std::size_t siteFilterIndex(const SiteFilter& filter, const BrowsePreferences& prefs);
+bool setSiteFilter(const SiteFilter& filter, std::size_t option, BrowsePreferences& prefs);
+// Empty URL means a custom source continues using its configured feed.
+std::string siteRequestUrl(const SearchSource& source, const BrowsePreferences& prefs, std::size_t page);
+SourceResult parseSiteListings(const SearchSource& source, const std::string& body);
+std::vector<GameResult> siteGames(const std::vector<SourceResult>& sources);
 std::string encodeQuery(const std::string& value);
 std::string requestUrl(const SearchSource& source, BrowseMode mode,
                        const std::string& query, std::size_t page = 1);

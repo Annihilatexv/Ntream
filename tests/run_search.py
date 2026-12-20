@@ -19,6 +19,6 @@ with tempfile.TemporaryDirectory() as temporary:
     binary = Path(temporary) / 'search-test'
     run(['c++', '-std=c++17', '-Wall', '-Wextra', '-Werror',
          '-I' + str(root / 'core/include'), '-I' + str(root / 'third_party'),
-         str(root / 'core/source/search.cpp'), str(root / 'tests/search_test.cpp'),
+         str(root / 'core/source/search.cpp'), str(root / 'core/source/site.cpp'), str(root / 'tests/search_test.cpp'),
          '-o', str(binary)])
     run([str(binary)], cwd=root)

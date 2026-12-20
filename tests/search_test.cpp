@@ -91,6 +91,31 @@ int main() {
     check(inlineImage.games.size() == 1 && inlineImage.games.front().cover == "https://example.com/images/game.jpg", "article lazy cover resolves on source site");
     check(url.find("_embed=wp%3Afeaturedmedia") != std::string::npos, "request featured media relation");
     const auto config = parseSources(read("resources/sources.json"));
+    BrowsePreferences sitePrefs;
+    auto g = siteFilters(config[0],sitePrefs);
+    check(g.size()==2 && siteRequestUrl(config[0],sitePrefs,1)=="https://www.gamer520.com/gameswitch?order=date", "Gamer520 native sections");
+    setSiteFilter(g[1],4,sitePrefs);
+    setSiteFilter(g[0],1,sitePrefs);
+    g=siteFilters(config[0],sitePrefs);
+    check(siteRequestUrl(config[0],sitePrefs,2)=="https://www.gamer520.com/yzb/page/2?order=date", "port section independent sort");
+    setSiteFilter(g[1],1,sitePrefs);
+    setSiteFilter(g[0],0,sitePrefs);
+    check(siteRequestUrl(config[0],sitePrefs,1)=="https://www.gamer520.com/gameswitch?order=hot", "restore section sort");
+    auto s=siteFilters(config[1],sitePrefs);
+    setSiteFilter(s[0],1,sitePrefs); setSiteFilter(s[1],1,sitePrefs);
+    check(siteRequestUrl(config[1],sitePrefs,3)=="https://www.switch618.com/switch/page/3?c2=365&t=14", "618 combined filters and pagination");
+    const auto restoredSite=parseBrowsePreferences(serializeBrowsePreferences(sitePrefs));
+    check(siteRequestUrl(config[1],restoredSite,1)=="https://www.switch618.com/switch?c2=365&t=14", "persist native filters");
+    check(siteRequestUrl(a,sitePrefs,1).empty(), "custom feed keeps adapter");
+    const auto html=parseSiteListings(config[0], R"html(<html><script>var x='<h2><a href="/999.html">Fake</a></h2>';</script>
+    <article><a href="/12.html"><img src="data:image/gif" data-src="//cdn.example.com/first.jpg"></a><h2 class="entry-title"><a href="/12.html">B &amp; game</a></h2></article>
+    <article><h3><a href="https://www.gamer520.com/9.html"><span>A game</span></a></h3><a href="/9.html"><img src="/images/a.png"></a></article>
+    <h2><a href="https://elsewhere.example/8.html">External</a></h2><h3><a href="/gameswitch">Category</a></h3>
+    <h2><a href="/12.html">Duplicate</a></h2></html>)html");
+    check(html.error.empty() && html.games.size()==2 && html.games[0].title=="B & game" && html.games[0].cover=="https://cdn.example.com/first.jpg" && html.games[1].cover=="https://www.gamer520.com/images/a.png", "website heading and cover metadata");
+    const auto ordered=siteGames({html});
+    check(ordered.size()==2 && ordered[0].title=="B & game" && ordered[1].title=="A game", "keep native page order");
+    check(!parseSiteListings(config[1],"<html>challenge</html>").error.empty(), "website challenge is not data");
     check(config.size() == 2 && config[0].id == "gamer520" && config[1].id == "switch618", "selected candidate sources");
     rejected = false;
     try { parseSources(R"json({"schema":1,"sources":[{"id":"x","name":"x","endpoint":"http://example.com/","format":"json"}]})json"); } catch (...) { rejected = true; }

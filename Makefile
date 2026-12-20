@@ -34,6 +34,10 @@ $(BUILD)/search.o: core/source/search.cpp core/include/ntream/search.hpp third_p
 	mkdir -p $(BUILD)
 	$(CXX) $(CXXFLAGS) -c $< -o $@
 
+$(BUILD)/site.o: core/source/site.cpp core/include/ntream/search.hpp
+	mkdir -p $(BUILD)
+	$(CXX) $(CXXFLAGS) -c $< -o $@
+
 $(BUILD)/ui.o: app/source/ui.cpp app/source/ui.hpp
 	mkdir -p $(BUILD)
 	$(CXX) $(CXXFLAGS) -c $< -o $@
@@ -50,11 +54,11 @@ $(BUILD)/cover.o: app/source/cover.cpp app/source/cover.hpp core/include/ntream/
 	mkdir -p $(BUILD)
 	$(CXX) $(CXXFLAGS) -c $< -o $@
 
-$(TARGET).elf: $(BUILD)/cover.o $(BUILD)/main.o $(BUILD)/http.o $(BUILD)/search.o $(BUILD)/ui.o
+$(TARGET).elf: $(BUILD)/cover.o $(BUILD)/main.o $(BUILD)/http.o $(BUILD)/search.o $(BUILD)/site.o $(BUILD)/ui.o
 	$(CXX) $(LDFLAGS) $^ -lcurl $(FREETYPE_LIBS) -lz -lnx -o $@
 
 $(TARGET).nacp: Makefile
-	nacptool --create "Ntream" "Ntream contributors" "0.0.16" $@
+	nacptool --create "Ntream" "Ntream contributors" "0.0.17" $@
 
 $(TARGET).nro: $(TARGET).elf $(TARGET).nacp $(wildcard resources/*)
 	elf2nro $(TARGET).elf $@ --nacp=$(TARGET).nacp --romfsdir=resources
