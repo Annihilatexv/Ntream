@@ -21,6 +21,9 @@ int main(int argc, char** argv) {
     check(!redirect.ok() && redirect.status == 302, "do not follow redirects");
     check(!ntream::httpsGet(std::string("https://localhost/\0hidden", 25), ca).ok(), "reject embedded NUL");
     check(ntream::httpsGet(base + "redirect", ca, 1024, true).body == "Ntream fixture", "image follows HTTPS redirect");
+    std::atomic<bool> cancel{true};
+    const auto cancelled = ntream::httpsGet(base, ca, 1024, true, &cancel);
+    check(!cancelled.ok() && cancelled.error == "Request cancelled", "cancelled image request");
     ntream::shutdownHttp();
     return failures ? 1 : 0;
 }

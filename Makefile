@@ -22,7 +22,7 @@ LDFLAGS := -specs=$(DEVKITPRO)/libnx/switch.specs $(ARCH) -Wl,--gc-sections -L$(
 .PHONY: all clean
 all: $(TARGET).nro
 
-$(BUILD)/main.o: app/source/main.cpp app/source/ui.hpp core/include/ntream/http.hpp core/include/ntream/search.hpp
+$(BUILD)/main.o: app/source/main.cpp app/source/ui.hpp app/source/cover.hpp core/include/ntream/http.hpp core/include/ntream/search.hpp
 	mkdir -p $(BUILD)
 	$(CXX) $(CXXFLAGS) -c $< -o $@
 
@@ -46,7 +46,7 @@ $(BUILD)/browser.o: app/source/browser.cpp app/source/browser.hpp core/include/n
 	mkdir -p $(BUILD)
 	$(CXX) $(CXXFLAGS) -c $< -o $@
 
-$(BUILD)/cover.o: app/source/cover.cpp app/source/cover.hpp third_party/stb_image.h
+$(BUILD)/cover.o: app/source/cover.cpp app/source/cover.hpp core/include/ntream/http.hpp third_party/stb_image.h
 	mkdir -p $(BUILD)
 	$(CXX) $(CXXFLAGS) -c $< -o $@
 
@@ -54,7 +54,7 @@ $(TARGET).elf: $(BUILD)/cover.o $(BUILD)/main.o $(BUILD)/http.o $(BUILD)/search.
 	$(CXX) $(LDFLAGS) $^ -lcurl $(FREETYPE_LIBS) -lz -lnx -o $@
 
 $(TARGET).nacp: Makefile
-	nacptool --create "Ntream" "Ntream contributors" "0.0.15" $@
+	nacptool --create "Ntream" "Ntream contributors" "0.0.16" $@
 
 $(TARGET).nro: $(TARGET).elf $(TARGET).nacp $(wildcard resources/*)
 	elf2nro $(TARGET).elf $@ --nacp=$(TARGET).nacp --romfsdir=resources

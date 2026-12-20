@@ -6,6 +6,9 @@
 
 namespace ntream {
 namespace {
+int progress(void* opaque, curl_off_t, curl_off_t, curl_off_t, curl_off_t) {
+    return static_cast<const std::atomic<bool>*>(opaque)->load(std::memory_order_relaxed) ? 1 : 0;
+}
 struct Buffer { std::string data; std::size_t limit; bool exceeded = false; };
 std::size_t receive(char* data, std::size_t size, std::size_t count, void* opaque) {
     auto& buffer = *static_cast<Buffer*>(opaque);
@@ -18,8 +21,9 @@ std::size_t receive(char* data, std::size_t size, std::size_t count, void* opaqu
 }
 bool initializeHttp() { return curl_global_init(CURL_GLOBAL_DEFAULT) == CURLE_OK; }
 void shutdownHttp() { curl_global_cleanup(); }
-HttpResponse httpsGet(const std::string& url, const std::string& caFile, std::size_t limit, bool followImageRedirects) {
+HttpResponse httpsGet(const std::string& url, const std::string& caFile, std::size_t limit, bool followImageRedirects, const std::atomic<bool>* cancel) {
     HttpResponse result;
+    if (cancel && cancel->load(std::memory_order_relaxed)) { result.error = "Request cancelled"; return result; }
     if (url.compare(0, 8, "https://") != 0 || url.find('\0') != std::string::npos ||
         caFile.find('\0') != std::string::npos) {
         result.error = "Invalid HTTPS request";
@@ -49,10 +53,15 @@ HttpResponse httpsGet(const std::string& url, const std::string& caFile, std::si
     }
     option(CURLOPT_SSL_VERIFYPEER, 1L);
     option(CURLOPT_SSL_VERIFYHOST, 2L);
-    option(CURLOPT_CONNECTTIMEOUT, 10L);
-    option(CURLOPT_TIMEOUT, 20L);
+    option(CURLOPT_CONNECTTIMEOUT, followImageRedirects ? 5L : 10L);
+    option(CURLOPT_TIMEOUT, followImageRedirects ? 12L : 20L);
+    if (cancel) {
+        option(CURLOPT_NOPROGRESS, 0L);
+        option(CURLOPT_XFERINFOFUNCTION, &progress);
+        option(CURLOPT_XFERINFODATA, const_cast<std::atomic<bool>*>(cancel));
+    }
     option(CURLOPT_NOSIGNAL, 1L);
-    option(CURLOPT_USERAGENT, "Ntream/0.0.15");
+    option(CURLOPT_USERAGENT, "Ntream/0.0.16");
     option(CURLOPT_WRITEFUNCTION, &receive);
     option(CURLOPT_WRITEDATA, &buffer);
     if (!caFile.empty()) option(CURLOPT_CAINFO, caFile.c_str());

@@ -1,6 +1,7 @@
 #include <switch.h>
 #include "ui.hpp"
 #include <map>
+#include <array>
 #include "cover.hpp"
 #include <stdexcept>
 #include <ntream/http.hpp>
@@ -17,7 +18,7 @@
 
 namespace {
 using namespace ntream;
-constexpr const char* Version = "0.0.15";
+constexpr const char* Version = "0.0.16";
 std::string readFile(const std::string& path, std::size_t limit) {
     std::ifstream file(path, std::ios::binary);
     if (!file) throw std::runtime_error("Cannot open configuration/resource file");
@@ -106,7 +107,7 @@ int main() {
     if (!ui.initialize()) {
         ui.close();
         consoleInit(nullptr);
-        std::printf("Ntream v0.0.15: graphics/shared font initialization failed. Press + to exit.\n");
+        std::printf("Ntream v0.0.16: graphics/shared font initialization failed. Press + to exit.\n");
         padConfigureInput(1, HidNpadStyleSet_NpadStandard);
         PadState fallbackPad;
         padInitializeDefault(&fallbackPad);
@@ -223,12 +224,39 @@ int main() {
         if (changed) { page = 1; requestReload(); }
         dirty = true;
     };
+    const std::string coverDirectory = "sdmc:/switch/Ntream/cover-cache";
+    mkdir("sdmc:/switch", 0777);
+    mkdir("sdmc:/switch/Ntream", 0777);
+    mkdir(coverDirectory.c_str(), 0777);
+    constexpr std::size_t memoryLimit = 72;
     std::map<std::string,Cover> cache;
-    Cover cover;
-    Thread coverThread{};
-    std::atomic<bool> coverDone{false};
-    bool fetchingCover = false;
-    struct CoverWork { Cover* cover; std::atomic<bool>* done; } coverWork{&cover, &coverDone};
+    std::map<std::string,std::uint64_t> lastUsed;
+    std::uint64_t accessTick = 0;
+    auto remember = [&](Cover&& cover) {
+        const auto url = cover.url;
+        cache[url] = std::move(cover);
+        lastUsed[url] = ++accessTick;
+        while (cache.size() > memoryLimit) {
+            auto oldest = std::min_element(lastUsed.begin(), lastUsed.end(),
+                [](const auto& a, const auto& b) { return a.second < b.second; });
+            cache.erase(oldest->first);
+            lastUsed.erase(oldest);
+        }
+    };
+    struct CoverJob {
+        Cover cover;
+        Thread thread{};
+        std::atomic<bool> done{false}, cancel{false};
+        const std::string* directory = nullptr;
+        bool active = false;
+    };
+    std::array<CoverJob, 3> coverJobs{};
+    auto coverWorker = [](void* context) {
+        auto& job = *static_cast<CoverJob*>(context);
+        try { fetchCover(job.cover, *job.directory, &job.cancel); }
+        catch (...) { job.cover.error = "无法读取图片"; }
+        job.done.store(true, std::memory_order_release);
+    };
     load();
     while (appletMainLoop()) {
         for (auto& job : jobs) {
@@ -311,7 +339,14 @@ int main() {
         }
         if (!busy()) {
             bool reload = false;
-            if (buttons & HidNpadButton_Y) { cache.clear(); reload = true; }
+            if (buttons & HidNpadButton_Y) {
+                // Refresh feed and retry failures, keep good thumbnails.
+                for (auto it = cache.begin(); it != cache.end();) {
+                    if (!it->second.error.empty()) { lastUsed.erase(it->first); it = cache.erase(it); }
+                    else ++it;
+                }
+                reload = true;
+            }
             if ((buttons & HidNpadButton_R) && !detail && mode != BrowseMode::Popular && page < 100) { ++page; reload = true; }
             if ((buttons & HidNpadButton_L) && !detail && page > 1) { --page; reload = true; }
             if (buttons & HidNpadButton_Minus) {
@@ -346,45 +381,73 @@ int main() {
                 if (!detail) { detail = true; detailSource = 0; dirty = true; }
             }
         }
-        if (fetchingCover && coverDone.load(std::memory_order_acquire)) {
-            threadWaitForExit(&coverThread);
-            threadClose(&coverThread);
-            if (cache.size() >= 36) cache.clear();
-            cache[cover.url] = std::move(cover);
-            fetchingCover = false;
+        for (auto& job : coverJobs) {
+            if (!job.active || !job.done.load(std::memory_order_acquire)) continue;
+            threadWaitForExit(&job.thread);
+            threadClose(&job.thread);
+            if (!job.cancel.load(std::memory_order_relaxed)) {
+                if (job.cover.pixels.empty() && job.cover.error.empty()) job.cover.error = "图片加载失败";
+                remember(std::move(job.cover));
+            }
+            job.active = false;
             dirty = true;
         }
         std::string wantedCover;
         if (detail && !games.empty()) wantedCover = games[selected].listings[detailSource].cover;
         const auto firstCard = selected / 6 * 6;
         auto bestCover = [&](const GameResult& game) {
-            for (const auto& listing : game.listings)
-                if (!listing.cover.empty() && (!cache.count(listing.cover) || cache.at(listing.cover).error.empty()))
-                    return listing.cover;
-            return std::string{};
+            std::string failed;
+            for (const auto& listing : game.listings) {
+                if (listing.cover.empty()) continue;
+                const auto it = cache.find(listing.cover);
+                if (it == cache.end() || it->second.error.empty()) return listing.cover;
+                if (failed.empty()) failed = listing.cover;
+            }
+            return failed; // show the actual error instead of "no cover"
         };
-        if (!detail) {
-            for (auto i = firstCard; i < std::min(firstCard + 6, games.size()); ++i) {
-                const auto& url = bestCover(games[i]);
-                if (!url.empty() && !cache.count(url)) { wantedCover = url; break; }
+        std::vector<std::string> wanted;
+        auto want = [&](const std::string& url) {
+            if (!url.empty() && std::find(wanted.begin(), wanted.end(), url) == wanted.end()) {
+                wanted.push_back(url);
+                if (cache.count(url)) lastUsed[url] = ++accessTick;
             }
+        };
+        if (detail) want(wantedCover);
+        else if (!games.empty()) {
+            // Selected card first; all visible cards ahead of next-screen prefetch.
+            want(bestCover(games[selected]));
+            for (auto i = firstCard; i < std::min(firstCard + 6, games.size()); ++i)
+                want(bestCover(games[i]));
+            const bool visibleReady = std::all_of(wanted.begin(), wanted.end(),
+                [&](const auto& url) { return cache.count(url) != 0; });
+            if (visibleReady)
+                for (auto i = firstCard + 6; i < std::min(firstCard + 12, games.size()); ++i)
+                    want(bestCover(games[i]));
         }
-        if (!fetchingCover && !wantedCover.empty() && !cache.count(wantedCover)) {
-            cover = {};
-            cover.url = wantedCover;
-            coverDone.store(false);
-            auto worker = [](void* context) {
-                auto& work = *static_cast<CoverWork*>(context);
-                try { fetchCover(*work.cover); }
-                catch (...) { work.cover->error = "无法读取图片"; }
-                work.done->store(true, std::memory_order_release);
-            };
-            if (R_SUCCEEDED(threadCreate(&coverThread, worker, &coverWork, nullptr, 256*1024, 0x2c, -2))) {
-                fetchingCover = R_SUCCEEDED(threadStart(&coverThread));
-                if (!fetchingCover) threadClose(&coverThread);
+        for (auto& job : coverJobs) {
+            if (job.active && std::find(wanted.begin(), wanted.end(), job.cover.url) == wanted.end())
+                job.cancel.store(true, std::memory_order_relaxed);
+        }
+        if (networkReady) for (const auto& url : wanted) {
+            if (cache.count(url) || std::any_of(coverJobs.begin(), coverJobs.end(),
+                [&](const auto& job) { return job.active && job.cover.url == url; })) continue;
+            auto it = std::find_if(coverJobs.begin(), coverJobs.end(), [](const auto& job) { return !job.active; });
+            if (it == coverJobs.end()) break;
+            auto& job = *it;
+            job.cover = {};
+            job.cover.url = url;
+            job.directory = &coverDirectory;
+            job.done.store(false);
+            job.cancel.store(false);
+            if (R_SUCCEEDED(threadCreate(&job.thread, coverWorker, &job, nullptr, 256*1024, 0x2c, -2))) {
+                job.active = R_SUCCEEDED(threadStart(&job.thread));
+                if (!job.active) threadClose(&job.thread);
             }
-            if (!fetchingCover) { cover.error = "图片任务启动失败"; cache[wantedCover] = std::move(cover); }
-            dirty = true;
+            if (!job.active) {
+                job.cover.error = "图片任务启动失败";
+                remember(std::move(job.cover));
+                dirty = true;
+            }
         }
         if (dirty) {
             ui.begin();
@@ -475,11 +538,14 @@ int main() {
         }
         svcSleepThread(16000000);
     }
+    for (auto& job : coverJobs) if (job.active) job.cancel.store(true, std::memory_order_relaxed);
     // Requests have a bounded timeout. Join every worker before freeing state or SSL.
     for (auto& job : jobs) if (job->started && !job->collected) {
         threadWaitForExit(&job->thread); threadClose(&job->thread);
     }
-    if (fetchingCover) { threadWaitForExit(&coverThread); threadClose(&coverThread); }
+    for (auto& job : coverJobs) if (job.active) {
+        threadWaitForExit(&job.thread); threadClose(&job.thread);
+    }
     if (romfsReady) romfsExit();
     if (networkReady) shutdownHttp();
     if (R_SUCCEEDED(sockets)) socketExit();
