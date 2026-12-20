@@ -44,7 +44,7 @@ HttpResponse httpsGet(const std::string& url, const std::string& caFile, std::si
     option(CURLOPT_CONNECTTIMEOUT, 10L);
     option(CURLOPT_TIMEOUT, 20L);
     option(CURLOPT_NOSIGNAL, 1L);
-    option(CURLOPT_USERAGENT, "Ntream/0.0.6");
+    option(CURLOPT_USERAGENT, "Ntream/0.0.7");
     option(CURLOPT_WRITEFUNCTION, &receive);
     option(CURLOPT_WRITEDATA, &buffer);
     if (!caFile.empty()) option(CURLOPT_CAINFO, caFile.c_str());

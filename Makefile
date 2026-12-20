@@ -42,7 +42,7 @@ $(TARGET).elf: $(BUILD)/main.o $(BUILD)/http.o $(BUILD)/search.o $(BUILD)/ui.o
 	$(CXX) $(LDFLAGS) $^ -lcurl $(FREETYPE_LIBS) -lz -lnx -o $@
 
 $(TARGET).nacp: Makefile
-	nacptool --create "Ntream" "Ntream contributors" "0.0.6" $@
+	nacptool --create "Ntream" "Ntream contributors" "0.0.7" $@
 
 $(TARGET).nro: $(TARGET).elf $(TARGET).nacp $(wildcard resources/*)
 	elf2nro $(TARGET).elf $@ --nacp=$(TARGET).nacp --romfsdir=resources

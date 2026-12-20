@@ -14,7 +14,7 @@
 
 namespace {
 using namespace ntream;
-constexpr const char* Version = "0.0.6";
+constexpr const char* Version = "0.0.7";
 std::string readFile(const std::string& path, std::size_t limit) {
     std::ifstream file(path, std::ios::binary);
     if (!file) throw std::runtime_error("Cannot open configuration/resource file");
@@ -71,7 +71,7 @@ int main() {
     if (!ui.initialize()) {
         ui.close();
         consoleInit(nullptr);
-        std::printf("Ntream v0.0.6: graphics/shared font initialization failed. Press + to exit.\n");
+        std::printf("Ntream v0.0.7: graphics/shared font initialization failed. Press + to exit.\n");
         padConfigureInput(1, HidNpadStyleSet_NpadStandard);
         PadState fallbackPad;
         padInitializeDefault(&fallbackPad);
@@ -227,9 +227,9 @@ int main() {
                     std::to_string(result.games.size()) + " 条" : result.error), 17,
                     result.error.empty() ? accent : RGBA8_MAXALPHA(255, 180, 132), 950);
                 row += 23;
-                if (row > 204) break;
+                if (row > 181) break;
             }
-            ui.text(280, 210, "共 " + std::to_string(games.size()) + " 项" + (busy() ? " / 正在加载来源..." : ""), 19, muted, 900);
+            ui.text(280, 210, "来源 " + std::to_string(loaded.size()) + "/" + std::to_string(demo ? loaded.size() : sources.size()) + "  /  共 " + std::to_string(games.size()) + " 项" + (busy() ? " / 正在加载来源..." : ""), 19, muted, 900);
             if (detail && !games.empty()) {
                 const auto& game = games[selected];
                 ui.rect(274, 250, 970, 330, RGBA8_MAXALPHA(25, 35, 53));
