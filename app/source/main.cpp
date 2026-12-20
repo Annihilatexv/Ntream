@@ -16,7 +16,7 @@
 
 namespace {
 using namespace ntream;
-constexpr const char* Version = "0.0.12";
+constexpr const char* Version = "0.0.13";
 std::string readFile(const std::string& path, std::size_t limit) {
     std::ifstream file(path, std::ios::binary);
     if (!file) throw std::runtime_error("Cannot open configuration/resource file");
@@ -67,7 +67,7 @@ int main() {
     if (!ui.initialize()) {
         ui.close();
         consoleInit(nullptr);
-        std::printf("Ntream v0.0.12: graphics/shared font initialization failed. Press + to exit.\n");
+        std::printf("Ntream v0.0.13: graphics/shared font initialization failed. Press + to exit.\n");
         padConfigureInput(1, HidNpadStyleSet_NpadStandard);
         PadState fallbackPad;
         padInitializeDefault(&fallbackPad);
@@ -82,6 +82,8 @@ int main() {
     padConfigureInput(1, HidNpadStyleSet_NpadStandard);
     PadState pad;
     padInitializeDefault(&pad);
+    hidInitializeTouchScreen();
+    bool touchHeld = false;
     const Result sockets = socketInitializeDefault();
     const bool networkReady = R_SUCCEEDED(sockets) && initializeHttp();
     const bool romfsReady = R_SUCCEEDED(romfsInit());
@@ -173,7 +175,31 @@ int main() {
             }
         }
         padUpdate(&pad);
-        const auto buttons = padGetButtonsDown(&pad);
+        auto buttons = padGetButtonsDown(&pad);
+        HidTouchScreenState touch{};
+        const bool touching = hidGetTouchScreenStates(&touch, 1) > 0 && touch.count > 0;
+        if (touching && !touchHeld) {
+            const int x = touch.touches[0].x, y = touch.touches[0].y;
+            if (x < 246 && y >= 140 && y < 324 && !busy()) {
+                const int tab = (y-140)/66;
+                if (tab == 2) buttons |= HidNpadButton_Minus;
+                else if ((tab == 0 && mode != BrowseMode::Latest) || (tab == 1 && mode != BrowseMode::Popular)) {
+                    mode = tab == 0 ? BrowseMode::Latest : BrowseMode::Popular;
+                    page = 1; load();
+                }
+            } else if (!detail && x >= 274 && x < 1246 && y >= 242 && y < 646) {
+                const auto index = selected/6*6 + (y-242)/202*3 + (x-274)/324;
+                if (index < games.size()) { selected = index; buttons |= HidNpadButton_A; }
+            } else if (y >= 674 && x >= 274) {
+                if (detail) buttons |= HidNpadButton_B;
+                else if (x < 550) buttons |= HidNpadButton_L;
+                else if (x < 820) buttons |= HidNpadButton_R;
+                else buttons |= HidNpadButton_Y;
+            } else if (detail && y >= 450 && y < 510 && x >= 296 && x < 900) {
+                buttons |= x < 550 ? HidNpadButton_L : HidNpadButton_R;
+            }
+        }
+        touchHeld = touching;
         if (buttons & HidNpadButton_Plus) break;
         if (buttons & HidNpadButton_B) { detail = false; dirty = true; }
         if (!busy()) {
@@ -226,9 +252,15 @@ int main() {
         std::string wantedCover;
         if (detail && !games.empty()) wantedCover = games[selected].listings[detailSource].cover;
         const auto firstCard = selected / 6 * 6;
+        auto bestCover = [&](const GameResult& game) {
+            for (const auto& listing : game.listings)
+                if (!listing.cover.empty() && (!cache.count(listing.cover) || cache.at(listing.cover).error.empty()))
+                    return listing.cover;
+            return std::string{};
+        };
         if (!detail) {
             for (auto i = firstCard; i < std::min(firstCard + 6, games.size()); ++i) {
-                const auto& url = games[i].listings.front().cover;
+                const auto& url = bestCover(games[i]);
                 if (!url.empty() && !cache.count(url)) { wantedCover = url; break; }
             }
         }
@@ -297,7 +329,7 @@ int main() {
                     int x = 274 + int((i-firstCard)%3)*324;
                     int y = 242 + int((i-firstCard)/3)*202;
                     ui.rect(x,y,312,196,i == selected ? RGBA8_MAXALPHA(36,91,86) : RGBA8_MAXALPHA(25,35,53));
-                    const auto& url = games[i].listings.front().cover;
+                    const auto& url = bestCover(games[i]);
                     auto image = cache.find(url);
                     if (image != cache.end() && !image->second.pixels.empty())
                         ui.coverImage(x+16+(280-image->second.width)/2,y+4,image->second);
@@ -312,7 +344,7 @@ int main() {
             ui.text(280, 650, message, 15, muted, 950);
             ui.text(280, 684,
                 detail ? "L/R 切换来源   B 返回   + 退出" :
-                "A 详情   X 切换推荐   - 搜索   Y 刷新   + 退出", 17, muted, 950);
+                "上一页 L                 下一页 R                 刷新 Y", 17, muted, 950);
             ui.end();
             dirty = false;
         }
