@@ -68,6 +68,8 @@ struct GameDetail {
     std::string cover, introduction, error;
     std::vector<std::string> screenshots;
     std::vector<DetailLink> links;
+    std::vector<std::string> resourceImages;
+    std::string resourceStatus;
     bool loginRequired = false;
 };
 bool supportsSiteDetail(const GameListing& listing);

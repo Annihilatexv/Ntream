@@ -16,3 +16,6 @@ bool writeCoverCache(const std::string& directory, const Cover& cover);
 bool decodeCover(Cover& cover, const std::string& body);
 void fetchCover(Cover& cover, const std::string& directory,
                 const std::atomic<bool>* cancel = nullptr);
+
+// Original resolution, bounded grayscale for local QR recognition.
+bool decodeQrPixels(const std::string& body, std::vector<std::uint8_t>& pixels, int& w, int& h);

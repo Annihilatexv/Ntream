@@ -14,3 +14,5 @@ System shared fonts are accessed at runtime and are not redistributed here.
 
 Static WebP decoding uses libwebp 1.6.0, Copyright Google Inc., BSD-3-Clause.
 See LIBWEBP.COPYING and LIBWEBP.PATENTS in the build artifact.
+
+quirc v1.2 (542848dd6b9b0eaa9587bbf25b9bc67bd8a71fca), Copyright 2010-2012 Daniel Beer, ISC License. See quirc/LICENSE.

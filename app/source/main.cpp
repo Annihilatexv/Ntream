@@ -5,6 +5,7 @@
 #include <chrono>
 #include <cstdlib>
 #include "cover.hpp"
+#include "qr.hpp"
 #include <stdexcept>
 #include <ntream/http.hpp>
 #include <ntream/search.hpp>
@@ -20,7 +21,7 @@
 
 namespace {
 using namespace ntream;
-constexpr const char* Version = "0.0.21";
+constexpr const char* Version = "0.0.22";
 std::string readFile(const std::string& path, std::size_t limit) {
     std::ifstream file(path, std::ios::binary);
     if (!file) throw std::runtime_error("Cannot open configuration/resource file");
@@ -95,6 +96,36 @@ void fetchLogin(void* opaque) {
     } catch (...) {job.error="登录页面读取失败";}
     job.done.store(true,std::memory_order_release);
 }
+struct ResourceJob {
+    std::string key,status;
+    std::vector<std::string> images;
+    std::vector<DetailLink> links;
+    Thread thread{};
+    std::atomic<bool> done{false},cancel{false};
+    bool active=false;
+};
+void fetchResources(void* opaque) {
+    auto& job=*static_cast<ResourceJob*>(opaque);
+    std::size_t failed=0;
+    try {
+        for(const auto& url:job.images) {
+            if(job.cancel.load(std::memory_order_relaxed)) break;
+            const auto response=httpsGet(url,{},4*1024*1024,true,&job.cancel);
+            if(job.cancel.load(std::memory_order_relaxed)) break;
+            if(!response.ok()) {++failed;continue;}
+            auto decoded=decodeShareQr(response.body);
+            if(decoded.empty()) ++failed;
+            for(auto& link:decoded) {
+                if(job.links.size()>=16) break;
+                if(std::none_of(job.links.begin(),job.links.end(),
+                    [&](const auto& old){return old.url==link.url;})) job.links.push_back(std::move(link));
+            }
+        }
+        job.status=job.links.empty()?"未识别到支持的网盘分享二维码":
+            failed?"部分二维码未识别":"二维码解析完成（未验证分享有效性）";
+    } catch (...) {job.status="二维码解析失败";}
+    job.done.store(true,std::memory_order_release);
+}
 struct DetailJob {
     GameListing listing;
     GameDetail result;
@@ -148,7 +179,7 @@ int main() {
     if (!ui.initialize()) {
         ui.close();
         consoleInit(nullptr);
-        std::printf("Ntream v0.0.21: graphics/shared font initialization failed. Press + to exit.\n");
+        std::printf("Ntream v0.0.22: graphics/shared font initialization failed. Press + to exit.\n");
         padConfigureInput(1, HidNpadStyleSet_NpadStandard);
         PadState fallbackPad;
         padInitializeDefault(&fallbackPad);
@@ -338,6 +369,8 @@ int main() {
     struct CachedDetail { GameDetail data; Clock::time_point saved; };
     std::map<std::string,CachedDetail> detailCache;
     DetailJob detailJob;
+    ResourceJob resourceJob;
+    bool resourceStarted=false,resourceLoading=false;
     std::string detailKey;
     GameDetail detailData;
     bool detailLoading=false, detailStarted=false;
@@ -364,6 +397,8 @@ int main() {
     };
     auto resetDetail=[&] {
         if(detailJob.active) detailJob.cancel.store(true,std::memory_order_relaxed);
+        if(resourceJob.active) resourceJob.cancel.store(true,std::memory_order_relaxed);
+        resourceStarted=false;resourceLoading=false;
         detailKey.clear(); detailData={}; detailLoading=false; detailStarted=false;
         screenshotIndex=0; detailScroll=0; detailMaxScroll=0; detailGesture=false;detailDragged=false;
         accountButtonTop=-1000;accountMessage.clear();dirty=true;
@@ -672,6 +707,21 @@ int main() {
             }
             detailJob.active=false;
         }
+        if(resourceJob.active && resourceJob.done.load(std::memory_order_acquire)) {
+            threadWaitForExit(&resourceJob.thread);threadClose(&resourceJob.thread);
+            if(!resourceJob.cancel.load() && detail && resourceJob.key==detailKey) {
+                for(auto& link:resourceJob.links) {
+                    if(detailData.links.size()>=16) break;
+                    if(std::none_of(detailData.links.begin(),detailData.links.end(),
+                        [&](const auto& old){return old.url==link.url;})) detailData.links.push_back(std::move(link));
+                }
+                detailData.resourceStatus=resourceJob.status;resourceLoading=false;
+                if(!detailData.error.empty() || detailData.links.empty()) detailCache.erase(detailKey);
+                else detailCache.insert_or_assign(detailKey,CachedDetail{detailData,Clock::now()});
+                dirty=true;
+            }
+            resourceJob.active=false;
+        }
         std::string wantedCover;
         if (detail && !games.empty()) {
             const auto& listing=games[selected].listings[detailSource];
@@ -699,6 +749,22 @@ int main() {
                     if(!detailJob.active) {detailLoading=false;detailData.error="详情任务启动失败";}
                 }
                 dirty=true;
+            }
+            if(!detailLoading && !resourceStarted && !detailData.resourceImages.empty() &&
+               !resourceJob.active && listing.sourceId=="gamer520") {
+                resourceStarted=true;
+                if(detailData.resourceStatus.empty()) {
+                    resourceJob.key=detailKey;resourceJob.images=detailData.resourceImages;
+                    resourceJob.links.clear();resourceJob.status.clear();
+                    resourceJob.cancel.store(false);resourceJob.done.store(false);
+                    if(networkReady && R_SUCCEEDED(threadCreate(&resourceJob.thread,fetchResources,&resourceJob,nullptr,512*1024,0x2c,-2))) {
+                        resourceJob.active=R_SUCCEEDED(threadStart(&resourceJob.thread));
+                        if(!resourceJob.active) threadClose(&resourceJob.thread);
+                    }
+                    resourceLoading=resourceJob.active;
+                    if(!resourceLoading) detailData.resourceStatus="二维码任务启动失败，Y 重试";
+                    dirty=true;
+                }
             }
             wantedCover=!detailData.cover.empty()?detailData.cover:listing.cover;
             if(cache.count(wantedCover) && !cache.at(wantedCover).error.empty() && !listing.cover.empty())
@@ -829,7 +895,10 @@ int main() {
                     detailLoading?"正在读取游戏介绍…":"来源未提供可识别的游戏介绍",78);
                 const bool accountAvailable=!siteAccountPage(listing).empty();
                 accountButtonTop=-1000;
+                const bool resourceNote=!accountAvailable && !detailData.links.empty() &&
+                    (resourceLoading || !detailData.resourceStatus.empty());
                 int linksHeight=accountAvailable?142:detailData.links.empty()?92:54;
+                if(resourceNote) linksHeight+=30;
                 for(const auto& lines:linkLines) linksHeight+=42+static_cast<int>(lines.size())*23;
                 const int total=190+224+linksHeight+72+static_cast<int>(intro.size())*29;
                 detailMaxScroll=std::max(0,total-(bottom-top));
@@ -869,7 +938,7 @@ int main() {
                     ui.text(x+24,y+105,detailLoading?"正在获取游戏截图…":"来源未提供可识别的截图",21,muted,900);
                 }
                 y+=224;
-                ui.text(x+12,y+3,"下载地址",24,white,600);
+                ui.text(x+12,y+3,"游戏资源 / 网盘分享链接",24,white,700);
                 y+=40;
                 if(accountAvailable) {
                     ui.rect(x,y,w,92,panel);
@@ -880,9 +949,14 @@ int main() {
                     y+=102;
                 } else if(detailData.links.empty()) {
                     ui.rect(x,y,w,42,panel);
-                    ui.text(x+14,y+6,detailLoading?"正在获取公开地址…":"暂无可读取的公开下载地址",19,muted,920);
+                    ui.text(x+14,y+6,detailLoading?"正在获取公开资源…":resourceLoading?"正在本地识别二维码…":
+                        !detailData.resourceStatus.empty()?detailData.resourceStatus:"未发现可读取的公开资源二维码",19,muted,920);
                     y+=52;
                 } else {
+                    if(resourceNote) {
+                        ui.text(x+14,y+2,resourceLoading?"正在识别其他二维码…":detailData.resourceStatus,17,muted,920);
+                        y+=30;
+                    }
                     for(std::size_t i=0;i<detailData.links.size();++i) {
                         const auto& link=detailData.links[i];const auto& lines=linkLines[i];
                         const int height=34+static_cast<int>(lines.size())*23;
@@ -994,6 +1068,9 @@ int main() {
     }
     if(loginJob.active) {
         loginJob.cancel.store(true);threadWaitForExit(&loginJob.thread);threadClose(&loginJob.thread);
+    }
+    if(resourceJob.active) {
+        resourceJob.cancel.store(true);threadWaitForExit(&resourceJob.thread);threadClose(&resourceJob.thread);
     }
     if (romfsReady) romfsExit();
     if (networkReady) shutdownHttp();

@@ -11,13 +11,15 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Install host test dependencies
-        run: sudo apt-get update && sudo apt-get install -y libcurl4-openssl-dev libwebp-dev pkg-config openssl
+        run: sudo apt-get update && sudo apt-get install -y libcurl4-openssl-dev libwebp-dev pkg-config openssl python3-qrcode python3-pil
       - name: Test HTTPS core
         run: python3 tests/run_http.py
       - name: Test game discovery and source parsers
         run: python3 tests/run_search.py
       - name: Test thumbnail cache
         run: python3 tests/run_cover.py
+      - name: Test offline QR decoding
+        run: /usr/bin/python3 tests/run_qr.py
       - name: Enforce native-only UI
         run: python3 tests/check_native_ui.py
   build:
@@ -79,7 +81,7 @@ jobs:
           sha256sum Ntream.nro > checksums.sha256
       - uses: actions/upload-artifact@v4
         with:
-          name: Ntream-v0.0.21
+          name: Ntream-v0.0.22
           path: |
             Ntream.nro
             checksums.sha256
@@ -88,4 +90,5 @@ jobs:
             third_party/NOTICE.txt
             third_party/LIBWEBP.COPYING
             third_party/LIBWEBP.PATENTS
+            third_party/quirc/LICENSE
           if-no-files-found: error

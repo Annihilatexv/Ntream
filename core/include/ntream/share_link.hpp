@@ -7,5 +7,7 @@ bool isBrowserUrl(const std::string& url);
 // Only a complete Quark /s/<share-id> URL is accepted as a captured share.
 // Query/fragment are retained because they may contain the extraction code.
 std::string quarkShareLink(const std::string& url);
+// Allowlisted HTTPS share URL only. Preserve query and fragment, never follow redirects.
+std::string cloudShareProvider(const std::string& url);
 constexpr const char* QuarkShareCallback = "https://pan.quark.cn/s/";
 }

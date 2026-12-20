@@ -131,6 +131,13 @@ int main() {
     check(detail.introduction.find("测试 & 介绍")!=std::string::npos &&
           detail.introduction.find("第二段")!=std::string::npos,"detail intro paragraphs");
     check(detail.links.size()==1 && detail.links[0].url=="https://example.com/public","detail visible links only");
+    const auto qrDetail=parseSiteDetail(detailListing,R"html(<article><div class="entry-content">
+    <h2>游戏截图</h2><img src="/shot.jpg"><h2>网盘下载</h2><p>扫码保存</p>
+    <img data-src="/resource.png" alt="夸克网盘二维码"><img src="/resource.png" alt="二维码">
+    <img src="/wx.png" alt="微信公众号二维码"><div hidden><img src="/private.png" alt="二维码"></div>
+    <h2>游戏介绍</h2><p>公开说明</p></div></article>)html");
+    check(qrDetail.resourceImages.size()==1 && qrDetail.resourceImages[0]=="https://www.gamer520.com/resource.png","visible resource QR candidates");
+    check(qrDetail.screenshots.size()==1 && qrDetail.screenshots[0]=="https://www.gamer520.com/shot.jpg","resource images separated from gallery");
     check(!parseSiteDetail(detailListing,"<html>challenge</html>").error.empty(),"reject detail challenge");
     GameListing listing618;
     listing618.sourceId="switch618";listing618.pageUrl="https://www.switch618.com/123.html";

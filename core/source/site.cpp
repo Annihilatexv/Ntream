@@ -498,6 +498,29 @@ GameDetail parseSiteDetail(const GameListing& listing, const std::string& body) 
         std::set<std::string> seenImages, seenLinks;
         std::string prose, anchorUrl, anchorText, metaDescription;
         bool inAnchor=false, downloadSection=false;
+        auto qrLabel=[](const std::string& value) {
+            const auto text=lower(value);
+            return text.find("二维码")!=std::string::npos || text.find("扫码")!=std::string::npos ||
+                text.find("qrcode")!=std::string::npos || text.find("qr-code")!=std::string::npos ||
+                text.find("qr_code")!=std::string::npos;
+        };
+        auto resourceImage=[&](const Tag& tag) {
+            const auto url=imageUrl(tag,base,1024);
+            const auto label=tag.get("alt")+" "+tag.get("title")+" "+tag.get("class");
+            const auto low=lower(label+" "+url);
+            const bool account=low.find("微信")!=std::string::npos || low.find("wechat")!=std::string::npos ||
+                low.find("weixin")!=std::string::npos || low.find("公众号")!=std::string::npos;
+            if(url.empty()) return;
+            if(qrLabel(label)||qrLabel(url)||downloadSection) {
+                if(!account && out.resourceImages.size()<8 &&
+                   std::find(out.resourceImages.begin(),out.resourceImages.end(),url)==out.resourceImages.end())
+                    out.resourceImages.push_back(url);
+                return;
+            }
+            const auto shot=imageUrl(tag,base,560);
+            if(!shot.empty() && out.screenshots.size()<24 && seenImages.insert(shot).second)
+                out.screenshots.push_back(shot);
+        };
         auto newline=[&] { if (!prose.empty() && prose.back()!='\n') prose+='\n'; };
         auto finishAnchor=[&] {
             auto label=trim(displayText(anchorText));
@@ -516,7 +539,7 @@ GameDetail parseSiteDetail(const GameListing& listing, const std::string& body) 
                     if (inAnchor) { if(anchorText.size()<1024) anchorText+=text.substr(0,1024-anchorText.size()); }
                     else if (prose.size()<32768) {
                         const auto clean=trim(displayText(text));
-                        if (downloadLabel(clean) && clean.size()<80) downloadSection=true;
+                        if ((downloadLabel(clean)||qrLabel(clean)) && clean.size()<160) downloadSection=true;
                         else if (clean.find("游戏介绍")!=std::string::npos || clean.find("游戏截图")!=std::string::npos) downloadSection=false;
                         if (!downloadSection) {
                             if (!prose.empty() && prose.back()!='\n' && !clean.empty()) prose+=' ';
@@ -570,10 +593,7 @@ GameDetail parseSiteDetail(const GameListing& listing, const std::string& body) 
                     if(anchorUrl==listing.pageUrl || anchorUrl.compare(0,base.size()+1,base+"/")==0) anchorUrl.clear();
                     anchorText.clear(); inAnchor=true; anchor=true;
                 }
-                if(tag.name=="img" && out.screenshots.size()<24) {
-                    auto url=imageUrl(tag,base,560);
-                    if(!url.empty() && seenImages.insert(url).second) out.screenshots.push_back(std::move(url));
-                }
+                if(tag.name=="img" || tag.name=="source") resourceImage(tag);
             }
             if(!voidTag(tag.name) && !tag.name.empty() && tag.name[0]!='!' && tag.name[0]!='?') {
                 if(stack.size()>=128) {out.error="详情页面嵌套过深"; break;}
@@ -586,18 +606,23 @@ GameDetail parseSiteDetail(const GameListing& listing, const std::string& body) 
         return out;
     };
     result=parse(true);
-    if(result.screenshots.empty() && result.links.empty()) {
+    if((result.screenshots.empty() && result.links.empty()) || result.resourceImages.empty()) {
         auto fallback=parse(false);
         if(result.cover.empty()) result.cover=std::move(fallback.cover);
         if(result.introduction.empty()) result.introduction=std::move(fallback.introduction);
-        result.screenshots=std::move(fallback.screenshots); result.links=std::move(fallback.links);
+        if(result.screenshots.empty()) result.screenshots=std::move(fallback.screenshots);
+        if(result.links.empty()) result.links=std::move(fallback.links);
+        if(result.resourceImages.empty()) result.resourceImages=std::move(fallback.resourceImages);
         if(result.error.empty()) result.error=std::move(fallback.error);
     }
+    result.resourceImages.erase(std::remove_if(result.resourceImages.begin(),result.resourceImages.end(),
+        [&](const auto& url){return url==result.cover || url==listing.cover;}),result.resourceImages.end());
     if(result.cover.empty()) result.cover=listing.cover;
     if(result.cover.empty() && !result.screenshots.empty()) result.cover=result.screenshots.front();
     result.screenshots.erase(std::remove_if(result.screenshots.begin(),result.screenshots.end(),
-        [&](const auto& url){return url==result.cover || url==listing.cover;}),result.screenshots.end());
-    if(result.introduction.empty() && result.screenshots.empty() && result.links.empty() && result.error.empty())
+        [&](const auto& url){return url==result.cover || url==listing.cover ||
+            std::find(result.resourceImages.begin(),result.resourceImages.end(),url)!=result.resourceImages.end();}),result.screenshots.end());
+    if(result.introduction.empty() && result.screenshots.empty() && result.links.empty() && result.resourceImages.empty() && result.error.empty())
         result.error="未识别到详情正文，可能需要访问验证";
     return result;
 }

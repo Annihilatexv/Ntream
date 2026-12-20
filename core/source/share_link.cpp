@@ -37,4 +37,29 @@ std::string quarkShareLink(const std::string& url) {
               (c >= '0' && c <= '9') || c == '-' || c == '_')) return {};
     return url;
 }
+std::string cloudShareProvider(const std::string& url) {
+    if(!isBrowserUrl(url)) return {};
+    struct Provider { const char* prefix; const char* name; };
+    for(const auto& provider : {
+        Provider{"https://pan.quark.cn/s/","夸克网盘"},
+        Provider{"https://pan.baidu.com/s/","百度网盘"},
+        Provider{"https://drive.uc.cn/s/","UC网盘"},
+        Provider{"https://www.alipan.com/s/","阿里云盘"},
+        Provider{"https://www.aliyundrive.com/s/","阿里云盘"},
+        Provider{"https://cloud.189.cn/t/","天翼云盘"},
+        Provider{"https://www.123pan.com/s/","123云盘"},
+        Provider{"https://www.123684.com/s/","123云盘"},
+        Provider{"https://www.123865.com/s/","123云盘"}}) {
+        const std::string prefix=provider.prefix;
+        if(url.compare(0,prefix.size(),prefix)!=0) continue;
+        const auto end=url.find_first_of("?#",prefix.size());
+        auto id=url.substr(prefix.size(),end==std::string::npos?end:end-prefix.size());
+        if(!id.empty() && id.back()=='/') id.pop_back();
+        if(id.empty() || id.size()>128) return {};
+        for(unsigned char ch:id)
+            if(!((ch>='a'&&ch<='z')||(ch>='A'&&ch<='Z')||(ch>='0'&&ch<='9')||ch=='-'||ch=='_')) return {};
+        return provider.name;
+    }
+    return {};
+}
 }

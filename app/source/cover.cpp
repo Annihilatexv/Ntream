@@ -131,6 +131,40 @@ bool decodeCover(Cover& cover, const std::string& body) {
     cover.width=tw; cover.height=th; cover.pixels=std::move(pixels);
     return true;
 }
+bool decodeQrPixels(const std::string& body, std::vector<std::uint8_t>& pixels, int& w, int& h) {
+    pixels.clear();w=h=0;
+    if(body.empty() || body.size()>4*1024*1024) return false;
+    const auto* bytes=reinterpret_cast<const unsigned char*>(body.data());
+    const auto length=static_cast<int>(body.size());
+    const bool webp=body.size()>=12 && std::memcmp(bytes,"RIFF",4)==0 && std::memcmp(bytes+8,"WEBP",4)==0;
+    int channels=0;
+    if(webp) {
+        WebPBitstreamFeatures info{};
+        if(WebPGetFeatures(bytes,body.size(),&info)!=VP8_STATUS_OK || info.has_animation) return false;
+        w=info.width;h=info.height;
+    } else if(!stbi_info_from_memory(bytes,length,&w,&h,&channels)) return false;
+    if(w<=0 || h<=0 || w>2048 || h>2048 || static_cast<long long>(w)*h>4194304) return false;
+    const auto count=static_cast<std::size_t>(w)*h;
+    pixels.resize(count);
+    auto toGray=[&](const unsigned char* rgba) {
+        for(std::size_t i=0;i<count;++i) {
+            const auto* p=rgba+i*4;
+            const unsigned int gray=(77u*p[0]+150u*p[1]+29u*p[2])>>8;
+            pixels[i]=static_cast<std::uint8_t>((gray*p[3]+255u*(255u-p[3]))/255u);
+        }
+    };
+    if(webp) {
+        std::unique_ptr<unsigned char,decltype(&WebPFree)> rgba(WebPDecodeRGBA(bytes,body.size(),&w,&h),WebPFree);
+        if(!rgba) {pixels.clear();return false;}
+        toGray(rgba.get());
+    } else {
+        std::unique_ptr<unsigned char,decltype(&stbi_image_free)> rgba(
+            stbi_load_from_memory(bytes,length,&w,&h,&channels,4),stbi_image_free);
+        if(!rgba) {pixels.clear();return false;}
+        toGray(rgba.get());
+    }
+    return true;
+}
 void fetchCover(Cover& cover, const std::string& directory, const std::atomic<bool>* cancel) {
     if (cancelled(cancel) || readCoverCache(directory, cover)) return;
     auto response=ntream::httpsGet(cover.url,{},8*1024*1024,true,cancel);
