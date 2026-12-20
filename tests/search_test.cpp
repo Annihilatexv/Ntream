@@ -160,6 +160,21 @@ int main() {
     <h2>游戏介绍</h2><p>公开说明</p></div></article>)html");
     check(qrDetail.resourceImages.size()==1 && qrDetail.resourceImages[0]=="https://www.gamer520.com/resource.png","visible resource QR candidates");
     check(qrDetail.screenshots.size()==1 && qrDetail.screenshots[0]=="https://www.gamer520.com/shot.jpg","resource images separated from gallery");
+    // Reconstructed from the redacted 2026-12-21 desktop DOM report.
+    // All share IDs and query values are synthetic; no live resources.
+    const auto observedShape=parseSiteDetail(detailListing,R"html(<article class="article-content"><div class="entry-content u-text-format u-clearfix">
+      <div class="bdp-container"><div class="bdp-grid">
+        <div class="bdp-card bdp-quark"><div class="bdp-card-title">夸克网盘扫码</div><div class="bdp-qrcode-box">
+          <img decoding="async" src="https://api.qrserver.com/v1/create-qr-code/?size=150x150&#038;data=https%3A%2F%2Fpan.quark.cn%2Fs%2FNTREAMTESTONLY" alt="夸克网盘二维码">
+        </div></div>
+        <div class="bdp-card bdp-baidu"><div class="bdp-card-title">百度网盘扫码</div><div class="bdp-qrcode-box">
+          <img decoding="async" src="https://api.qrserver.com/v1/create-qr-code/?size=150x150&amp;data=https%3A%2F%2Fpan.baidu.com%2Fs%2Ffixture%3Fpwd%3DTEST" alt="百度网盘二维码">
+        </div></div>
+      </div></div></div></article>)html");
+    check(observedShape.resourceImages.size()==2 &&
+          observedShape.resourceImages[0]=="https://api.qrserver.com/v1/create-qr-code/?size=150x150&data=https%3A%2F%2Fpan.quark.cn%2Fs%2FNTREAMTESTONLY" &&
+          observedShape.resourceImages[1].find("&data=")!=std::string::npos &&
+          observedShape.screenshots.empty(),"observed QR HTML shape and entity decoding with synthetic payload");
     check(!parseSiteDetail(detailListing,"<html>challenge</html>").error.empty(),"reject detail challenge");
     GameListing listing618;
     listing618.sourceId="switch618";listing618.pageUrl="https://www.switch618.com/123.html";

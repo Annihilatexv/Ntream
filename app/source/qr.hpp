@@ -2,4 +2,5 @@
 #include <ntream/search.hpp>
 #include <string>
 #include <vector>
-std::vector<ntream::DetailLink> decodeShareQr(const std::string& body);
+enum class QrDecodeState { InvalidImage, AllocationFailed, NotFound, DecodeFailed, UnsupportedPayload, Success };
+std::vector<ntream::DetailLink> decodeShareQr(const std::string& body, QrDecodeState* state=nullptr);

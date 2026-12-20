@@ -70,6 +70,8 @@ struct GameDetail {
     std::vector<DetailLink> links;
     std::vector<std::string> resourceImages;
     std::string resourceStatus;
+    // Independent of ordinary links: only true when all QR candidates resolved.
+    bool resourcesComplete = false;
     bool loginRequired = false;
 };
 bool supportsSiteDetail(const GameListing& listing);

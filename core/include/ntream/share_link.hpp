@@ -9,5 +9,8 @@ bool isBrowserUrl(const std::string& url);
 std::string quarkShareLink(const std::string& url);
 // Allowlisted HTTPS share URL only. Preserve query and fragment, never follow redirects.
 std::string cloudShareProvider(const std::string& url);
+// Decode only a recognized public QR generator's URL; no network request.
+// Return a validated share URL or empty. Does not establish access rights.
+std::string shareFromQrServiceUrl(const std::string& imageUrl);
 constexpr const char* QuarkShareCallback = "https://pan.quark.cn/s/";
 }

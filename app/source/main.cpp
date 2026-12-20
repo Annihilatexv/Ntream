@@ -6,6 +6,7 @@
 #include <cstdlib>
 #include "cover.hpp"
 #include "qr.hpp"
+#include <ntream/share_link.hpp>
 #include <stdexcept>
 #include <ntream/http.hpp>
 #include <ntream/search.hpp>
@@ -21,7 +22,7 @@
 
 namespace {
 using namespace ntream;
-constexpr const char* Version = "0.0.23";
+constexpr const char* Version = "0.0.24";
 std::string readFile(const std::string& path, std::size_t limit) {
     std::ifstream file(path, std::ios::binary);
     if (!file) throw std::runtime_error("Cannot open configuration/resource file");
@@ -102,28 +103,54 @@ struct ResourceJob {
     std::vector<DetailLink> links;
     Thread thread{};
     std::atomic<bool> done{false},cancel{false};
-    bool active=false;
+    bool active=false,complete=false;
 };
 void fetchResources(void* opaque) {
     auto& job=*static_cast<ResourceJob*>(opaque);
-    std::size_t failed=0;
+    std::size_t urlCount=0,imageCount=0,failed=0;
+    std::string firstFailure;
+    auto failure=[&](const std::string& message) {
+        ++failed;if(firstFailure.empty()) firstFailure=message;
+    };
+    auto append=[&](DetailLink link) {
+        if(job.links.size()<16 && std::none_of(job.links.begin(),job.links.end(),
+            [&](const auto& old){return old.url==link.url;})) job.links.push_back(std::move(link));
+    };
     try {
         for(const auto& url:job.images) {
             if(job.cancel.load(std::memory_order_relaxed)) break;
+            // For an authorized public QR generator URL, the encoded payload is
+            // already present. No request to the share itself or generator is needed.
+            const auto embedded=shareFromQrServiceUrl(url);
+            if(!embedded.empty()) {
+                append({cloudShareProvider(embedded),embedded});++urlCount;continue;
+            }
             const auto response=httpsGet(url,{},4*1024*1024,true,&job.cancel);
             if(job.cancel.load(std::memory_order_relaxed)) break;
-            if(!response.ok()) {++failed;continue;}
-            auto decoded=decodeShareQr(response.body);
-            if(decoded.empty()) ++failed;
-            for(auto& link:decoded) {
-                if(job.links.size()>=16) break;
-                if(std::none_of(job.links.begin(),job.links.end(),
-                    [&](const auto& old){return old.url==link.url;})) job.links.push_back(std::move(link));
+            if(!response.ok()) {
+                // libcurl error text is from curl_easy_strerror, never a URL.
+                failure("网络: "+response.error+(response.status?" HTTP "+std::to_string(response.status):""));continue;
             }
+            QrDecodeState state{};
+            auto decoded=decodeShareQr(response.body,&state);
+            if(decoded.empty()) {
+                switch(state) {
+                    case QrDecodeState::InvalidImage: failure("图片格式或尺寸不支持");break;
+                    case QrDecodeState::AllocationFailed: failure("二维码内存分配失败");break;
+                    case QrDecodeState::NotFound: failure("图片中未发现二维码");break;
+                    case QrDecodeState::DecodeFailed: failure("二维码解码失败");break;
+                    default: failure("二维码不是支持的分享地址");break;
+                }
+                continue;
+            }
+            ++imageCount;
+            for(auto& link:decoded) append(std::move(link));
         }
-        job.status=job.links.empty()?"未识别到支持的网盘分享二维码":
-            failed?"部分二维码未识别":"二维码解析完成（未验证分享有效性）";
-    } catch (...) {job.status="二维码解析失败";}
+        job.complete=!job.cancel.load() && failed==0 && urlCount+imageCount==job.images.size() && !job.links.empty();
+        job.status="资源 "+std::to_string(urlCount+imageCount)+"/"+std::to_string(job.images.size())+
+            " | 地址解析 "+std::to_string(urlCount)+" | 图片识别 "+std::to_string(imageCount);
+        if(!firstFailure.empty()) job.status+=" | "+firstFailure;
+    } catch (...) {job.complete=false;job.status="二维码任务异常";}
     job.done.store(true,std::memory_order_release);
 }
 struct DetailJob {
@@ -179,7 +206,7 @@ int main() {
     if (!ui.initialize()) {
         ui.close();
         consoleInit(nullptr);
-        std::printf("Ntream v0.0.23: graphics/shared font initialization failed. Press + to exit.\n");
+        std::printf("Ntream v0.0.24: graphics/shared font initialization failed. Press + to exit.\n");
         padConfigureInput(1, HidNpadStyleSet_NpadStandard);
         PadState fallbackPad;
         padInitializeDefault(&fallbackPad);
@@ -720,7 +747,9 @@ int main() {
                         [&](const auto& old){return old.url==link.url;})) detailData.links.push_back(std::move(link));
                 }
                 detailData.resourceStatus=resourceJob.status;resourceLoading=false;
-                if(!detailData.error.empty() || detailData.links.empty()) detailCache.erase(detailKey);
+                detailData.resourcesComplete=resourceJob.complete;
+                // A pre-existing ordinary link is not proof of QR success.
+                if(!detailData.error.empty() || !detailData.resourcesComplete) detailCache.erase(detailKey);
                 else detailCache.insert_or_assign(detailKey,CachedDetail{detailData,Clock::now()});
                 dirty=true;
             }
@@ -757,16 +786,16 @@ int main() {
             if(!detailLoading && !resourceStarted && !detailData.resourceImages.empty() &&
                !resourceJob.active && listing.sourceId=="gamer520") {
                 resourceStarted=true;
-                if(detailData.resourceStatus.empty()) {
+                if(!detailData.resourcesComplete) {
                     resourceJob.key=detailKey;resourceJob.images=detailData.resourceImages;
-                    resourceJob.links.clear();resourceJob.status.clear();
+                    resourceJob.links.clear();resourceJob.status.clear();resourceJob.complete=false;
                     resourceJob.cancel.store(false);resourceJob.done.store(false);
                     if(networkReady && R_SUCCEEDED(threadCreate(&resourceJob.thread,fetchResources,&resourceJob,nullptr,512*1024,0x2c,-2))) {
                         resourceJob.active=R_SUCCEEDED(threadStart(&resourceJob.thread));
                         if(!resourceJob.active) threadClose(&resourceJob.thread);
                     }
                     resourceLoading=resourceJob.active;
-                    if(!resourceLoading) detailData.resourceStatus="二维码任务启动失败，Y 重试";
+                    if(!resourceLoading) {detailData.resourceStatus="二维码任务启动失败，Y 重试";detailCache.erase(detailKey);}
                     dirty=true;
                 }
             }

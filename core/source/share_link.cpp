@@ -62,4 +62,44 @@ std::string cloudShareProvider(const std::string& url) {
     }
     return {};
 }
+std::string shareFromQrServiceUrl(const std::string& url) {
+    const std::string prefix="https://api.qrserver.com/v1/create-qr-code/?";
+    if(!isBrowserUrl(url) || url.compare(0,prefix.size(),prefix)!=0 ||
+       url.find('#',prefix.size())!=std::string::npos) return {};
+    std::string encoded;
+    bool found=false;
+    for(std::size_t start=prefix.size();start<url.size();) {
+        auto end=url.find('&',start);
+        if(end==std::string::npos) end=url.size();
+        const auto field=url.substr(start,end-start);
+        const auto eq=field.find('=');
+        if(field.substr(0,eq)=="data") {
+            if(found || eq==std::string::npos) return {};
+            found=true;encoded=field.substr(eq+1);
+        }
+        start=end+1;
+    }
+    if(!found || encoded.empty()) return {};
+    auto hex=[](char ch)->int {
+        if(ch>='0'&&ch<='9') return ch-'0';
+        if(ch>='a'&&ch<='f') return ch-'a'+10;
+        if(ch>='A'&&ch<='F') return ch-'A'+10;
+        return -1;
+    };
+    std::string payload;
+    for(std::size_t i=0;i<encoded.size();++i) {
+        char ch=encoded[i];
+        if(ch=='%') {
+            if(i+2>=encoded.size()) return {};
+            const int a=hex(encoded[i+1]),b=hex(encoded[i+2]);
+            if(a<0||b<0) return {};
+            ch=static_cast<char>((a<<4)|b);i+=2;
+        } else if(ch=='+') ch=' ';
+        const auto byte=static_cast<unsigned char>(ch);
+        if(byte<=32 || byte>=127 || ch=='\\') return {};
+        payload+=ch;
+    }
+    if(cloudShareProvider(payload).empty()) return {};
+    return payload;
+}
 }

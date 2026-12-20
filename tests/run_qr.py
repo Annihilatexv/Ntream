@@ -13,6 +13,8 @@ with tempfile.TemporaryDirectory() as temp:
     for name,text in (("other","https://example.invalid/"),("fake","https://pan.quark.cn.evil.example/s/example")):
         qrcode.make(text).convert("RGB").save(work / (name+".png"))
     Image.new("RGB",(320,320),"white").save(work / "blank.png")
+    dense=qrcode.make("https://pan.baidu.com/s/fixture-1234567890123456?pwd=TEST").convert("RGB")
+    dense.resize((150,150),Image.Resampling.NEAREST).save(work/"dense.png")
     objects=[]
     for name in ("quirc","identify","decode","version_db"):
         obj=work / (name+".o")
