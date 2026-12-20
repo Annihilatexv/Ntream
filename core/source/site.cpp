@@ -293,14 +293,123 @@ std::string cleanParagraphs(const std::string& input) {
     return out;
 }
 }
+namespace {
+GameDetail parse618Detail(const GameListing& listing, const std::string& body) {
+    GameDetail out;
+    const std::string base="https://www.switch618.com";
+    out.cover=listing.cover;
+    // Rendered public pages show resource/login UI BEFORE 游戏简介, then
+    // screenshots and 关于这款游戏; declarations/FAQ/comments follow.
+    // Scope extraction to that public section, independent of account UI.
+    struct Frame { std::string name; bool blocked; };
+    std::vector<Frame> stack;
+    std::set<std::string> seen;
+    std::string block;
+    bool inPublic=false, ended=false, downloadSeen=false, headingSeen=false;
+    auto flush=[&] {
+        const auto line=trim(displayText(block)); block.clear();
+        if(line.empty() || ended) return;
+        auto has=[&](const char* value) { return line.find(value)!=std::string::npos; };
+        if(!inPublic) {
+            if(has("资源下载") || has("下载价格")) downloadSeen=true;
+            if(downloadSeen && (has("请先登录") || has("请先 登录") || has("登录后"))) out.loginRequired=true;
+            if(line=="游戏简介" || line=="游戏介绍" || line=="关于这款游戏" || line=="游戏截图") {
+                inPublic=true;headingSeen=true;
+            }
+            return;
+        }
+        if(line=="声明" || line=="声明：" || line=="声明:" || has("严正声明") ||
+           line=="常见问题" || line=="阅读全文" || line=="相关下载" ||
+           line.compare(0,std::string("评论").size(),"评论")==0) { ended=true; return; }
+        if(line=="游戏简介" || line=="关于这款游戏" || line=="游戏截图" || line=="游戏介绍") return;
+        if(line.size()>32768-out.introduction.size()) return;
+        if(!out.introduction.empty() && out.introduction.size()<32768) out.introduction+='\n';
+        if(line.size()<=32768-out.introduction.size()) out.introduction+=line;
+    };
+    auto isBoundary=[](const std::string& name) {
+        return blockTag(name) || name=="h5" || name=="h6" || name=="article" ||
+            name=="main" || name=="ul" || name=="ol" || name=="figure" || name=="figcaption";
+    };
+    for(std::size_t pos=0;pos<body.size() && !ended;) {
+        const bool blocked=!stack.empty() && stack.back().blocked;
+        if(body[pos]!='<') {
+            const auto end=body.find('<',pos), n=(end==std::string::npos?body.size():end)-pos;
+            if(!blocked && block.size()<32768) block+=body.substr(pos,std::min(n,32768-block.size()));
+            pos+=n;continue;
+        }
+        if(body.compare(pos,4,"<!--")==0) {
+            const auto end=body.find("-->",pos+4);
+            if(end==std::string::npos) break;
+            pos=end+3;continue;
+        }
+        std::size_t end=pos+1;char quote=0;
+        for(;end<body.size();++end) {
+            const auto ch=body[end];
+            if(quote) {if(ch==quote) quote=0;}
+            else if(ch=='"' || ch=='\'') quote=ch;
+            else if(ch=='>' || ch=='<') break;
+        }
+        if(end==body.size()) break;
+        if(body[end]!='>') {pos=end;continue;}
+        auto tag=parseTag(std::string_view(body).substr(pos+1,end-pos-1));pos=end+1;
+        if(!tag.closing && (tag.name=="script" || tag.name=="style")) {
+            const auto close=body.find("</"+tag.name,pos);
+            if(close==std::string::npos) break;
+            pos=close;continue;
+        }
+        if(!tag.closing && tag.name=="meta" && lower(tag.get("property"))=="og:image") {
+            const auto cover=absolute(base,tag.get("content"));
+            if(!cover.empty()) out.cover=cover;
+        }
+        if(tag.closing) {
+            if(!blocked && isBoundary(tag.name)) flush();
+            for(std::size_t i=stack.size();i>0;--i) if(stack[i-1].name==tag.name) {
+                stack.resize(i-1);break;
+            }
+            continue;
+        }
+        const bool hidden=blocked || excluded(tag) || tag.attrs.count("hidden")!=0 ||
+            tag.name=="head" || tag.name=="header" || hasClass(tag,"modal") ||
+            hasClass(tag,"widget") || hasClass(tag,"download-box") || hasClass(tag,"sidebar");
+        if(!blocked && isBoundary(tag.name)) flush();
+        if(!hidden && tag.name=="img") {
+            flush();
+            if(inPublic && !ended && out.screenshots.size()<24) {
+                const auto url=imageUrl(tag,base,560);
+                const auto low=lower(url+" "+tag.get("class")+" "+tag.get("alt"));
+                if(!url.empty() && url!=out.cover && url!=listing.cover &&
+                   low.find("qrcode")==std::string::npos && low.find("qr-code")==std::string::npos &&
+                   low.find("avatar")==std::string::npos && low.find("二维码")==std::string::npos &&
+                   low.find("placeholder")==std::string::npos &&
+                   seen.insert(url).second) out.screenshots.push_back(url);
+            }
+        }
+        if(!voidTag(tag.name) && !tag.name.empty() && tag.name[0]!='!' && tag.name[0]!='?') {
+            if(stack.size()>=128) {out.error="详情页面嵌套过深";break;}
+            stack.push_back({tag.name,hidden});
+        }
+    }
+    flush();
+    if(!headingSeen || (out.introduction.empty() && out.screenshots.empty())) {
+        if(out.error.empty()) out.error="未识别到618公开简介或截图，可能需要检查页面结构";
+    }
+    return out;
+}
+}
+std::string siteAccountPage(const GameListing& listing) {
+    if(listing.sourceId!="switch618") return {};
+    return postUrl("https://www.switch618.com",listing.pageUrl);
+}
 bool supportsSiteDetail(const GameListing& listing) {
-    return listing.sourceId=="gamer520" && !postUrl("https://www.gamer520.com",listing.pageUrl).empty();
+    return (listing.sourceId=="gamer520" && !postUrl("https://www.gamer520.com",listing.pageUrl).empty()) ||
+        !siteAccountPage(listing).empty();
 }
 GameDetail parseSiteDetail(const GameListing& listing, const std::string& body) {
     GameDetail result;
     if (!supportsSiteDetail(listing) || body.size()>4*1024*1024) {
         result.error="不支持的详情来源或响应过大"; return result;
     }
+    if(listing.sourceId=="switch618") return parse618Detail(listing,body);
     const std::string base="https://www.gamer520.com";
     // Prefer known article-body containers; use article as a limited fallback.
     struct Frame { std::string name; bool active=false, blocked=false, anchor=false; };

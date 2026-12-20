@@ -132,6 +132,30 @@ int main() {
           detail.introduction.find("第二段")!=std::string::npos,"detail intro paragraphs");
     check(detail.links.size()==1 && detail.links[0].url=="https://example.com/public","detail visible links only");
     check(!parseSiteDetail(detailListing,"<html>challenge</html>").error.empty(),"reject detail challenge");
+    GameListing listing618;
+    listing618.sourceId="switch618";listing618.pageUrl="https://www.switch618.com/123.html";
+    listing618.cover="https://example.com/cover.webp";
+    const auto data618=parseSiteDetail(listing618,R"html(<html><head><meta property="og:image" content="https://example.com/cover.webp"></head><body>
+    <header><img src="/logo.png"></header><div><p>资源下载</p><p>下载价格免费</p><p>请先登录</p>
+    <img src="/qrcode.png"><a href="https://example.com/private">下载</a></div>
+    <div class="theme-unknown"><h3><span>游戏</span><span>简介</span></h3><p>
+    <a href="https://cdn.example.com/screen1.jpg"><img data-src="https://cdn.example.com/screen1.jpg"></a>
+    <img data-srcset="https://cdn.example.com/screen2-small.webp 280w, https://cdn.example.com/screen2.webp 640w">
+    <img src="https://cdn.example.com/screen1.jpg"><img src="https://example.com/cover.webp"></p>
+    <h4>关于这款游戏</h4><p>这是公开的游戏介绍。</p><p>支持多人合作 &amp; 探索。</p>
+    <div hidden><img src="/hidden.png"><p>隐藏正文</p></div>
+    <p>声明：</p><p>不应进入游戏介绍的站点声明。</p><img src="/footer.png"></div>
+    <aside>常见问题</aside></body></html>)html");
+    check(supportsSiteDetail(listing618) && siteAccountPage(listing618)==listing618.pageUrl,"618 detail dispatch and official account origin");
+    check(data618.error.empty() && data618.loginRequired && data618.links.empty(),"618 login gate independent from public content");
+    check(data618.screenshots.size()==2 && data618.screenshots[0]=="https://cdn.example.com/screen1.jpg" &&
+          data618.screenshots[1]=="https://cdn.example.com/screen2.webp","618 public screenshots, exclude QR and duplicates");
+    check(data618.introduction.find("这是公开的游戏介绍")!=std::string::npos &&
+          data618.introduction.find("支持多人合作 & 探索")!=std::string::npos &&
+          data618.introduction.find("站点声明")==std::string::npos &&
+          data618.introduction.find("隐藏正文")==std::string::npos,"618 public intro and footer boundaries");
+    listing618.pageUrl="https://www.switch618.com.evil.example/123.html";
+    check(!supportsSiteDetail(listing618) && siteAccountPage(listing618).empty(),"reject forged 618 account origin");
     const auto wrapped=detailLines("中文ABC\n第二行",4);
     check(wrapped.size()==4 && wrapped[0]=="中文" && wrapped[1]=="ABC" && wrapped[2]=="第二" && wrapped[3]=="行","UTF-8 detail wrap");
     const auto ordered=siteGames({html});

@@ -20,7 +20,7 @@
 
 namespace {
 using namespace ntream;
-constexpr const char* Version = "0.0.19";
+constexpr const char* Version = "0.0.20";
 std::string readFile(const std::string& path, std::size_t limit) {
     std::ifstream file(path, std::ios::binary);
     if (!file) throw std::runtime_error("Cannot open configuration/resource file");
@@ -71,6 +71,23 @@ bool saveBrowsePreferences(const BrowsePreferences& prefs) {
     }
     std::remove(backup.c_str());
     return true;
+}
+// Use the website's own account form in the system web applet. The native
+// public metadata session is deliberately independent of browser credentials.
+std::string openAccountPage(const std::string& url) {
+    WebCommonConfig config{};
+    WebCommonReply reply{};
+    Result rc=webNewsCreate(&config,url.c_str());
+    if(R_SUCCEEDED(rc)) rc=webConfigSetEcClientCert(&config,false);
+    if(R_SUCCEEDED(rc)) rc=webConfigSetFooter(&config,true);
+    if(R_SUCCEEDED(rc)) rc=webConfigSetPointer(&config,true);
+    if(R_SUCCEEDED(rc)) rc=webConfigSetLeftStickMode(&config,WebLeftStickMode_Pointer);
+    if(R_SUCCEEDED(rc)) rc=webConfigShow(&config,&reply);
+    if(R_FAILED(rc)) {
+        char code[16];std::snprintf(code,sizeof(code),"%08X",static_cast<unsigned int>(rc));
+        return std::string("网页组件启动失败 0x")+code;
+    }
+    return "已返回应用；网页登录状态未同步到原生请求";
 }
 struct DetailJob {
     GameListing listing;
@@ -125,7 +142,7 @@ int main() {
     if (!ui.initialize()) {
         ui.close();
         consoleInit(nullptr);
-        std::printf("Ntream v0.0.19: graphics/shared font initialization failed. Press + to exit.\n");
+        std::printf("Ntream v0.0.20: graphics/shared font initialization failed. Press + to exit.\n");
         padConfigureInput(1, HidNpadStyleSet_NpadStandard);
         PadState fallbackPad;
         padInitializeDefault(&fallbackPad);
@@ -320,8 +337,9 @@ int main() {
     bool detailLoading=false, detailStarted=false;
     std::size_t screenshotIndex=0;
     int detailScroll=0, detailMaxScroll=0, detailTouchX=0, detailTouchY=0;
-    int galleryTop=0;
-    bool detailGesture=false;
+    int galleryTop=0, accountButtonTop=-1000;
+    bool detailGesture=false, detailDragged=false;
+    std::string accountMessage;
     auto moveShot=[&](int direction) {
         const auto n=detailData.screenshots.size();
         if(n) {
@@ -335,7 +353,8 @@ int main() {
     auto resetDetail=[&] {
         if(detailJob.active) detailJob.cancel.store(true,std::memory_order_relaxed);
         detailKey.clear(); detailData={}; detailLoading=false; detailStarted=false;
-        screenshotIndex=0; detailScroll=0; detailMaxScroll=0; detailGesture=false;dirty=true;
+        screenshotIndex=0; detailScroll=0; detailMaxScroll=0; detailGesture=false;detailDragged=false;
+        accountButtonTop=-1000;accountMessage.clear();dirty=true;
     };
     load();
     while (appletMainLoop()) {
@@ -371,7 +390,7 @@ int main() {
         if (detail && !games.empty()) {
             if(touching && !touchHeld) {
                 detailTouchX=touch.touches[0].x; detailTouchY=touch.touches[0].y;
-                detailGesture=true;
+                detailGesture=true;detailDragged=false;
                 if(detailTouchY>=674 || detailTouchX<246) {buttons|=HidNpadButton_B;detailGesture=false;}
             } else if(touching && detailGesture) {
                 const int x=touch.touches[0].x, y=touch.touches[0].y;
@@ -379,10 +398,14 @@ int main() {
                 if(detailTouchY>=galleryTop && detailTouchY<galleryTop+190 && std::abs(dx)>75 && std::abs(dx)>std::abs(dy)*2) {
                     moveShot(dx<0?1:-1);detailGesture=false;
                 } else if(std::abs(dy)>10) {
-                    moveScroll(-dy);detailTouchX=x;detailTouchY=y;
+                    moveScroll(-dy);detailTouchX=x;detailTouchY=y;detailDragged=true;
                 }
             } else if(!touching && touchHeld && detailGesture) {
-                if(detailTouchY>=galleryTop && detailTouchY<galleryTop+190) {
+                if(!detailDragged && detailTouchY>=110 && detailTouchY<650 &&
+                   detailTouchX>=288 && detailTouchX<1230 &&
+                   detailTouchY>=accountButtonTop && detailTouchY<accountButtonTop+44) {
+                    buttons|=HidNpadButton_A;
+                } else if(!detailDragged && detailTouchY>=galleryTop && detailTouchY<galleryTop+190) {
                     if(detailTouchX<350) moveShot(-1);
                     else if(detailTouchX>1170) moveShot(1);
                 }
@@ -453,6 +476,17 @@ int main() {
                 if((buttons & HidNpadButton_L) && detailSource>0) {--detailSource;resetDetail();}
                 if((buttons & HidNpadButton_R) && detailSource+1<count) {++detailSource;resetDetail();}
                 if(buttons & HidNpadButton_Y) {detailCache.erase(detailKey);resetDetail();}
+                if(buttons & HidNpadButton_A) {
+                    const auto url=siteAccountPage(games[selected].listings[detailSource]);
+                    if(!url.empty()) {
+                        if(detailJob.active) detailJob.cancel.store(true,std::memory_order_relaxed);
+                        accountMessage=openAccountPage(url);
+                        // Returning from a web applet is not proof of authentication.
+                        // No native cookie import or private data requests are performed.
+                        if(detailJob.active && detailLoading) detailStarted=false;
+                        dirty=true;
+                    }
+                }
                 const auto held=padGetButtons(&pad);
                 if(held & HidNpadButton_StickLUp) moveScroll(-12);
                 if(held & HidNpadButton_StickLDown) moveScroll(12);
@@ -732,7 +766,9 @@ int main() {
                 const auto intro=detailLines(!detailData.introduction.empty()?detailData.introduction:
                     !listing.summary.empty()?listing.summary:
                     detailLoading?"正在读取游戏介绍…":"来源未提供可识别的游戏介绍",78);
-                int linksHeight=detailData.links.empty()?92:54;
+                const bool accountAvailable=!siteAccountPage(listing).empty();
+                accountButtonTop=-1000;
+                int linksHeight=accountAvailable?142:detailData.links.empty()?92:54;
                 for(const auto& lines:linkLines) linksHeight+=42+static_cast<int>(lines.size())*23;
                 const int total=190+224+linksHeight+72+static_cast<int>(intro.size())*29;
                 detailMaxScroll=std::max(0,total-(bottom-top));
@@ -774,7 +810,14 @@ int main() {
                 y+=224;
                 ui.text(x+12,y+3,"下载地址",24,white,600);
                 y+=40;
-                if(detailData.links.empty()) {
+                if(accountAvailable) {
+                    ui.rect(x,y,w,92,panel);
+                    accountButtonTop=y+4;
+                    ui.rect(x+14,y+4,w-28,44,RGBA8_MAXALPHA(36,91,86));
+                    ui.text(x+28,y+12,detailData.loginRequired?"A  前往网站登录（微信验证码）":"A  打开网站账号页面",22,accent,900);
+                    ui.text(x+14,y+56,accountMessage.empty()?"在网页内完成官方登录；原生会话未同步":accountMessage,17,muted,920);
+                    y+=102;
+                } else if(detailData.links.empty()) {
                     ui.rect(x,y,w,42,panel);
                     ui.text(x+14,y+6,detailLoading?"正在获取公开地址…":"暂无可读取的公开下载地址",19,muted,920);
                     y+=52;
@@ -821,7 +864,7 @@ int main() {
             }
             ui.text(280, 650, preferenceSaveFailed ? "来源选择保存失败，请检查 SD 卡；本次选择仍有效" : message, 15, muted, 950);
             ui.text(280, 684,
-                detail ? "←/→ 截图   ↑/↓ 滚动   L/R 来源   Y 重试   B 返回" :
+                detail ? "←/→ 截图   ↑/↓ 滚动   L/R 来源   A 网站   Y 重试   B 返回" :
                 "上一页 L                 下一页 R                 刷新 Y", 17, muted, 950);
             if (filterOpen) {
                 const auto filters=currentFilters();

@@ -68,8 +68,11 @@ struct GameDetail {
     std::string cover, introduction, error;
     std::vector<std::string> screenshots;
     std::vector<DetailLink> links;
+    bool loginRequired = false;
 };
 bool supportsSiteDetail(const GameListing& listing);
+// Verified same-origin article for the site's own account UI; no credentials exported.
+std::string siteAccountPage(const GameListing& listing);
 GameDetail parseSiteDetail(const GameListing& listing, const std::string& body);
 // UTF-8-safe approximate wrap for the native detail text area.
 std::vector<std::string> detailLines(const std::string& text, std::size_t columns);
