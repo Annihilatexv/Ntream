@@ -14,6 +14,8 @@ public:
     void close();
     void coverImage(int x, int y, const Cover& cover);
     void begin();
+    void clipVertical(int top, int bottom);
+    void resetClip();
     void end();
     void rect(int x, int y, int width, int height, std::uint32_t color);
     void text(int x, int y, const std::string& value, int size = 22,
@@ -26,4 +28,5 @@ private:
     bool plReady = false;
     std::uint32_t* pixels = nullptr;
     u32 stride = 0;
+    int clipTop=0, clipBottom=720;
 };

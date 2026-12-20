@@ -51,7 +51,7 @@ Tag parseTag(std::string_view raw) {
         if (i == a) { ++i; continue; }
         auto key = lower(raw.substr(a, i - a));
         while (i < raw.size() && ws(raw[i])) ++i;
-        if (i >= raw.size() || raw[i] != '=') continue;
+        if (i >= raw.size() || raw[i] != '=') { tag.attrs.emplace(std::move(key),""); continue; }
         ++i;
         while (i < raw.size() && ws(raw[i])) ++i;
         if (i >= raw.size()) break;
@@ -81,7 +81,7 @@ std::string postUrl(const std::string& base, const std::string& href) {
     if (!std::all_of(path.begin(), path.end()-5, [](char c){ return c >= '0' && c <= '9'; })) return {};
     return url;
 }
-std::string imageUrl(const Tag& tag, const std::string& base) {
+std::string imageUrl(const Tag& tag, const std::string& base, int targetWidth = 280) {
     for (const char* key : {"data-srcset","srcset"}) {
         const auto list=tag.get(key);
         std::string best; int bestWidth=0;
@@ -96,7 +96,7 @@ std::string imageUrl(const Tag& tag, const std::string& base) {
                     const int width=std::stoi(widthText);
                     auto url=absolute(base,trim(part.substr(0,space)));
                     if (!url.empty() && width>0 && (best.empty() ||
-                        (bestWidth<280 && width>bestWidth) || (width>=280 && bestWidth>=280 && width<bestWidth))) {
+                        (bestWidth<targetWidth && width>bestWidth) || (width>=targetWidth && bestWidth>=targetWidth && width<bestWidth))) {
                         best=std::move(url); bestWidth=width;
                     }
                 }
@@ -227,6 +227,206 @@ SourceResult parseSiteListings(const SearchSource& source, const std::string& bo
     }
     if (result.games.empty()) result.error="网页没有可识别条目（无结果、访问验证或页面结构变化）";
     return result;
+}
+namespace {
+bool hasClass(const Tag& tag, const std::string& name) {
+    const auto classes=tag.get("class");
+    std::size_t pos=0;
+    while (pos<classes.size()) {
+        while (pos<classes.size() && ws(classes[pos])) ++pos;
+        const auto start=pos;
+        while (pos<classes.size() && !ws(classes[pos])) ++pos;
+        if (classes.compare(start,pos-start,name)==0 && pos-start==name.size()) return true;
+    }
+    return false;
+}
+bool bodyClass(const Tag& tag) {
+    for (const char* key:{"entry-content","article-content","post-content","article-body","post-body","wp-block-post-content"})
+        if (hasClass(tag,key)) return true;
+    return false;
+}
+bool excluded(const Tag& tag) {
+    if (tag.name=="nav" || tag.name=="aside" || tag.name=="footer" || tag.name=="form" ||
+        tag.name=="button" || tag.name=="script" || tag.name=="style" || tag.name=="iframe" ||
+        tag.name=="noscript" || tag.name=="template" || tag.get("aria-hidden")=="true") return true;
+    for (const char* key:{"related-posts","related","comments","comment-list","advertisement","ads","post-share",
+        "entry-meta","post-meta","login","paywall","hidden","vip-only","password-protected"})
+        if (hasClass(tag,key)) return true;
+    const auto style=lower(tag.get("style"));
+    return style.find("display:none")!=std::string::npos || style.find("display: none")!=std::string::npos;
+}
+bool voidTag(const std::string& name) {
+    for (const char* n:{"img","meta","link","br","hr","input","source","area","base","col","embed","param","wbr"})
+        if (name==n) return true;
+    return false;
+}
+bool blockTag(const std::string& name) {
+    return name=="p" || name=="div" || name=="section" || name=="li" || name=="br" ||
+        name=="h1" || name=="h2" || name=="h3" || name=="h4" || name=="blockquote";
+}
+bool downloadLabel(const std::string& text) {
+    const auto s=lower(text);
+    return s.find("下载")!=std::string::npos || s.find("网盘")!=std::string::npos ||
+        s.find("download")!=std::string::npos || s.find("夸克")!=std::string::npos ||
+        s.find("百度")!=std::string::npos || s.find("阿里云盘")!=std::string::npos;
+}
+bool shareUrl(const std::string& url) {
+    for (const char* prefix:{"https://pan.quark.cn/s/","https://pan.baidu.com/s/","https://www.alipan.com/s/",
+        "https://www.aliyundrive.com/s/","https://drive.google.com/file/d/","https://www.123pan.com/s/",
+        "https://www.123684.com/s/","https://www.123865.com/s/"})
+        if (url.compare(0,std::char_traits<char>::length(prefix),prefix)==0) return true;
+    return false;
+}
+std::string cleanParagraphs(const std::string& input) {
+    std::string out,line;
+    auto flush=[&] {
+        auto text=trim(displayText(line)); line.clear();
+        if (text.empty() || (downloadLabel(text) && text.size()<40)) return;
+        if (!out.empty()) out+='\n';
+        out+=text;
+    };
+    for (char c:input) {
+        if (c=='\n') flush();
+        else if (c!='\r') line+=c;
+    }
+    flush();
+    return out;
+}
+}
+bool supportsSiteDetail(const GameListing& listing) {
+    return listing.sourceId=="gamer520" && !postUrl("https://www.gamer520.com",listing.pageUrl).empty();
+}
+GameDetail parseSiteDetail(const GameListing& listing, const std::string& body) {
+    GameDetail result;
+    if (!supportsSiteDetail(listing) || body.size()>4*1024*1024) {
+        result.error="不支持的详情来源或响应过大"; return result;
+    }
+    const std::string base="https://www.gamer520.com";
+    // Prefer known article-body containers; use article as a limited fallback.
+    struct Frame { std::string name; bool active=false, blocked=false, anchor=false; };
+    auto parse=[&](bool strict) {
+        GameDetail out;
+        std::vector<Frame> stack;
+        std::set<std::string> seenImages, seenLinks;
+        std::string prose, anchorUrl, anchorText, metaDescription;
+        bool inAnchor=false, downloadSection=false;
+        auto newline=[&] { if (!prose.empty() && prose.back()!='\n') prose+='\n'; };
+        auto finishAnchor=[&] {
+            auto label=trim(displayText(anchorText));
+            if (!anchorUrl.empty() && (shareUrl(anchorUrl) || downloadLabel(label) || downloadSection) &&
+                seenLinks.insert(anchorUrl).second && out.links.size()<16) {
+                out.links.push_back({label.empty()?"下载地址":label.substr(0,256),anchorUrl});
+            }
+            inAnchor=false; anchorUrl.clear(); anchorText.clear();
+        };
+        for (std::size_t pos=0;pos<body.size();) {
+            const bool active=!stack.empty() && stack.back().active && !stack.back().blocked;
+            if (body[pos]!='<') {
+                const auto end=body.find('<',pos), n=(end==std::string::npos?body.size():end)-pos;
+                if (active) {
+                    const auto text=body.substr(pos,std::min<std::size_t>(n,16384));
+                    if (inAnchor) { if(anchorText.size()<1024) anchorText+=text.substr(0,1024-anchorText.size()); }
+                    else if (prose.size()<32768) {
+                        const auto clean=trim(displayText(text));
+                        if (downloadLabel(clean) && clean.size()<80) downloadSection=true;
+                        else if (clean.find("游戏介绍")!=std::string::npos || clean.find("游戏截图")!=std::string::npos) downloadSection=false;
+                        if (!downloadSection) {
+                            if (!prose.empty() && prose.back()!='\n' && !clean.empty()) prose+=' ';
+                            if (prose.size()<32768) prose+=clean.substr(0,32768-prose.size());
+                        }
+                    }
+                }
+                pos+=n; continue;
+            }
+            if (body.compare(pos,4,"<!--")==0) {
+                const auto end=body.find("-->",pos+4); if(end==std::string::npos) break;
+                pos=end+3; continue;
+            }
+            std::size_t end=pos+1; char quote=0;
+            for (;end<body.size();++end) {
+                const auto ch=body[end];
+                if(quote) { if(ch==quote) quote=0; }
+                else if(ch=='"' || ch=='\'') quote=ch;
+                else if(ch=='>' || ch=='<') break;
+            }
+            if(end==body.size()) break;
+            if(body[end]!='>') {pos=end; continue;}
+            auto tag=parseTag(std::string_view(body).substr(pos+1,end-pos-1)); pos=end+1;
+            if(!tag.closing && (tag.name=="script" || tag.name=="style")) {
+                const auto close=body.find("</"+tag.name,pos);
+                if(close==std::string::npos) break;
+                pos=close; continue;
+            }
+            if(!tag.closing && tag.name=="meta") {
+                const auto property=lower(tag.get("property")), name=lower(tag.get("name"));
+                if (property=="og:image" && out.cover.empty()) out.cover=absolute(base,tag.get("content"));
+                if (property=="og:description" || name=="description") metaDescription=tag.get("content");
+            }
+            if(tag.closing) {
+                for(std::size_t i=stack.size();i>0;--i) if(stack[i-1].name==tag.name) {
+                    if(active && blockTag(tag.name)) newline();
+                    for(std::size_t j=i-1;j<stack.size();++j) if(stack[j].anchor && inAnchor) finishAnchor();
+                    stack.resize(i-1); break;
+                }
+                continue;
+            }
+            const bool blocked=(!stack.empty() && stack.back().blocked) || excluded(tag) ||
+                tag.attrs.count("hidden")!=0;
+            const bool inside=(!stack.empty() && stack.back().active) || (strict?bodyClass(tag):tag.name=="article");
+            bool anchor=false;
+            if(inside && !blocked) {
+                if(blockTag(tag.name)) newline();
+                if(tag.name=="a") {
+                    if(inAnchor) finishAnchor();
+                    anchorUrl=absolute(base,tag.get("href"));
+                    if(anchorUrl==listing.pageUrl || anchorUrl.compare(0,base.size()+1,base+"/")==0) anchorUrl.clear();
+                    anchorText.clear(); inAnchor=true; anchor=true;
+                }
+                if(tag.name=="img" && out.screenshots.size()<24) {
+                    auto url=imageUrl(tag,base,560);
+                    if(!url.empty() && seenImages.insert(url).second) out.screenshots.push_back(std::move(url));
+                }
+            }
+            if(!voidTag(tag.name) && !tag.name.empty() && tag.name[0]!='!' && tag.name[0]!='?') {
+                if(stack.size()>=128) {out.error="详情页面嵌套过深"; break;}
+                stack.push_back({tag.name,inside,blocked,anchor});
+            }
+        }
+        if(inAnchor) finishAnchor();
+        out.introduction=cleanParagraphs(prose);
+        if(out.introduction.empty()) out.introduction=trim(displayText(metaDescription));
+        return out;
+    };
+    result=parse(true);
+    if(result.screenshots.empty() && result.links.empty()) {
+        auto fallback=parse(false);
+        if(result.cover.empty()) result.cover=std::move(fallback.cover);
+        if(result.introduction.empty()) result.introduction=std::move(fallback.introduction);
+        result.screenshots=std::move(fallback.screenshots); result.links=std::move(fallback.links);
+        if(result.error.empty()) result.error=std::move(fallback.error);
+    }
+    if(result.cover.empty()) result.cover=listing.cover;
+    if(result.cover.empty() && !result.screenshots.empty()) result.cover=result.screenshots.front();
+    result.screenshots.erase(std::remove_if(result.screenshots.begin(),result.screenshots.end(),
+        [&](const auto& url){return url==result.cover || url==listing.cover;}),result.screenshots.end());
+    if(result.introduction.empty() && result.screenshots.empty() && result.links.empty() && result.error.empty())
+        result.error="未识别到详情正文，可能需要访问验证";
+    return result;
+}
+std::vector<std::string> detailLines(const std::string& text, std::size_t columns) {
+    std::vector<std::string> lines; std::string line; std::size_t width=0;
+    columns=std::max<std::size_t>(2,columns);
+    for(std::size_t i=0;i<text.size();) {
+        const unsigned char c=text[i];
+        if(c=='\n') {lines.push_back(line); line.clear(); width=0; ++i; continue;}
+        if(c=='\r') {++i;continue;}
+        const auto n=std::min<std::size_t>(text.size()-i,c<128?1:(c&0xe0)==0xc0?2:(c&0xf0)==0xe0?3:(c&0xf8)==0xf0?4:1);
+        const std::size_t cell=c<128?1:2;
+        if(width+cell>columns) {lines.push_back(line);line.clear();width=0;}
+        line+=text.substr(i,n);width+=cell;i+=n;
+    }
+    if(!line.empty() || lines.empty()) lines.push_back(line);
+    return lines;
 }
 std::vector<GameResult> siteGames(const std::vector<SourceResult>& sources) {
     std::vector<GameResult> games;

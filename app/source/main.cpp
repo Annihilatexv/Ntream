@@ -3,6 +3,7 @@
 #include <map>
 #include <array>
 #include <chrono>
+#include <cstdlib>
 #include "cover.hpp"
 #include <stdexcept>
 #include <ntream/http.hpp>
@@ -19,7 +20,7 @@
 
 namespace {
 using namespace ntream;
-constexpr const char* Version = "0.0.18";
+constexpr const char* Version = "0.0.19";
 std::string readFile(const std::string& path, std::size_t limit) {
     std::ifstream file(path, std::ios::binary);
     if (!file) throw std::runtime_error("Cannot open configuration/resource file");
@@ -71,6 +72,22 @@ bool saveBrowsePreferences(const BrowsePreferences& prefs) {
     std::remove(backup.c_str());
     return true;
 }
+struct DetailJob {
+    GameListing listing;
+    GameDetail result;
+    Thread thread{};
+    std::atomic<bool> done{false},cancel{false};
+    bool active=false;
+};
+void fetchDetail(void* opaque) {
+    auto& job=*static_cast<DetailJob*>(opaque);
+    try {
+        auto response=httpsGet(job.listing.pageUrl,{},4*1024*1024,false,&job.cancel);
+        if(response.ok()) job.result=parseSiteDetail(job.listing,response.body);
+        else job.result.error=response.status?"详情请求 HTTP "+std::to_string(response.status):response.error;
+    } catch (...) {job.result.error="详情读取失败";}
+    job.done.store(true,std::memory_order_release);
+}
 struct Job {
     SearchSource source;
     SourceResult result;
@@ -108,7 +125,7 @@ int main() {
     if (!ui.initialize()) {
         ui.close();
         consoleInit(nullptr);
-        std::printf("Ntream v0.0.18: graphics/shared font initialization failed. Press + to exit.\n");
+        std::printf("Ntream v0.0.19: graphics/shared font initialization failed. Press + to exit.\n");
         padConfigureInput(1, HidNpadStyleSet_NpadStandard);
         PadState fallbackPad;
         padInitializeDefault(&fallbackPad);
@@ -295,6 +312,31 @@ int main() {
         catch (...) { job.cover.error = "无法读取图片"; }
         job.done.store(true, std::memory_order_release);
     };
+    struct CachedDetail { GameDetail data; Clock::time_point saved; };
+    std::map<std::string,CachedDetail> detailCache;
+    DetailJob detailJob;
+    std::string detailKey;
+    GameDetail detailData;
+    bool detailLoading=false, detailStarted=false;
+    std::size_t screenshotIndex=0;
+    int detailScroll=0, detailMaxScroll=0, detailTouchX=0, detailTouchY=0;
+    int galleryTop=0;
+    bool detailGesture=false;
+    auto moveShot=[&](int direction) {
+        const auto n=detailData.screenshots.size();
+        if(n) {
+            screenshotIndex=(screenshotIndex+(direction<0?n-1:1))%n;
+            dirty=true;
+        }
+    };
+    auto moveScroll=[&](int amount) {
+        detailScroll=std::clamp(detailScroll+amount,0,detailMaxScroll);dirty=true;
+    };
+    auto resetDetail=[&] {
+        if(detailJob.active) detailJob.cancel.store(true,std::memory_order_relaxed);
+        detailKey.clear(); detailData={}; detailLoading=false; detailStarted=false;
+        screenshotIndex=0; detailScroll=0; detailMaxScroll=0; detailGesture=false;dirty=true;
+    };
     load();
     while (appletMainLoop()) {
         for (auto& job : jobs) {
@@ -326,7 +368,27 @@ int main() {
         auto buttons = padGetButtonsDown(&pad);
         HidTouchScreenState touch{};
         const bool touching = hidGetTouchScreenStates(&touch, 1) > 0 && touch.count > 0;
-        if (touching && !touchHeld) {
+        if (detail && !games.empty()) {
+            if(touching && !touchHeld) {
+                detailTouchX=touch.touches[0].x; detailTouchY=touch.touches[0].y;
+                detailGesture=true;
+                if(detailTouchY>=674 || detailTouchX<246) {buttons|=HidNpadButton_B;detailGesture=false;}
+            } else if(touching && detailGesture) {
+                const int x=touch.touches[0].x, y=touch.touches[0].y;
+                const int dx=x-detailTouchX,dy=y-detailTouchY;
+                if(detailTouchY>=galleryTop && detailTouchY<galleryTop+190 && std::abs(dx)>75 && std::abs(dx)>std::abs(dy)*2) {
+                    moveShot(dx<0?1:-1);detailGesture=false;
+                } else if(std::abs(dy)>10) {
+                    moveScroll(-dy);detailTouchX=x;detailTouchY=y;
+                }
+            } else if(!touching && touchHeld && detailGesture) {
+                if(detailTouchY>=galleryTop && detailTouchY<galleryTop+190) {
+                    if(detailTouchX<350) moveShot(-1);
+                    else if(detailTouchX>1170) moveShot(1);
+                }
+                detailGesture=false;
+            }
+        } else if (touching && !touchHeld) {
             const int x = touch.touches[0].x, y = touch.touches[0].y;
             if (filterOpen) {
                 const auto filters=currentFilters();
@@ -378,6 +440,25 @@ int main() {
         }
         touchHeld = touching;
         if (buttons & HidNpadButton_Plus) break;
+        if (detail && !games.empty()) {
+            if(buttons & HidNpadButton_B) {detail=false;resetDetail();}
+            else {
+                if(buttons & HidNpadButton_Left) moveShot(-1);
+                if(buttons & HidNpadButton_Right) moveShot(1);
+                if(buttons & HidNpadButton_Up) moveScroll(-80);
+                if(buttons & HidNpadButton_Down) moveScroll(80);
+                if(buttons & HidNpadButton_ZL) moveScroll(-440);
+                if(buttons & HidNpadButton_ZR) moveScroll(440);
+                const auto count=games[selected].listings.size();
+                if((buttons & HidNpadButton_L) && detailSource>0) {--detailSource;resetDetail();}
+                if((buttons & HidNpadButton_R) && detailSource+1<count) {++detailSource;resetDetail();}
+                if(buttons & HidNpadButton_Y) {detailCache.erase(detailKey);resetDetail();}
+                const auto held=padGetButtons(&pad);
+                if(held & HidNpadButton_StickLUp) moveScroll(-12);
+                if(held & HidNpadButton_StickLDown) moveScroll(12);
+            }
+            buttons=0;
+        }
         if (filterOpen) {
             const auto filters = currentFilters();
             if (filterGroup >= filters.size()) { filterOpen = false; dirty = true; }
@@ -465,7 +546,7 @@ int main() {
                 if ((buttons & HidNpadButton_L) && detailSource > 0) { --detailSource; dirty = true; }
             }
             if ((buttons & HidNpadButton_A) && !games.empty()) {
-                if (!detail) { detail = true; detailSource = 0; dirty = true; }
+                if (!detail) { detail = true; detailSource = 0; resetDetail(); }
             }
         }
         for (auto& job : coverJobs) {
@@ -479,8 +560,55 @@ int main() {
             job.active = false;
             dirty = true;
         }
+        if(detailJob.active && detailJob.done.load(std::memory_order_acquire)) {
+            threadWaitForExit(&detailJob.thread);threadClose(&detailJob.thread);
+            if(!detailJob.cancel.load(std::memory_order_relaxed) && detail &&
+               detailJob.listing.pageUrl==detailKey) {
+                detailData=std::move(detailJob.result); detailLoading=false;
+                if(detailData.error.empty()) {
+                    detailCache.insert_or_assign(detailKey,CachedDetail{detailData,Clock::now()});
+                    if(detailCache.size()>8) {
+                        const auto oldest=std::min_element(detailCache.begin(),detailCache.end(),
+                            [](const auto& a,const auto& b){return a.second.saved<b.second.saved;});
+                        detailCache.erase(oldest);
+                    }
+                }
+                dirty=true;
+            }
+            detailJob.active=false;
+        }
         std::string wantedCover;
-        if (detail && !games.empty()) wantedCover = games[selected].listings[detailSource].cover;
+        if (detail && !games.empty()) {
+            const auto& listing=games[selected].listings[detailSource];
+            if(detailKey!=listing.pageUrl) {
+                resetDetail();detailKey=listing.pageUrl;
+                if(supportsSiteDetail(listing)) {
+                    auto found=detailCache.find(detailKey);
+                    if(found!=detailCache.end() && Clock::now()-found->second.saved<std::chrono::minutes(5)) {
+                        detailData=found->second.data;detailStarted=true;
+                    } else detailLoading=true;
+                } else {
+                    detailData.error="此来源完整详情暂未适配";detailStarted=true;
+                }
+            }
+            if(detailLoading && !detailStarted && !detailJob.active) {
+                detailStarted=true;
+                if(!networkReady) {detailLoading=false;detailData.error="网络不可用";}
+                else {
+                    detailJob.listing=listing;detailJob.result={};detailJob.done.store(false);
+                    detailJob.cancel.store(false);
+                    if(R_SUCCEEDED(threadCreate(&detailJob.thread,fetchDetail,&detailJob,nullptr,256*1024,0x2c,-2))) {
+                        detailJob.active=R_SUCCEEDED(threadStart(&detailJob.thread));
+                        if(!detailJob.active) threadClose(&detailJob.thread);
+                    }
+                    if(!detailJob.active) {detailLoading=false;detailData.error="详情任务启动失败";}
+                }
+                dirty=true;
+            }
+            wantedCover=!detailData.cover.empty()?detailData.cover:listing.cover;
+            if(cache.count(wantedCover) && !cache.at(wantedCover).error.empty() && !listing.cover.empty())
+                wantedCover=listing.cover;
+        } else if(!detailKey.empty()) resetDetail();
         const auto firstCard = selected / 6 * 6;
         auto bestCover = [&](const GameResult& game) {
             std::string failed;
@@ -499,7 +627,12 @@ int main() {
                 if (cache.count(url)) lastUsed[url] = ++accessTick;
             }
         };
-        if (detail) want(wantedCover);
+        if (detail) {
+            want(wantedCover);
+            const auto n=detailData.screenshots.size();
+            for(std::size_t i=0;i<std::min<std::size_t>(3,n);++i) want(detailData.screenshots[(screenshotIndex+i)%n]);
+            if(n>3) want(detailData.screenshots[(screenshotIndex+3)%n]);
+        }
         else if (!games.empty()) {
             // Selected card first; all visible cards ahead of next-screen prefetch.
             want(bestCover(games[selected]));
@@ -553,11 +686,11 @@ int main() {
             ui.text(28, 410, "在线来源", 20, accent, 210);
             ui.text(28, 606, "+ 退出", 18, muted, 210);
             ui.text(280, 26, detail ? "游戏详情" : labels[active], 32, white, 670);
-            ui.text(280, 76, mode == BrowseMode::Search ? "关键词  " + query :
-                detail ? "方向键选择游戏，按 A 进入详情" :
+            ui.text(280, 76, detail ? "左右切换截图  上下滚动  Y 重试" :
+                mode == BrowseMode::Search ? "关键词  " + query :
                 "ZL/ZR 切源  X 筛选  " + std::to_string(games.size()) + " 项" +
                 (busy() ? " / 正在加载..." : ""), 19, muted, 950);
-            ui.text(1010, 34, "第 " + std::to_string(page) + " 页", 20, muted, 230);
+            if(!detail) ui.text(1010, 34, "第 " + std::to_string(page) + " 页", 20, muted, 230);
             if (!detail && mode != BrowseMode::Search) {
                 const auto current = sourceIndex();
                 for (std::size_t i = 0; i < sources.size(); ++i) {
@@ -590,19 +723,84 @@ int main() {
                     "  /  共 " + std::to_string(games.size()) + " 项" + (busy() ? " / 正在加载来源..." : ""), 19, muted, 950);
             }
             if (detail && !games.empty()) {
-                const auto& game = games[selected];
-                ui.rect(274, 250, 970, 330, RGBA8_MAXALPHA(25, 35, 53));
-                ui.text(296, 270, game.title, 26, white, 920);
-                ui.text(296, 320, "版本  " + game.version + "    更新  " + game.updated, 18, muted, 920);
-                const auto& listing = game.listings[detailSource];
-                ui.text(296, 366, "来源 " + std::to_string(detailSource + 1) + "/" + std::to_string(game.listings.size()) + "  " + listing.sourceName, 20, accent, 920);
-                ui.text(296, 406, listing.pageUrl, 16, muted, 605);
-                ui.text(296, 548, listing.summary, 18, white, 900);
-                if (wantedCover.empty()) ui.text(935, 318, "来源未提供封面", 17, muted, 280);
-                else if (!cache.count(wantedCover)) ui.text(935,318,"加载封面中",17,muted,280);
-                else if (!cache.at(wantedCover).error.empty()) ui.text(935,318,cache.at(wantedCover).error,16,muted,280);
-                else ui.coverImage(935,315,cache.at(wantedCover));
-                ui.text(296, 466, "L/R 切换来源   B 返回看板", 22, white, 920);
+                const auto& game=games[selected];const auto& listing=game.listings[detailSource];
+                const int top=110,bottom=650,x=274,w=970;
+                const auto panel=RGBA8_MAXALPHA(25,35,53);
+                const auto imagePanel=RGBA8_MAXALPHA(18,26,40);
+                std::vector<std::vector<std::string>> linkLines;
+                for(const auto& link:detailData.links) linkLines.push_back(detailLines(link.url,76));
+                const auto intro=detailLines(!detailData.introduction.empty()?detailData.introduction:
+                    !listing.summary.empty()?listing.summary:
+                    detailLoading?"正在读取游戏介绍…":"来源未提供可识别的游戏介绍",78);
+                int linksHeight=detailData.links.empty()?92:54;
+                for(const auto& lines:linkLines) linksHeight+=42+static_cast<int>(lines.size())*23;
+                const int total=190+224+linksHeight+72+static_cast<int>(intro.size())*29;
+                detailMaxScroll=std::max(0,total-(bottom-top));
+                detailScroll=std::clamp(detailScroll,0,detailMaxScroll);
+                int y=top-detailScroll;
+                ui.clipVertical(top,bottom);
+                auto drawImage=[&](int xx,int yy,int ww,int hh,const std::string& url) {
+                    ui.rect(xx,yy,ww,hh,imagePanel);
+                    const auto it=cache.find(url);
+                    if(it!=cache.end() && !it->second.pixels.empty())
+                        ui.coverImage(xx+(ww-it->second.width)/2,yy+(hh-it->second.height)/2,it->second);
+                    else ui.text(xx+10,yy+hh/2-10,url.empty()?"暂无图片":it==cache.end()?"加载图片中…":it->second.error,17,muted,ww-20);
+                };
+                ui.rect(x,y,w,180,panel);
+                drawImage(x+12,y+10,300,160,wantedCover);
+                ui.text(x+330,y+18,game.title,28,white,620);
+                ui.text(x+330,y+64,listing.sourceName+"  ·  "+std::to_string(detailSource+1)+"/"+std::to_string(game.listings.size()),20,accent,620);
+                if(!game.version.empty() || !game.updated.empty())
+                    ui.text(x+330,y+96,game.version+"  "+game.updated,18,muted,620);
+                ui.text(x+330,y+135,detailLoading?"正在获取完整详情…":detailData.error.empty()?"游戏详情":detailData.error,18,muted,620);
+                y+=190;
+                galleryTop=y+38;
+                ui.text(x+12,y+4,"游戏截图",24,white,500);
+                const auto n=detailData.screenshots.size();
+                if(n) {
+                    ui.text(x+760,y+7,std::to_string(screenshotIndex+1)+" / "+std::to_string(n)+"  ‹  ›",20,accent,190);
+                    ui.rect(x,y+38,w,174,panel);
+                    ui.text(x+8,y+100,"‹",27,accent,34);
+                    ui.text(x+w-30,y+100,"›",27,accent,28);
+                    for(std::size_t i=0;i<std::min<std::size_t>(3,n);++i) {
+                        const int xx=x+40+static_cast<int>(i)*298;
+                        if(i==0) ui.rect(xx-2,y+45,288,160,accent);
+                        drawImage(xx,y+47,284,156,detailData.screenshots[(screenshotIndex+i)%n]);
+                    }
+                } else {
+                    ui.rect(x,y+38,w,174,panel);
+                    ui.text(x+24,y+105,detailLoading?"正在获取游戏截图…":"来源未提供可识别的截图",21,muted,900);
+                }
+                y+=224;
+                ui.text(x+12,y+3,"下载地址",24,white,600);
+                y+=40;
+                if(detailData.links.empty()) {
+                    ui.rect(x,y,w,42,panel);
+                    ui.text(x+14,y+6,detailLoading?"正在获取公开地址…":"暂无可读取的公开下载地址",19,muted,920);
+                    y+=52;
+                } else {
+                    for(std::size_t i=0;i<detailData.links.size();++i) {
+                        const auto& link=detailData.links[i];const auto& lines=linkLines[i];
+                        const int height=34+static_cast<int>(lines.size())*23;
+                        ui.rect(x,y,w,height,panel);
+                        ui.text(x+14,y+4,link.label,20,accent,920);
+                        for(std::size_t j=0;j<lines.size();++j)
+                            ui.text(x+14,y+30+static_cast<int>(j)*23,lines[j],17,white,920);
+                        y+=height+8;
+                    }
+                }
+                y+=12;
+                ui.text(x+12,y+2,"游戏介绍",24,white,600);
+                y+=42;
+                ui.rect(x,y,w,static_cast<int>(intro.size())*29+20,panel);
+                for(std::size_t i=0;i<intro.size();++i)
+                    ui.text(x+14,y+8+static_cast<int>(i)*29,intro[i],20,white,930);
+                ui.resetClip();
+                if(detailMaxScroll>0) {
+                    const int track=bottom-top, thumb=std::max(25,track*track/(track+detailMaxScroll));
+                    ui.rect(1254,top,4,track,imagePanel);
+                    ui.rect(1254,top+(track-thumb)*detailScroll/detailMaxScroll,4,thumb,accent);
+                }
             } else {
                 for (auto i = firstCard; i < std::min(firstCard + 6, games.size()); ++i) {
                     int x = 274 + int((i-firstCard)%3)*324;
@@ -623,7 +821,7 @@ int main() {
             }
             ui.text(280, 650, preferenceSaveFailed ? "来源选择保存失败，请检查 SD 卡；本次选择仍有效" : message, 15, muted, 950);
             ui.text(280, 684,
-                detail ? "L/R 切换来源   B 返回   + 退出" :
+                detail ? "←/→ 截图   ↑/↓ 滚动   L/R 来源   Y 重试   B 返回" :
                 "上一页 L                 下一页 R                 刷新 Y", 17, muted, 950);
             if (filterOpen) {
                 const auto filters=currentFilters();
@@ -668,6 +866,10 @@ int main() {
     }
     for (auto& job : coverJobs) if (job.active) {
         threadWaitForExit(&job.thread); threadClose(&job.thread);
+    }
+    if(detailJob.active) {
+        detailJob.cancel.store(true,std::memory_order_relaxed);
+        threadWaitForExit(&detailJob.thread);threadClose(&detailJob.thread);
     }
     if (romfsReady) romfsExit();
     if (networkReady) shutdownHttp();

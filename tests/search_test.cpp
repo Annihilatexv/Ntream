@@ -115,6 +115,25 @@ int main() {
     check(html.error.empty() && html.games.size()==2 && html.games[0].title=="B & game" && html.games[0].cover=="https://cdn.example.com/first.jpg" && html.games[1].cover=="https://www.gamer520.com/images/a.png", "website heading and cover metadata");
     const auto thumb=parseSiteListings(config[1],R"html(<article><a href="/12.html"><img src="/full.png" data-srcset="/small.webp 160w, /medium.webp 320w, /large.webp 1200w"></a><h3><a href="/12.html">Demo</a></h3></article>)html");
     check(thumb.games.size()==1 && thumb.games[0].cover=="https://www.switch618.com/medium.webp","select card-sized responsive image");
+    GameListing detailListing;
+    detailListing.sourceId="gamer520";detailListing.pageUrl="https://www.gamer520.com/12.html";
+    detailListing.cover="https://www.gamer520.com/cover.webp";
+    const auto detail=parseSiteDetail(detailListing,R"html(<html><head><meta property="og:image" content="/cover.webp"></head><body>
+    <nav><a href="https://example.com/download">下载</a></nav>
+    <article><div class="entry-content"><h2>游戏介绍</h2><p>测试 &amp; 介绍</p><p>第二段</p>
+    <h2>游戏截图</h2><img src="/cover.webp"><img data-src="/shot1.webp"><img src="/shot2.jpg">
+    <img src="/shot2.jpg"><script>var a='<img src="/fake.png">';</script>
+    <div hidden><a href="https://example.com/private">下载地址</a></div>
+    <h2>下载地址</h2><p><a href="https://example.com/public">公开下载</a></p>
+    </div><aside><img src="/ads.jpg"></aside></article></body></html>)html");
+    check(detail.error.empty() && detail.cover==detailListing.cover && detail.screenshots.size()==2 &&
+          detail.screenshots[0]=="https://www.gamer520.com/shot1.webp","detail cover and ordered distinct screenshots");
+    check(detail.introduction.find("测试 & 介绍")!=std::string::npos &&
+          detail.introduction.find("第二段")!=std::string::npos,"detail intro paragraphs");
+    check(detail.links.size()==1 && detail.links[0].url=="https://example.com/public","detail visible links only");
+    check(!parseSiteDetail(detailListing,"<html>challenge</html>").error.empty(),"reject detail challenge");
+    const auto wrapped=detailLines("中文ABC\n第二行",4);
+    check(wrapped.size()==4 && wrapped[0]=="中文" && wrapped[1]=="ABC" && wrapped[2]=="第二" && wrapped[3]=="行","UTF-8 detail wrap");
     const auto ordered=siteGames({html});
     check(ordered.size()==2 && ordered[0].title=="B & game" && ordered[1].title=="A game", "keep native page order");
     check(!parseSiteListings(config[1],"<html>challenge</html>").error.empty(), "website challenge is not data");

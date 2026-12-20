@@ -187,3 +187,7 @@ python3 tests/run_browser.py
 ## 5. 新源接入记录模板
 
 复制 [SOURCE_TEMPLATE.md](SOURCE_TEMPLATE.md)，按站点填写后保存到 docs/sources/<source-id>.md。每次更新来源适配器时同步更新记录。未验证项写“待验证”，不要留作隐含通过。
+
+## 6. 原生详情适配（v0.0.19）
+
+扩展 supportsSiteDetail 与 parseSiteDetail，输出 GameDetail（cover、screenshots、links、introduction、error），优先识别目标网站正文区域并排除导航、广告、隐藏、受限内容。保持图片和链接真实来源，限制数量及响应大小；只处理公开可读的合法资源地址，不执行脚本或绕过访问限制。详情 UI 使用共享画廊和纵向滚动、后台加载及缓存；新增网站应先检查真实正文结构并添加 fixture，不能假定 Gamer520 的结构适用于全部来源。

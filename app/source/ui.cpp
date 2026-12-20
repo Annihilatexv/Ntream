@@ -31,17 +31,20 @@ void SearchUi::close() {
 void SearchUi::begin() {
     pixels = static_cast<std::uint32_t*>(framebufferBegin(&framebuffer, &stride));
     stride /= sizeof(std::uint32_t);
+    resetClip();
     rect(0, 0, 1280, 720, RGBA8_MAXALPHA(14, 19, 31));
 }
+void SearchUi::clipVertical(int top,int bottom) { clipTop=std::clamp(top,0,720); clipBottom=std::clamp(bottom,clipTop,720); }
+void SearchUi::resetClip() { clipTop=0; clipBottom=720; }
 void SearchUi::end() { framebufferEnd(&framebuffer); pixels = nullptr; }
 void SearchUi::rect(int x, int y, int width, int height, std::uint32_t color) {
     if (!pixels) return;
-    for (int row = std::max(0, y); row < std::min(720, y + height); ++row)
+    for (int row = std::max(clipTop, y); row < std::min(clipBottom, y + height); ++row)
         for (int col = std::max(0, x); col < std::min(1280, x + width); ++col)
             pixels[row * stride + col] = color;
 }
 void SearchUi::text(int x, int y, const std::string& value, int size, std::uint32_t color, int maxWidth) {
-    if (!pixels || fonts.empty()) return;
+    if (!pixels || fonts.empty() || y+size+8<clipTop || y>=clipBottom) return;
     for (auto face : fonts) FT_Set_Pixel_Sizes(face, 0, size);
     const int right = std::min(1280, x + maxWidth);
     int pen = x;
@@ -70,7 +73,7 @@ void SearchUi::text(int x, int y, const std::string& value, int size, std::uint3
             for (unsigned int row = 0; row < bitmap.rows; ++row) {
                 for (unsigned int col = 0; col < bitmap.width; ++col) {
                     const int xx = left + static_cast<int>(col), yy = top + static_cast<int>(row);
-                    if (xx < x || xx >= right || yy < 0 || yy >= 720) continue;
+                    if (xx < x || xx >= right || yy < clipTop || yy >= clipBottom) continue;
                     const int pitch = bitmap.pitch;
                     const auto index = pitch >= 0 ? row * pitch + col : (bitmap.rows - 1 - row) * (-pitch) + col;
                     const unsigned int alpha = bitmap.buffer[index];
@@ -90,7 +93,8 @@ void SearchUi::text(int x, int y, const std::string& value, int size, std::uint3
 }
 
 void SearchUi::coverImage(int x, int y, const Cover& cover) {
-    if (!pixels || x < 0 || y < 0 || x + cover.width > 1280 || y + cover.height > 720) return;
-    for (int row = 0; row < cover.height; ++row)
+    if (!pixels || x < 0 || x + cover.width > 1280 || cover.width<=0 || cover.height<=0 ||
+        cover.pixels.size()!=static_cast<std::size_t>(cover.width)*cover.height) return;
+    for (int row = std::max(0,clipTop-y); row < std::min(cover.height,clipBottom-y); ++row)
         std::copy_n(cover.pixels.data() + row * cover.width, cover.width, pixels + (y + row) * stride + x);
 }

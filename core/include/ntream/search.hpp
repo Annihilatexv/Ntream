@@ -63,6 +63,16 @@ bool setSiteFilter(const SiteFilter& filter, std::size_t option, BrowsePreferenc
 // Empty URL means a custom source continues using its configured feed.
 std::string siteRequestUrl(const SearchSource& source, const BrowsePreferences& prefs, std::size_t page);
 SourceResult parseSiteListings(const SearchSource& source, const std::string& body);
+struct DetailLink { std::string label, url; };
+struct GameDetail {
+    std::string cover, introduction, error;
+    std::vector<std::string> screenshots;
+    std::vector<DetailLink> links;
+};
+bool supportsSiteDetail(const GameListing& listing);
+GameDetail parseSiteDetail(const GameListing& listing, const std::string& body);
+// UTF-8-safe approximate wrap for the native detail text area.
+std::vector<std::string> detailLines(const std::string& text, std::size_t columns);
 std::vector<GameResult> siteGames(const std::vector<SourceResult>& sources);
 std::string encodeQuery(const std::string& value);
 std::string requestUrl(const SearchSource& source, BrowseMode mode,
