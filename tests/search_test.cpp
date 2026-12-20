@@ -175,6 +175,29 @@ int main() {
           observedShape.resourceImages[0]=="https://api.qrserver.com/v1/create-qr-code/?size=150x150&data=https%3A%2F%2Fpan.quark.cn%2Fs%2FNTREAMTESTONLY" &&
           observedShape.resourceImages[1].find("&data=")!=std::string::npos &&
           observedShape.screenshots.empty(),"observed QR HTML shape and entity decoding with synthetic payload");
+    auto resolvedShape=observedShape;
+    resolveEmbeddedResources(resolvedShape);
+    check(resolvedShape.resourcesComplete && resolvedShape.resourceImages.empty() &&
+        resolvedShape.embeddedResources==2 && resolvedShape.resourceCandidates==2 &&
+        resolvedShape.links.size()==2 &&
+        resolvedShape.links[0].url=="https://pan.quark.cn/s/NTREAMTESTONLY" &&
+        resolvedShape.links[1].url=="https://pan.baidu.com/s/fixture?pwd=TEST",
+        "one-pass HTML to synthetic shares without image networking");
+    std::string crowded="<article class=\"article-content\"><div class=\"entry-content\"><p>下载</p>";
+    for(int i=0;i<12;++i) crowded+="<img src=\"/decorative"+std::to_string(i)+".png\">";
+    crowded+=R"html(<div class="bdp-container"><div class="bdp-qrcode-box">
+      <img src="https://api.qrserver.com/v1/create-qr-code/?size=150x150&#038;data=https%3A%2F%2Fpan.quark.cn%2Fs%2FNTREAMTESTONLY" alt="二维码">
+    </div><div hidden><img src="/hidden.png"></div></div></div></article>)html";
+    auto prioritized=parseSiteDetail(detailListing,crowded);
+    check(prioritized.resourceContainers==1 && prioritized.resourceImageTags==1 &&
+        !prioritized.resourceImages.empty() &&
+        prioritized.resourceImages.front().find("api.qrserver.com")!=std::string::npos,"structured visible QR before heuristic candidates");
+    resolveEmbeddedResources(prioritized);
+    check(prioritized.embeddedResources==1 && prioritized.links.size()==1 && !prioritized.resourcesComplete,
+        "partial result available before ordinary image jobs");
+    const auto noQr=parseSiteDetail(detailListing,"<article class=\"article-content\"><p>公开介绍</p><div class=\"bdp-container\"></div></article>");
+    check(noQr.resourceContainers==1 && noQr.resourceCandidates==0 &&
+        !noQr.resourceStatus.empty() && !noQr.resourcesComplete,"zero candidate diagnostic");
     check(!parseSiteDetail(detailListing,"<html>challenge</html>").error.empty(),"reject detail challenge");
     GameListing listing618;
     listing618.sourceId="switch618";listing618.pageUrl="https://www.switch618.com/123.html";

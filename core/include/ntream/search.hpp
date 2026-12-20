@@ -69,7 +69,8 @@ struct GameDetail {
     std::vector<std::string> screenshots;
     std::vector<DetailLink> links;
     std::vector<std::string> resourceImages;
-    std::string resourceStatus;
+    std::string resourceStatus, resourceDiagnostics;
+    std::size_t resourceContainers=0, resourceImageTags=0, resourceCandidates=0, embeddedResources=0;
     // Independent of ordinary links: only true when all QR candidates resolved.
     bool resourcesComplete = false;
     bool loginRequired = false;
@@ -81,6 +82,9 @@ bool valid618Code(const std::string& code);
 // Verified same-origin article identity; native account UI only.
 std::string siteAccountPage(const GameListing& listing);
 GameDetail parseSiteDetail(const GameListing& listing, const std::string& body);
+// Resolve recognized public QR generator payloads without additional I/O.
+// Remaining image candidates are passed to the ordinary QR worker.
+void resolveEmbeddedResources(GameDetail& detail);
 // UTF-8-safe approximate wrap for the native detail text area.
 std::vector<std::string> detailLines(const std::string& text, std::size_t columns);
 std::vector<GameResult> siteGames(const std::vector<SourceResult>& sources);

@@ -22,7 +22,7 @@
 
 namespace {
 using namespace ntream;
-constexpr const char* Version = "0.0.24";
+constexpr const char* Version = "0.0.25";
 std::string readFile(const std::string& path, std::size_t limit) {
     std::ifstream file(path, std::ios::binary);
     if (!file) throw std::runtime_error("Cannot open configuration/resource file");
@@ -104,6 +104,7 @@ struct ResourceJob {
     Thread thread{};
     std::atomic<bool> done{false},cancel{false};
     bool active=false,complete=false;
+    std::size_t embedded=0,total=0;
 };
 void fetchResources(void* opaque) {
     auto& job=*static_cast<ResourceJob*>(opaque);
@@ -147,8 +148,8 @@ void fetchResources(void* opaque) {
             for(auto& link:decoded) append(std::move(link));
         }
         job.complete=!job.cancel.load() && failed==0 && urlCount+imageCount==job.images.size() && !job.links.empty();
-        job.status="资源 "+std::to_string(urlCount+imageCount)+"/"+std::to_string(job.images.size())+
-            " | 地址解析 "+std::to_string(urlCount)+" | 图片识别 "+std::to_string(imageCount);
+        job.status="资源 "+std::to_string(job.embedded+urlCount+imageCount)+"/"+std::to_string(job.total)+
+            " | 地址解析 "+std::to_string(job.embedded+urlCount)+" | 图片识别 "+std::to_string(imageCount);
         if(!firstFailure.empty()) job.status+=" | "+firstFailure;
     } catch (...) {job.complete=false;job.status="二维码任务异常";}
     job.done.store(true,std::memory_order_release);
@@ -164,8 +165,20 @@ void fetchDetail(void* opaque) {
     auto& job=*static_cast<DetailJob*>(opaque);
     try {
         auto response=httpsGet(job.listing.pageUrl,{},4*1024*1024,false,&job.cancel);
-        if(response.ok()) job.result=parseSiteDetail(job.listing,response.body);
-        else job.result.error=response.status?"详情请求 HTTP "+std::to_string(response.status):response.error;
+        if(response.ok()) {
+            job.result=parseSiteDetail(job.listing,response.body);
+            if(job.listing.sourceId=="gamer520") {
+                resolveEmbeddedResources(job.result);
+                job.result.resourceDiagnostics="详情 HTTP "+std::to_string(response.status)+" | "+
+                    std::to_string(response.body.size())+" B | "+job.result.resourceDiagnostics;
+            }
+        } else {
+            job.result.error=response.error+(response.status?" HTTP "+std::to_string(response.status):"");
+            if(job.listing.sourceId=="gamer520") {
+                job.result.resourceStatus="详情请求失败，Y 重试";
+                job.result.resourceDiagnostics=job.result.error;
+            }
+        }
     } catch (...) {job.result.error="详情读取失败";}
     job.done.store(true,std::memory_order_release);
 }
@@ -206,7 +219,7 @@ int main() {
     if (!ui.initialize()) {
         ui.close();
         consoleInit(nullptr);
-        std::printf("Ntream v0.0.24: graphics/shared font initialization failed. Press + to exit.\n");
+        std::printf("Ntream v0.0.25: graphics/shared font initialization failed. Press + to exit.\n");
         padConfigureInput(1, HidNpadStyleSet_NpadStandard);
         PadState fallbackPad;
         padInitializeDefault(&fallbackPad);
@@ -726,7 +739,7 @@ int main() {
             if(!detailJob.cancel.load(std::memory_order_relaxed) && detail &&
                detailJob.listing.pageUrl==detailKey) {
                 detailData=std::move(detailJob.result); detailLoading=false;
-                if(detailData.error.empty()) {
+                if(detailData.error.empty() && (detailJob.listing.sourceId!="gamer520" || detailData.resourcesComplete)) {
                     detailCache.insert_or_assign(detailKey,CachedDetail{detailData,Clock::now()});
                     if(detailCache.size()>8) {
                         const auto oldest=std::min_element(detailCache.begin(),detailCache.end(),
@@ -750,7 +763,14 @@ int main() {
                 detailData.resourcesComplete=resourceJob.complete;
                 // A pre-existing ordinary link is not proof of QR success.
                 if(!detailData.error.empty() || !detailData.resourcesComplete) detailCache.erase(detailKey);
-                else detailCache.insert_or_assign(detailKey,CachedDetail{detailData,Clock::now()});
+                else {
+                    detailCache.insert_or_assign(detailKey,CachedDetail{detailData,Clock::now()});
+                    if(detailCache.size()>8) {
+                        const auto oldest=std::min_element(detailCache.begin(),detailCache.end(),
+                            [](const auto& a,const auto& b){return a.second.saved<b.second.saved;});
+                        detailCache.erase(oldest);
+                    }
+                }
                 dirty=true;
             }
             resourceJob.active=false;
@@ -788,6 +808,7 @@ int main() {
                 resourceStarted=true;
                 if(!detailData.resourcesComplete) {
                     resourceJob.key=detailKey;resourceJob.images=detailData.resourceImages;
+                    resourceJob.embedded=detailData.embeddedResources;resourceJob.total=detailData.resourceCandidates;
                     resourceJob.links.clear();resourceJob.status.clear();resourceJob.complete=false;
                     resourceJob.cancel.store(false);resourceJob.done.store(false);
                     if(networkReady && R_SUCCEEDED(threadCreate(&resourceJob.thread,fetchResources,&resourceJob,nullptr,512*1024,0x2c,-2))) {
@@ -930,8 +951,12 @@ int main() {
                 accountButtonTop=-1000;
                 const bool resourceNote=!accountAvailable && !detailData.links.empty() &&
                     (resourceLoading || !detailData.resourceStatus.empty());
+                const bool diagnostic=!accountAvailable && listing.sourceId=="gamer520" && !detailLoading;
+                const auto diagnosticLines=diagnostic?detailLines(detailData.resourceDiagnostics.empty()?
+                    (detailData.error.empty()?"详情未返回资源诊断":detailData.error):detailData.resourceDiagnostics,88):std::vector<std::string>{};
                 int linksHeight=accountAvailable?142:detailData.links.empty()?92:54;
                 if(resourceNote) linksHeight+=30;
+                if(diagnostic) linksHeight+=12+static_cast<int>(diagnosticLines.size())*24;
                 for(const auto& lines:linkLines) linksHeight+=42+static_cast<int>(lines.size())*23;
                 const int total=190+224+linksHeight+72+static_cast<int>(intro.size())*29;
                 detailMaxScroll=std::max(0,total-(bottom-top));
@@ -973,6 +998,10 @@ int main() {
                 y+=224;
                 ui.text(x+12,y+3,"游戏资源 / 网盘分享链接",24,white,700);
                 y+=40;
+                if(diagnostic) {
+                    for(const auto& line:diagnosticLines) {ui.text(x+14,y,line,17,muted,920);y+=24;}
+                    y+=12;
+                }
                 if(accountAvailable) {
                     ui.rect(x,y,w,92,panel);
                     accountButtonTop=y+4;
@@ -983,7 +1012,7 @@ int main() {
                 } else if(detailData.links.empty()) {
                     ui.rect(x,y,w,42,panel);
                     ui.text(x+14,y+6,detailLoading?"正在获取公开资源…":resourceLoading?"正在本地识别二维码…":
-                        !detailData.resourceStatus.empty()?detailData.resourceStatus:"未发现可读取的公开资源二维码",19,muted,920);
+                        !detailData.resourceStatus.empty()?detailData.resourceStatus:!detailData.error.empty()?detailData.error:"本次响应没有资源候选，Y 重试",19,muted,920);
                     y+=52;
                 } else {
                     if(resourceNote) {

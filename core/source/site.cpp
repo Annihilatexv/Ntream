@@ -1,4 +1,5 @@
 #include <ntream/search.hpp>
+#include <ntream/share_link.hpp>
 #include <algorithm>
 #include <cctype>
 #include <map>
@@ -602,11 +603,12 @@ GameDetail parseSiteDetail(const GameListing& listing, const std::string& body) 
     if(listing.sourceId=="nsthwj") return parseNstDetail(listing,body);
     const std::string base="https://www.gamer520.com";
     // Prefer known article-body containers; use article as a limited fallback.
-    struct Frame { std::string name; bool active=false, blocked=false, anchor=false; };
+    struct Frame { std::string name; bool active=false, blocked=false, anchor=false, resource=false; };
     auto parse=[&](bool strict) {
         GameDetail out;
         std::vector<Frame> stack;
         std::set<std::string> seenImages, seenLinks;
+        std::vector<std::string> structured, explicitQr, heuristic;
         std::string prose, anchorUrl, anchorText, metaDescription;
         bool inAnchor=false, downloadSection=false;
         auto qrLabel=[](const std::string& value) {
@@ -615,17 +617,26 @@ GameDetail parseSiteDetail(const GameListing& listing, const std::string& body) 
                 text.find("qrcode")!=std::string::npos || text.find("qr-code")!=std::string::npos ||
                 text.find("qr_code")!=std::string::npos;
         };
-        auto resourceImage=[&](const Tag& tag) {
-            const auto url=imageUrl(tag,base,1024);
+        auto resourceImage=[&](const Tag& tag, bool inResource) {
+            if(inResource) ++out.resourceImageTags;
+            auto url=imageUrl(tag,base,1024);
+            // The observed structured QR card uses a normal src attribute.
+            // Prefer that exact public image over unrelated responsive variants.
+            if(inResource) {
+                const auto src=absolute(base,tag.get("src"));
+                if(src.compare(0,std::string("https://api.qrserver.com/v1/create-qr-code/?").size(),
+                    "https://api.qrserver.com/v1/create-qr-code/?")==0) url=src;
+            }
             const auto label=tag.get("alt")+" "+tag.get("title")+" "+tag.get("class");
             const auto low=lower(label+" "+url);
             const bool account=low.find("微信")!=std::string::npos || low.find("wechat")!=std::string::npos ||
                 low.find("weixin")!=std::string::npos || low.find("公众号")!=std::string::npos;
             if(url.empty()) return;
-            if(qrLabel(label)||qrLabel(url)||downloadSection) {
-                if(!account && out.resourceImages.size()<8 &&
-                   std::find(out.resourceImages.begin(),out.resourceImages.end(),url)==out.resourceImages.end())
-                    out.resourceImages.push_back(url);
+            const bool marked=qrLabel(label)||qrLabel(url);
+            if(inResource || marked || downloadSection) {
+                auto& bucket=inResource?structured:marked?explicitQr:heuristic;
+                if(!account && bucket.size()<8 &&
+                   std::find(bucket.begin(),bucket.end(),url)==bucket.end()) bucket.push_back(url);
                 return;
             }
             const auto shot=imageUrl(tag,base,560);
@@ -695,8 +706,11 @@ GameDetail parseSiteDetail(const GameListing& listing, const std::string& body) 
             const bool blocked=(!stack.empty() && stack.back().blocked) || excluded(tag) ||
                 tag.attrs.count("hidden")!=0;
             const bool inside=(!stack.empty() && stack.back().active) || (strict?bodyClass(tag):tag.name=="article");
+            const bool resourceRoot=hasClass(tag,"bdp-container");
+            const bool inResource=resourceRoot||(!stack.empty() && stack.back().resource);
             bool anchor=false;
             if(inside && !blocked) {
+                if(resourceRoot) ++out.resourceContainers;
                 if(blockTag(tag.name)) newline();
                 if(tag.name=="a") {
                     if(inAnchor) finishAnchor();
@@ -704,26 +718,36 @@ GameDetail parseSiteDetail(const GameListing& listing, const std::string& body) 
                     if(anchorUrl==listing.pageUrl || anchorUrl.compare(0,base.size()+1,base+"/")==0) anchorUrl.clear();
                     anchorText.clear(); inAnchor=true; anchor=true;
                 }
-                if(tag.name=="img" || tag.name=="source") resourceImage(tag);
+                if(tag.name=="img" || tag.name=="source") resourceImage(tag,inResource);
             }
             if(!voidTag(tag.name) && !tag.name.empty() && tag.name[0]!='!' && tag.name[0]!='?') {
                 if(stack.size()>=128) {out.error="详情页面嵌套过深"; break;}
-                stack.push_back({tag.name,inside,blocked,anchor});
+                stack.push_back({tag.name,inside,blocked,anchor,inResource});
             }
         }
         if(inAnchor) finishAnchor();
+        // Prefer observed resource cards; a long article or ad QR must not
+        // consume all eight candidate slots before the resource block.
+        for(const auto* bucket:{&structured,&explicitQr,&heuristic})
+            for(const auto& url:*bucket)
+                if(out.resourceImages.size()<8 && std::find(out.resourceImages.begin(),out.resourceImages.end(),url)==out.resourceImages.end())
+                    out.resourceImages.push_back(url);
         out.introduction=cleanParagraphs(prose);
         if(out.introduction.empty()) out.introduction=trim(displayText(metaDescription));
         return out;
     };
     result=parse(true);
-    if((result.screenshots.empty() && result.links.empty()) || result.resourceImages.empty()) {
+    if((result.screenshots.empty() && result.links.empty()) || result.resourceImages.empty() || result.resourceContainers==0) {
         auto fallback=parse(false);
         if(result.cover.empty()) result.cover=std::move(fallback.cover);
         if(result.introduction.empty()) result.introduction=std::move(fallback.introduction);
         if(result.screenshots.empty()) result.screenshots=std::move(fallback.screenshots);
         if(result.links.empty()) result.links=std::move(fallback.links);
-        if(result.resourceImages.empty()) result.resourceImages=std::move(fallback.resourceImages);
+        if(result.resourceImages.empty() || (result.resourceContainers==0 && fallback.resourceContainers>0)) {
+            result.resourceImages=std::move(fallback.resourceImages);
+            result.resourceContainers=fallback.resourceContainers;
+            result.resourceImageTags=fallback.resourceImageTags;
+        }
         if(result.error.empty()) result.error=std::move(fallback.error);
     }
     result.resourceImages.erase(std::remove_if(result.resourceImages.begin(),result.resourceImages.end(),
@@ -733,9 +757,34 @@ GameDetail parseSiteDetail(const GameListing& listing, const std::string& body) 
     result.screenshots.erase(std::remove_if(result.screenshots.begin(),result.screenshots.end(),
         [&](const auto& url){return url==result.cover || url==listing.cover ||
             std::find(result.resourceImages.begin(),result.resourceImages.end(),url)!=result.resourceImages.end();}),result.screenshots.end());
+    result.resourceCandidates=result.resourceImages.size();
+    result.resourceDiagnostics="资源区 "+std::to_string(result.resourceContainers)+
+        " | 区内图片 "+std::to_string(result.resourceImageTags)+" | 候选 "+std::to_string(result.resourceCandidates);
+    if(result.resourceImages.empty()) {
+        result.resourceStatus=result.resourceContainers?"资源区存在，但没有可读取的图片":"响应中未识别到公开资源区";
+    }
     if(result.introduction.empty() && result.screenshots.empty() && result.links.empty() && result.resourceImages.empty() && result.error.empty())
         result.error="未识别到详情正文，可能需要访问验证";
     return result;
+}
+void resolveEmbeddedResources(GameDetail& detail) {
+    std::vector<std::string> remaining;
+    for(const auto& image:detail.resourceImages) {
+        const auto url=shareFromQrServiceUrl(image);
+        if(url.empty()) {remaining.push_back(image);continue;}
+        const auto existing=std::find_if(detail.links.begin(),detail.links.end(),
+            [&](const auto& link){return link.url==url;});
+        if(existing==detail.links.end()) {
+            if(detail.links.size()>=16) {remaining.push_back(image);continue;}
+            detail.links.push_back({cloudShareProvider(url),url});
+        }
+        ++detail.embeddedResources;
+    }
+    detail.resourceImages=std::move(remaining);
+    detail.resourcesComplete=detail.resourceCandidates>0 && detail.resourceImages.empty() &&
+        detail.embeddedResources==detail.resourceCandidates;
+    if(detail.resourcesComplete) detail.resourceStatus="资源 "+std::to_string(detail.embeddedResources)+"/"+
+        std::to_string(detail.resourceCandidates)+" | 地址解析 "+std::to_string(detail.embeddedResources)+" | 图片识别 0";
 }
 std::vector<std::string> detailLines(const std::string& text, std::size_t columns) {
     std::vector<std::string> lines; std::string line; std::size_t width=0;

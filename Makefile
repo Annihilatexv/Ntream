@@ -34,7 +34,7 @@ $(BUILD)/search.o: core/source/search.cpp core/include/ntream/search.hpp third_p
 	mkdir -p $(BUILD)
 	$(CXX) $(CXXFLAGS) -c $< -o $@
 
-$(BUILD)/site.o: core/source/site.cpp core/include/ntream/search.hpp
+$(BUILD)/site.o: core/source/site.cpp core/include/ntream/search.hpp core/include/ntream/share_link.hpp
 	mkdir -p $(BUILD)
 	$(CXX) $(CXXFLAGS) -c $< -o $@
 
@@ -63,7 +63,7 @@ $(TARGET).elf: $(BUILD)/qr.o $(BUILD)/share_link.o $(QUIRC_OBJECTS) $(BUILD)/cov
 	$(CXX) $(LDFLAGS) $^ -lcurl -lwebp $(FREETYPE_LIBS) -lz -lm -lnx -o $@
 
 $(TARGET).nacp: Makefile
-	nacptool --create "Ntream" "Ntream contributors" "0.0.24" $@
+	nacptool --create "Ntream" "Ntream contributors" "0.0.25" $@
 
 $(TARGET).nro: $(TARGET).elf $(TARGET).nacp $(wildcard resources/*)
 	elf2nro $(TARGET).elf $@ --nacp=$(TARGET).nacp --romfsdir=resources
