@@ -16,20 +16,24 @@ include $(DEVKITPRO)/libnx/switch_rules
 TARGET := Ntream
 BUILD := build
 ARCH := -march=armv8-a+crc+crypto -mtune=cortex-a57 -mtp=soft -fPIE
-CXXFLAGS := -O2 -Wall -Wextra -std=c++17 -ffunction-sections $(ARCH) -I$(DEVKITPRO)/libnx/include
-LDFLAGS := -specs=$(DEVKITPRO)/libnx/switch.specs $(ARCH) -Wl,--gc-sections -L$(DEVKITPRO)/libnx/lib
+CXXFLAGS := -O2 -Wall -Wextra -std=c++17 -ffunction-sections $(ARCH) -I$(DEVKITPRO)/libnx/include -Icore/include -I$(DEVKITPRO)/portlibs/switch/include
+LDFLAGS := -specs=$(DEVKITPRO)/libnx/switch.specs $(ARCH) -Wl,--gc-sections -L$(DEVKITPRO)/libnx/lib -L$(DEVKITPRO)/portlibs/switch/lib
 .PHONY: all clean
 all: $(TARGET).nro
 
-$(BUILD)/main.o: app/source/main.cpp
+$(BUILD)/main.o: app/source/main.cpp core/include/ntream/http.hpp
 	mkdir -p $(BUILD)
 	$(CXX) $(CXXFLAGS) -c $< -o $@
 
-$(TARGET).elf: $(BUILD)/main.o
-	$(CXX) $(LDFLAGS) $^ -lnx -o $@
+$(BUILD)/http.o: core/source/http.cpp core/include/ntream/http.hpp
+	mkdir -p $(BUILD)
+	$(CXX) $(CXXFLAGS) -c $< -o $@
 
-$(TARGET).nacp:
-	nacptool --create "Ntream" "Ntream contributors" "0.0.1" $@
+$(TARGET).elf: $(BUILD)/main.o $(BUILD)/http.o
+	$(CXX) $(LDFLAGS) $^ -lcurl -lz -lnx -o $@
+
+$(TARGET).nacp: Makefile
+	nacptool --create "Ntream" "Ntream contributors" "0.0.3" $@
 
 $(TARGET).nro: $(TARGET).elf $(TARGET).nacp
 	elf2nro $(TARGET).elf $@ --nacp=$(TARGET).nacp

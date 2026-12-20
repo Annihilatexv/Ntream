@@ -6,6 +6,14 @@ on:
 permissions:
   contents: read
 jobs:
+  host-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install host test dependencies
+        run: sudo apt-get update && sudo apt-get install -y libcurl4-openssl-dev pkg-config openssl
+      - name: Test HTTPS core
+        run: python3 tests/run_http.py
   build:
     runs-on: ubuntu-latest
     container: devkitpro/devkita64:latest
@@ -32,7 +40,7 @@ jobs:
           sha256sum Ntream.nro > checksums.sha256
       - uses: actions/upload-artifact@v4
         with:
-          name: Ntream-poc
+          name: Ntream-v0.0.3
           path: |
             Ntream.nro
             checksums.sha256

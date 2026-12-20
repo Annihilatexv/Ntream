@@ -1,0 +1,62 @@
+#include <ntream/http.hpp>
+#include <sys/select.h>
+#include <curl/curl.h>
+#include <algorithm>
+#include <limits>
+
+namespace ntream {
+namespace {
+struct Buffer { std::string data; std::size_t limit; bool exceeded = false; };
+std::size_t receive(char* data, std::size_t size, std::size_t count, void* opaque) {
+    auto& buffer = *static_cast<Buffer*>(opaque);
+    if (size && count > std::numeric_limits<std::size_t>::max() / size) return 0;
+    const auto bytes = size * count;
+    if (bytes > buffer.limit - buffer.data.size()) { buffer.exceeded = true; return 0; }
+    try { buffer.data.append(data, bytes); } catch (...) { return 0; }
+    return bytes;
+}
+}
+bool initializeHttp() { return curl_global_init(CURL_GLOBAL_DEFAULT) == CURLE_OK; }
+void shutdownHttp() { curl_global_cleanup(); }
+HttpResponse httpsGet(const std::string& url, const std::string& caFile, std::size_t limit) {
+    HttpResponse result;
+    if (url.compare(0, 8, "https://") != 0 || url.find('\0') != std::string::npos ||
+        caFile.find('\0') != std::string::npos) {
+        result.error = "Invalid HTTPS request";
+        return result;
+    }
+    CURL* handle = curl_easy_init();
+    if (!handle) { result.error = "HTTP allocation failed"; return result; }
+    Buffer buffer{{}, limit};
+    CURLcode setup = CURLE_OK;
+    auto option = [&](CURLoption key, auto value) {
+        if (setup == CURLE_OK) setup = curl_easy_setopt(handle, key, value);
+    };
+    option(CURLOPT_URL, url.c_str());
+#if LIBCURL_VERSION_NUM >= 0x075500
+    option(CURLOPT_PROTOCOLS_STR, "https");
+#else
+    option(CURLOPT_PROTOCOLS, static_cast<long>(CURLPROTO_HTTPS));
+#endif
+    option(CURLOPT_FOLLOWLOCATION, 0L);
+    option(CURLOPT_SSL_VERIFYPEER, 1L);
+    option(CURLOPT_SSL_VERIFYHOST, 2L);
+    option(CURLOPT_CONNECTTIMEOUT, 10L);
+    option(CURLOPT_TIMEOUT, 20L);
+    option(CURLOPT_NOSIGNAL, 1L);
+    option(CURLOPT_USERAGENT, "Ntream/0.0.3");
+    option(CURLOPT_WRITEFUNCTION, &receive);
+    option(CURLOPT_WRITEDATA, &buffer);
+    if (!caFile.empty()) option(CURLOPT_CAINFO, caFile.c_str());
+    const auto code = setup == CURLE_OK ? curl_easy_perform(handle) : setup;
+    curl_easy_getinfo(handle, CURLINFO_RESPONSE_CODE, &result.status);
+    if (code != CURLE_OK) {
+        result.error = buffer.exceeded ? "Response exceeds limit" : curl_easy_strerror(code);
+    } else if (result.status < 200 || result.status >= 300) {
+        result.error = "HTTP request unsuccessful";
+    }
+    if (result.error.empty()) result.body = std::move(buffer.data);
+    curl_easy_cleanup(handle);
+    return result;
+}
+}

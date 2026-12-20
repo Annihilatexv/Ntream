@@ -1,0 +1,25 @@
+#include <ntream/http.hpp>
+#include <iostream>
+int main(int argc, char** argv) {
+    if (argc != 3 || !ntream::initializeHttp()) return 2;
+    int failures = 0;
+    auto check = [&](bool value, const char* name) {
+        std::cout << (value ? "PASS " : "FAIL ") << name << '\n';
+        if (!value) ++failures;
+    };
+    const std::string base = argv[1], ca = argv[2];
+    check(!ntream::httpsGet("http://localhost/").ok(), "reject plaintext");
+    check(!ntream::httpsGet(base).ok(), "reject untrusted certificate");
+    auto good = ntream::httpsGet(base, ca);
+    if (!good.ok()) std::cerr << good.status << " " << good.error << "\n";
+    check(good.ok() && good.body == "Ntream fixture", "trusted HTTPS body");
+    auto large = ntream::httpsGet(base, ca, 4);
+    check(!large.ok() && large.body.empty() && large.error == "Response exceeds limit", "body limit");
+    auto missing = ntream::httpsGet(base + "missing", ca);
+    check(!missing.ok() && missing.status == 404 && missing.body.empty(), "HTTP error");
+    auto redirect = ntream::httpsGet(base + "redirect", ca);
+    check(!redirect.ok() && redirect.status == 302, "do not follow redirects");
+    check(!ntream::httpsGet(std::string("https://localhost/\0hidden", 25), ca).ok(), "reject embedded NUL");
+    ntream::shutdownHttp();
+    return failures ? 1 : 0;
+}

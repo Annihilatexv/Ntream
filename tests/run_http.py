@@ -1,0 +1,48 @@
+"""Run the HTTP core against a local TLS server, without external services."""
+import http.server
+import os
+from pathlib import Path
+import ssl
+import subprocess
+import tempfile
+import threading
+
+root = Path(__file__).resolve().parents[1]
+class Handler(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        code = 302 if self.path == '/redirect' else 404 if self.path == '/missing' else 200
+        self.send_response(code)
+        if code == 302:
+            self.send_header('Location', '/')
+        self.send_header('Content-Length', str(len(b'Ntream fixture')))
+        self.end_headers()
+        self.wfile.write(b'Ntream fixture')
+    def log_message(self, *args):
+        pass
+
+with tempfile.TemporaryDirectory() as temporary:
+    work = Path(temporary)
+    cert, key, binary = work / 'cert.pem', work / 'key.pem', work / 'http-test'
+    subprocess.run(['openssl', 'req', '-x509', '-newkey', 'rsa:2048', '-nodes',
+                    '-keyout', str(key), '-out', str(cert), '-days', '1',
+                    '-subj', '/CN=localhost', '-addext', 'subjectAltName=DNS:localhost'],
+                   check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    subprocess.run(['c++', '-std=c++17', '-Wall', '-Wextra', '-Werror',
+                    '-I' + str(root / 'core/include'), str(root / 'core/source/http.cpp'),
+                    str(root / 'tests/http_test.cpp'), '-o', str(binary)] +
+                   subprocess.check_output(['pkg-config', '--cflags', '--libs', 'libcurl'], text=True).split(), check=True)
+    server = http.server.HTTPServer(('127.0.0.1', 0), Handler)
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    context.load_cert_chain(cert, key)
+    server.socket = context.wrap_socket(server.socket, server_side=True)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        environment = os.environ.copy()
+        environment['NO_PROXY'] = environment['no_proxy'] = 'localhost,127.0.0.1'
+        subprocess.run([str(binary), f'https://localhost:{server.server_port}/', str(cert)],
+                       check=True, env=environment)
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join()
