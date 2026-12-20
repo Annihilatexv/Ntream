@@ -11,3 +11,6 @@ The Switch build also links devkitPro-provided libnx, libcurl, zlib and the
 FreeType static dependencies resolved by the Switch toolchain's pkg-config.
 A complete dependency license review is still required before a formal release.
 System shared fonts are accessed at runtime and are not redistributed here.
+
+Static WebP decoding uses libwebp 1.6.0, Copyright Google Inc., BSD-3-Clause.
+See LIBWEBP.COPYING and LIBWEBP.PATENTS in the build artifact.

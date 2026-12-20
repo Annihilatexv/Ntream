@@ -82,6 +82,30 @@ std::string postUrl(const std::string& base, const std::string& href) {
     return url;
 }
 std::string imageUrl(const Tag& tag, const std::string& base) {
+    for (const char* key : {"data-srcset","srcset"}) {
+        const auto list=tag.get(key);
+        std::string best; int bestWidth=0;
+        std::size_t start=0;
+        while (start<list.size()) {
+            const auto end=list.find(',',start);
+            auto part=trim(list.substr(start,end==std::string::npos?std::string::npos:end-start));
+            const auto space=part.find_last_of(" \t");
+            if (space!=std::string::npos && part.back()=='w') {
+                const auto widthText=part.substr(space+1,part.size()-space-2);
+                if (!widthText.empty() && widthText.size()<=5 && std::all_of(widthText.begin(),widthText.end(),[](char c){return c>='0'&&c<='9';})) {
+                    const int width=std::stoi(widthText);
+                    auto url=absolute(base,trim(part.substr(0,space)));
+                    if (!url.empty() && width>0 && (best.empty() ||
+                        (bestWidth<280 && width>bestWidth) || (width>=280 && bestWidth>=280 && width<bestWidth))) {
+                        best=std::move(url); bestWidth=width;
+                    }
+                }
+            }
+            if (end==std::string::npos) break;
+            start=end+1;
+        }
+        if (!best.empty()) return best;
+    }
     for (const char* key : {"data-original", "data-src", "data-lazy-src", "data-lazy", "src"}) {
         auto url = absolute(base, tag.get(key));
         const auto low = lower(url);

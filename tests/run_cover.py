@@ -13,6 +13,6 @@ with tempfile.TemporaryDirectory() as temp:
                     '-I' + str(root / 'third_party'),
                     str(root / 'app/source/cover.cpp'), str(root / 'core/source/http.cpp'),
                     str(root / 'tests/cover_test.cpp'), '-o', str(binary)] +
-                   subprocess.check_output(['pkg-config', '--cflags', '--libs', 'libcurl'], text=True).split(),
+                   subprocess.check_output(['pkg-config', '--cflags', '--libs', 'libcurl', 'libwebp'], text=True).split(),
                    check=True)
     subprocess.run([str(binary), str(cache)], check=True)

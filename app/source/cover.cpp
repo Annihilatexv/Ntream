@@ -6,6 +6,8 @@
 #include <cstdio>
 #include <ctime>
 #include <mutex>
+#include <cstring>
+#include <webp/decode.h>
 #define STBI_NO_STDIO
 #define STBI_MAX_DIMENSIONS 8192
 #define STB_IMAGE_IMPLEMENTATION
@@ -81,33 +83,62 @@ bool writeCoverCache(const std::string& directory, const Cover& cover) {
     std::remove(temp.c_str());
     return false;
 }
-void fetchCover(Cover& cover, const std::string& directory, const std::atomic<bool>* cancel) {
-    if (cancelled(cancel) || readCoverCache(directory, cover)) return;
-    auto response = ntream::httpsGet(cover.url, {}, 8 * 1024 * 1024, true, cancel);
-    if (cancelled(cancel)) return;
-    if (!response.ok()) { cover.error = response.status ? "HTTP " + std::to_string(response.status) : response.error; return; }
-    // Download concurrently, but allow only one full-size decode at a time
-    // to bound peak RAM on Switch 1, especially in applet mode.
-    {
-    std::lock_guard<std::mutex> lock(decodeMutex);
-    if (cancelled(cancel)) return;
-    auto bytes = reinterpret_cast<const unsigned char*>(response.body.data());
-    int w, h, channels;
-    int length = static_cast<int>(response.body.size());
-    if (!stbi_info_from_memory(bytes, length, &w, &h, &channels) || w <= 0 || h <= 0 ||
-        static_cast<long long>(w) * h > 8000000) { cover.error = "图片尺寸或格式不支持"; return; }
-    std::unique_ptr<unsigned char, decltype(&stbi_image_free)> data(
-        stbi_load_from_memory(bytes, length, &w, &h, &channels, 4), stbi_image_free);
-    if (!data) { cover.error = "图片解码失败"; return; }
-    double scale = std::min({1.0, double(CoverWidth) / w, double(CoverHeight) / h});
-    cover.width = std::max(1, int(w * scale));
-    cover.height = std::max(1, int(h * scale));
-    cover.pixels.resize(cover.width * cover.height);
-    for (int y = 0; y < cover.height; ++y)
-        for (int x = 0; x < cover.width; ++x) {
-            auto p = data.get() + 4 * ((y*h/cover.height)*w + x*w/cover.width);
-            cover.pixels[y*cover.width+x] = p[0] | (unsigned(p[1])<<8) | (unsigned(p[2])<<16) | 0xff000000u;
+bool decodeCover(Cover& cover, const std::string& body) {
+    cover.error.clear(); cover.pixels.clear(); cover.width = cover.height = 0;
+    if (body.empty() || body.size() > 8*1024*1024) { cover.error = "图片响应大小异常"; return false; }
+    const auto* bytes = reinterpret_cast<const unsigned char*>(body.data());
+    const int length = static_cast<int>(body.size());
+    int w = 0, h = 0, channels = 0;
+    const bool webp = body.size() >= 12 && std::memcmp(bytes,"RIFF",4)==0 &&
+        std::memcmp(bytes+8,"WEBP",4)==0;
+    WebPDecoderConfig config{};
+    if (webp) {
+        if (!WebPInitDecoderConfig(&config) ||
+            WebPGetFeatures(bytes,body.size(),&config.input)!=VP8_STATUS_OK) {
+            cover.error = "WebP 数据无效"; return false;
+        }
+        w=config.input.width; h=config.input.height;
+        if (config.input.has_animation) { cover.error = "暂不支持动态 WebP"; return false; }
+    } else if (!stbi_info_from_memory(bytes,length,&w,&h,&channels)) {
+        cover.error = "图片格式无法识别（可能返回了网页）"; return false;
+    }
+    if (w<=0 || h<=0 || w>8192 || h>8192 || static_cast<long long>(w)*h>8000000) {
+        cover.error = "图片尺寸超限"; return false;
+    }
+    const double scale=std::min({1.0,double(CoverWidth)/w,double(CoverHeight)/h});
+    const int tw=std::max(1,int(w*scale)), th=std::max(1,int(h*scale));
+    std::vector<std::uint32_t> pixels(static_cast<std::size_t>(tw)*th);
+    if (webp) {
+        // Decode directly into thumbnail-sized RGBA storage.
+        config.options.use_scaling=1; config.options.scaled_width=tw; config.options.scaled_height=th;
+        config.output.colorspace=MODE_RGBA;
+        config.output.is_external_memory=1;
+        config.output.u.RGBA.rgba=reinterpret_cast<std::uint8_t*>(pixels.data());
+        config.output.u.RGBA.stride=tw*4; config.output.u.RGBA.size=pixels.size()*4;
+        const auto rc=WebPDecode(bytes,body.size(),&config);
+        WebPFreeDecBuffer(&config.output);
+        if (rc!=VP8_STATUS_OK) { cover.error="WebP 解码失败"; return false; }
+        for (auto& pixel:pixels) pixel |= 0xff000000u;
+    } else {
+        std::unique_ptr<unsigned char,decltype(&stbi_image_free)> data(
+            stbi_load_from_memory(bytes,length,&w,&h,&channels,4),stbi_image_free);
+        if (!data) { cover.error="图片解码失败"; return false; }
+        for (int y=0;y<th;++y) for(int x=0;x<tw;++x) {
+            const auto* pixel=data.get()+4*((y*h/th)*w+x*w/tw);
+            pixels[y*tw+x]=pixel[0]|(unsigned(pixel[1])<<8)|(unsigned(pixel[2])<<16)|0xff000000u;
         }
     }
-    if (!cancelled(cancel)) writeCoverCache(directory, cover);
+    cover.width=tw; cover.height=th; cover.pixels=std::move(pixels);
+    return true;
+}
+void fetchCover(Cover& cover, const std::string& directory, const std::atomic<bool>* cancel) {
+    if (cancelled(cancel) || readCoverCache(directory, cover)) return;
+    auto response=ntream::httpsGet(cover.url,{},8*1024*1024,true,cancel);
+    if (cancelled(cancel)) return;
+    if (!response.ok()) { cover.error=response.status ? "HTTP "+std::to_string(response.status) : response.error; return; }
+    {
+        std::lock_guard<std::mutex> lock(decodeMutex);
+        if (cancelled(cancel) || !decodeCover(cover,response.body)) return;
+    }
+    if (!cancelled(cancel)) writeCoverCache(directory,cover);
 }

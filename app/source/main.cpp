@@ -2,6 +2,7 @@
 #include "ui.hpp"
 #include <map>
 #include <array>
+#include <chrono>
 #include "cover.hpp"
 #include <stdexcept>
 #include <ntream/http.hpp>
@@ -18,7 +19,7 @@
 
 namespace {
 using namespace ntream;
-constexpr const char* Version = "0.0.17";
+constexpr const char* Version = "0.0.18";
 std::string readFile(const std::string& path, std::size_t limit) {
     std::ifstream file(path, std::ios::binary);
     if (!file) throw std::runtime_error("Cannot open configuration/resource file");
@@ -79,13 +80,13 @@ struct Job {
     Thread thread{};
     bool started = false;
     bool collected = false;
-    std::atomic<bool> done{false};
+    std::atomic<bool> done{false}, cancel{false};
 };
 void fetch(void* opaque) {
     auto& job = *static_cast<Job*>(opaque);
     try {
         const auto url = job.websiteUrl.empty() ? requestUrl(job.source, job.mode, job.query, job.page) : job.websiteUrl;
-        const auto response = httpsGet(url, {}, job.websiteUrl.empty() ? 2 * 1024 * 1024 : 4 * 1024 * 1024);
+        const auto response = httpsGet(url, {}, job.websiteUrl.empty() ? 2 * 1024 * 1024 : 4 * 1024 * 1024, false, &job.cancel);
         if (response.ok()) {
             job.result = job.websiteUrl.empty() ? parseListings(job.source, response.body) : parseSiteListings(job.source, response.body);
             if (job.mode == BrowseMode::Popular && job.source.format == SourceFormat::WordPress)
@@ -107,7 +108,7 @@ int main() {
     if (!ui.initialize()) {
         ui.close();
         consoleInit(nullptr);
-        std::printf("Ntream v0.0.17: graphics/shared font initialization failed. Press + to exit.\n");
+        std::printf("Ntream v0.0.18: graphics/shared font initialization failed. Press + to exit.\n");
         padConfigureInput(1, HidNpadStyleSet_NpadStandard);
         PadState fallbackPad;
         padInitializeDefault(&fallbackPad);
@@ -183,6 +184,11 @@ int main() {
         else if (detailSource >= games[selected].listings.size()) detailSource = 0;
         dirty = true;
     };
+    using Clock = std::chrono::steady_clock;
+    struct CachedPage { SourceResult result; Clock::time_point saved; };
+    std::map<std::string,CachedPage> pageCache;
+    bool forceReload = false;
+    auto cacheable = [](const std::string& url) { return !url.empty() && url.find("order=rand") == std::string::npos; };
     auto load = [&] {
         if (busy()) return;
         loaded.clear(); jobs.clear(); games.clear(); selected = 0; detail = false; detailSource = 0;
@@ -193,10 +199,18 @@ int main() {
         }
         message.clear();
         if (!networkReady) { message = "Network initialization failed"; dirty = true; return; }
+        const bool force = forceReload; forceReload = false;
         for (const auto& source : sourcesForMode(sources, mode, prefs)) {
             auto job = std::make_unique<Job>();
             job->source = source; job->mode = mode; job->query = query; job->page = page;
             if (mode != BrowseMode::Search) job->websiteUrl = siteRequestUrl(source, prefs, page);
+            if (!force && cacheable(job->websiteUrl)) {
+                const auto cached = pageCache.find(job->websiteUrl);
+                if (cached != pageCache.end() && Clock::now()-cached->second.saved < std::chrono::seconds(120)) {
+                    loaded.push_back(cached->second.result);
+                    continue;
+                }
+            }
             Result rc = threadCreate(&job->thread, fetch, job.get(), nullptr, 256 * 1024, 0x2c, -2);
             if (R_SUCCEEDED(rc)) {
                 rc = threadStart(&job->thread);
@@ -216,6 +230,7 @@ int main() {
     auto requestReload = [&] {
         if (!busy()) { pendingLoad = false; load(); return; }
         pendingLoad = true;
+        for (auto& job : jobs) if (!job->collected) job->cancel.store(true,std::memory_order_relaxed);
         loaded.clear(); games.clear(); selected = 0; detail = false; detailSource = 0;
         message.clear(); dirty = true;
     };
@@ -227,6 +242,10 @@ int main() {
         if (changed) { page = 1; requestReload(); }
         dirty = true;
     };
+    // Compact popover: 4 columns, at most 16 options per page, sized to content.
+    constexpr int filterX=350, filterY=246, filterW=800, filterCellW=190, filterCellH=46;
+    constexpr std::size_t filterPageSize=16;
+    auto filterRows = [](std::size_t count) { return static_cast<int>((std::min<std::size_t>(16,count)+3)/4); };
     auto openFilter = [&](std::size_t group) {
         const auto filters = currentFilters();
         if (group >= filters.size() || detail || mode == BrowseMode::Search) return;
@@ -282,7 +301,15 @@ int main() {
             if (job->started && !job->collected && job->done.load(std::memory_order_acquire)) {
                 threadWaitForExit(&job->thread); threadClose(&job->thread);
                 job->collected = true;
-                if (pendingLoad) continue;
+                if (pendingLoad || job->cancel.load(std::memory_order_relaxed)) continue;
+                if (cacheable(job->websiteUrl) && job->result.error.empty()) {
+                    pageCache.insert_or_assign(job->websiteUrl,CachedPage{job->result,Clock::now()});
+                    if (pageCache.size()>12) {
+                        const auto oldest=std::min_element(pageCache.begin(),pageCache.end(),
+                            [](const auto& a,const auto& b){return a.second.saved<b.second.saved;});
+                        pageCache.erase(oldest);
+                    }
+                }
                 loaded.push_back(std::move(job->result));
                 // Stable source order makes equal-rank aggregation deterministic.
                 std::stable_sort(loaded.begin(), loaded.end(), [&](const auto& a, const auto& b) {
@@ -302,12 +329,26 @@ int main() {
         if (touching && !touchHeld) {
             const int x = touch.touches[0].x, y = touch.touches[0].y;
             if (filterOpen) {
-                if (x >= 300 && x < 1220 && y >= 116 && y < 168) {
-                    openFilter(static_cast<std::size_t>((x-300)/460));
-                } else if (x >= 300 && x < 1220 && y >= 190 && y < 590) {
-                    const auto choice = static_cast<std::size_t>((y-190)/50*2+(x-300)/460);
-                    applyFilter(filterGroup, choice);
-                } else if (y >= 620) { filterOpen = false; dirty = true; }
+                const auto filters=currentFilters();
+                if (filterGroup<filters.size()) {
+                    const auto count=filters[filterGroup].options.size();
+                    const auto base=filterChoice/filterPageSize*filterPageSize;
+                    const int rows=filterRows(count-base);
+                    const int footer=filterY+68+rows*filterCellH;
+                    if (x>=filterX+20 && x<filterX+filterW-20 && y>=filterY+12 && y<filterY+48) {
+                        const auto group=static_cast<std::size_t>((x-filterX-20)*filters.size()/(filterW-40));
+                        openFilter(group);
+                    } else if (x>=filterX+20 && x<filterX+filterW-20 && y>=filterY+60 && y<filterY+60+rows*filterCellH) {
+                        const auto choice=base+static_cast<std::size_t>((y-filterY-60)/filterCellH*4+(x-filterX-20)/filterCellW);
+                        applyFilter(filterGroup,choice);
+                    } else if (y>=footer && y<footer+40 && x>=filterX && x<filterX+filterW) {
+                        if (x<filterX+180 && base>0) filterChoice=base-filterPageSize;
+                        else if (x>filterX+filterW-180 && base+filterPageSize<count) filterChoice=base+filterPageSize;
+                        else if (x>=filterX+180 && x<=filterX+filterW-180) filterOpen=false;
+                        dirty=true;
+                    } else if (x<filterX || x>=filterX+filterW || y<filterY || y>=footer+44) { filterOpen=false; dirty=true; }
+                }
+                buttons=0;
             } else if (x < 246 && y >= 140 && y < 258) {
                 const int tab = (y-140)/66;
                 if (tab == 1) buttons |= HidNpadButton_Minus;
@@ -342,18 +383,12 @@ int main() {
             if (filterGroup >= filters.size()) { filterOpen = false; dirty = true; }
             else {
                 const auto n = filters[filterGroup].options.size();
-                if (buttons & HidNpadButton_Left) {
-                    if (filterChoice % 2) --filterChoice;
-                    else if (filterGroup > 0) openFilter(filterGroup-1);
-                }
-                if (buttons & HidNpadButton_Right) {
-                    if (filterChoice % 2 == 0 && filterChoice+1 < n) ++filterChoice;
-                    else if (filterGroup+1 < filters.size()) openFilter(filterGroup+1);
-                }
-                if ((buttons & HidNpadButton_Up) && filterChoice >= 2) filterChoice -= 2;
-                if ((buttons & HidNpadButton_Down) && filterChoice+2 < filters[filterGroup].options.size()) filterChoice += 2;
-                if (buttons & HidNpadButton_L) openFilter(0);
-                if (buttons & HidNpadButton_R) openFilter(filters.size()-1);
+                if ((buttons & HidNpadButton_Left) && filterChoice>0) --filterChoice;
+                if ((buttons & HidNpadButton_Right) && filterChoice+1<n) ++filterChoice;
+                if ((buttons & HidNpadButton_Up) && filterChoice>=4) filterChoice-=4;
+                if ((buttons & HidNpadButton_Down) && filterChoice+4<n) filterChoice+=4;
+                if (buttons & HidNpadButton_L) openFilter((filterGroup+filters.size()-1)%filters.size());
+                if (buttons & HidNpadButton_R) openFilter((filterGroup+1)%filters.size());
                 if (buttons & HidNpadButton_A) applyFilter(filterGroup,filterChoice);
                 else if (buttons & (HidNpadButton_B | HidNpadButton_X)) filterOpen = false;
                 if (buttons) dirty = true;
@@ -388,9 +423,10 @@ int main() {
                              HidNpadButton_Down | HidNpadButton_A);
             }
         }
-        if (!busy()) {
+        {
             bool reload = false;
             if (buttons & HidNpadButton_Y) {
+                forceReload = true;
                 // Refresh feed and retry failures, keep good thumbnails.
                 for (auto it = cache.begin(); it != cache.end();) {
                     if (!it->second.error.empty()) { lastUsed.erase(it->first); it = cache.erase(it); }
@@ -413,7 +449,7 @@ int main() {
                     if (R_SUCCEEDED(result) && text[0]) { query = text; mode = BrowseMode::Search; page = 1; sourceFocus = false; reload = true; }
                 } else { message = "Keyboard unavailable in this mode"; dirty = true; }
             }
-            if (reload) load();
+            if (reload) requestReload();
         }
         {
             if (!detail && !games.empty()) {
@@ -590,23 +626,33 @@ int main() {
                 detail ? "L/R 切换来源   B 返回   + 退出" :
                 "上一页 L                 下一页 R                 刷新 Y", 17, muted, 950);
             if (filterOpen) {
-                const auto filters = currentFilters();
-                if (filterGroup < filters.size()) {
-                    ui.rect(266, 100, 990, 546, RGBA8_MAXALPHA(25,35,53));
-                    for (std::size_t i=0; i<filters.size(); ++i) {
-                        const int x=300+static_cast<int>(i)*460;
-                        ui.rect(x,116,450,46,i==filterGroup ? RGBA8_MAXALPHA(36,91,86) : RGBA8_MAXALPHA(20,28,44));
-                        ui.text(x+14,123,filters[i].label,24,i==filterGroup ? accent : muted,420);
-                    }
+                const auto filters=currentFilters();
+                if (filterGroup<filters.size()) {
                     const auto& filter=filters[filterGroup];
-                    for (std::size_t i=0; i<filter.options.size(); ++i) {
-                        const int x=300+static_cast<int>(i%2)*460, y=190+static_cast<int>(i/2)*50;
-                        const bool chosen=i==siteFilterIndex(filter,prefs);
-                        if (i==filterChoice) ui.rect(x,y,450,44,accent);
-                        ui.rect(x+2,y+2,446,40,chosen ? RGBA8_MAXALPHA(36,91,86) : RGBA8_MAXALPHA(20,28,44));
-                        ui.text(x+14,y+8,filter.options[i].label+(chosen ? "  ✓" : ""),22,chosen ? accent : white,420);
+                    const auto count=filter.options.size(), base=filterChoice/filterPageSize*filterPageSize;
+                    const int rows=filterRows(count-base), footer=filterY+68+rows*filterCellH;
+                    ui.rect(filterX+5,filterY+6,filterW,footer+44-filterY,RGBA8_MAXALPHA(9,13,22));
+                    ui.rect(filterX,filterY,filterW,footer+44-filterY,RGBA8_MAXALPHA(39,52,72));
+                    ui.rect(filterX+2,filterY+2,filterW-4,footer+40-filterY,RGBA8_MAXALPHA(25,35,53));
+                    const int tabW=(filterW-40)/static_cast<int>(filters.size());
+                    for (std::size_t i=0;i<filters.size();++i) {
+                        const int x=filterX+20+static_cast<int>(i)*tabW;
+                        ui.rect(x,filterY+12,tabW-8,36,i==filterGroup?RGBA8_MAXALPHA(36,91,86):RGBA8_MAXALPHA(20,28,44));
+                        ui.text(x+12,filterY+17,filters[i].label,21,i==filterGroup?accent:muted,tabW-28);
                     }
-                    ui.text(300,620,"方向键选择  A 确定  L/R 切换筛选组  B 取消",19,muted,920);
+                    const auto chosenIndex=siteFilterIndex(filter,prefs);
+                    for (std::size_t i=base;i<std::min(base+filterPageSize,count);++i) {
+                        const auto local=i-base;
+                        const int x=filterX+20+static_cast<int>(local%4)*filterCellW,
+                                  y=filterY+60+static_cast<int>(local/4)*filterCellH;
+                        const bool chosen=i==chosenIndex;
+                        if (i==filterChoice) ui.rect(x,y,filterCellW-8,38,accent);
+                        ui.rect(x+2,y+2,filterCellW-12,34,chosen?RGBA8_MAXALPHA(36,91,86):RGBA8_MAXALPHA(20,28,44));
+                        ui.text(x+10,y+6,filter.options[i].label,20,chosen?accent:white,filterCellW-28);
+                    }
+                    if (base>0) ui.text(filterX+20,footer+6,"‹ 上一组",18,accent,155);
+                    if (base+filterPageSize<count) ui.text(filterX+filterW-160,footer+6,"下一组 ›",18,accent,145);
+                    ui.text(filterX+190,footer+6,"A 确定  L/R 筛选组  B 关闭",18,muted,440);
                 }
             }
             ui.end();
@@ -614,6 +660,7 @@ int main() {
         }
         svcSleepThread(16000000);
     }
+    for (auto& job : jobs) if (!job->collected) job->cancel.store(true,std::memory_order_relaxed);
     for (auto& job : coverJobs) if (job.active) job.cancel.store(true, std::memory_order_relaxed);
     // Requests have a bounded timeout. Join every worker before freeing state or SSL.
     for (auto& job : jobs) if (job->started && !job->collected) {

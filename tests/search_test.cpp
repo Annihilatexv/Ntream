@@ -113,6 +113,8 @@ int main() {
     <h2><a href="https://elsewhere.example/8.html">External</a></h2><h3><a href="/gameswitch">Category</a></h3>
     <h2><a href="/12.html">Duplicate</a></h2></html>)html");
     check(html.error.empty() && html.games.size()==2 && html.games[0].title=="B & game" && html.games[0].cover=="https://cdn.example.com/first.jpg" && html.games[1].cover=="https://www.gamer520.com/images/a.png", "website heading and cover metadata");
+    const auto thumb=parseSiteListings(config[1],R"html(<article><a href="/12.html"><img src="/full.png" data-srcset="/small.webp 160w, /medium.webp 320w, /large.webp 1200w"></a><h3><a href="/12.html">Demo</a></h3></article>)html");
+    check(thumb.games.size()==1 && thumb.games[0].cover=="https://www.switch618.com/medium.webp","select card-sized responsive image");
     const auto ordered=siteGames({html});
     check(ordered.size()==2 && ordered[0].title=="B & game" && ordered[1].title=="A game", "keep native page order");
     check(!parseSiteListings(config[1],"<html>challenge</html>").error.empty(), "website challenge is not data");

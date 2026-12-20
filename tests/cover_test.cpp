@@ -2,6 +2,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <webp/encode.h>
 int main(int argc, char** argv) {
     if (argc != 2) return 2;
     const std::string directory = argv[1];
@@ -10,6 +11,18 @@ int main(int argc, char** argv) {
         std::cout << (value ? "PASS " : "FAIL ") << name << '\n';
         if (!value) ++failures;
     };
+    // Encode a real WebP fixture, then exercise the exact runtime decoder.
+    std::vector<std::uint8_t> rgba(640*360*4,255);
+    std::uint8_t* encoded=nullptr;
+    const auto size=WebPEncodeLosslessRGBA(rgba.data(),640,360,640*4,&encoded);
+    if (!size) return 2;
+    std::string body(reinterpret_cast<const char*>(encoded),size);
+    WebPFree(encoded);
+    Cover decoded;
+    check(decodeCover(decoded,body) && decoded.width==266 && decoded.height==150 &&
+          decoded.pixels.size()==266*150 && decoded.pixels.front()==0xffffffffu,"decode and scale real WebP");
+    check(!decodeCover(decoded,"<html>not an image</html>") && decoded.pixels.empty(),"reject HTML response");
+    check(!decodeCover(decoded,body.substr(0,12)),"reject truncated WebP");
     Cover original;
     original.url = "https://example.com/cover.png";
     original.width = 2; original.height = 2;
