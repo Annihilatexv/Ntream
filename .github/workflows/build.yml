@@ -11,6 +11,18 @@ jobs:
     container: devkitpro/devkita64:latest
     steps:
       - uses: actions/checkout@v4
+      - name: Check Switch toolchain
+        run: |
+          export DEVKITPRO=/opt/devkitpro
+          export DEVKITA64="$DEVKITPRO/devkitA64"
+          if [ ! -f "$DEVKITPRO/libnx/switch_rules" ] || [ ! -x "$DEVKITA64/bin/aarch64-none-elf-g++" ]; then
+            dkp-pacman -Syu --noconfirm --needed switch-dev
+          fi
+          test -f "$DEVKITPRO/libnx/switch_rules"
+          test -f "$DEVKITPRO/libnx/switch.specs"
+          "$DEVKITA64/bin/aarch64-none-elf-g++" --version
+          command -v elf2nro
+          command -v nacptool
       - name: Build
         run: make
       - name: Verify NRO
