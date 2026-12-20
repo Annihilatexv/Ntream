@@ -1,0 +1,27 @@
+name: Switch build
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    container: devkitpro/devkita64:latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build
+        run: make
+      - name: Verify NRO
+        run: |
+          test -s Ntream.nro
+          test "$(dd if=Ntream.nro bs=1 skip=16 count=4 2>/dev/null)" = NRO0
+          sha256sum Ntream.nro > checksums.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Ntream-poc
+          path: |
+            Ntream.nro
+            checksums.sha256
+          if-no-files-found: error
