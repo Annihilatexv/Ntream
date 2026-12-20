@@ -107,6 +107,40 @@ std::string displayText(const std::string& value) {
     }
     return result;
 }
+BrowsePreferences parseBrowsePreferences(const std::string& body) {
+    if (body.size() > 4096) return {};
+    const auto root = Json::parse(body, nullptr, false);
+    if (!root.is_object() || !root.contains("schema") || root["schema"] != 1) return {};
+    return {field(root, "latest_source_id", 128), field(root, "popular_source_id", 128)};
+}
+std::string serializeBrowsePreferences(const BrowsePreferences& prefs) {
+    return Json{{"schema", 1}, {"latest_source_id", prefs.latestSourceId},
+                {"popular_source_id", prefs.popularSourceId}}.dump(2) + "\n";
+}
+std::string resolveBrowseSource(const std::vector<SearchSource>& sources,
+                                BrowseMode mode, const BrowsePreferences& prefs) {
+    if (mode == BrowseMode::Search || sources.empty()) return {};
+    const auto& id = mode == BrowseMode::Latest ? prefs.latestSourceId : prefs.popularSourceId;
+    const auto it = std::find_if(sources.begin(), sources.end(), [&](const auto& source) {
+        return source.id == id;
+    });
+    return it == sources.end() ? sources.front().id : it->id;
+}
+bool selectBrowseSource(const std::vector<SearchSource>& sources, BrowseMode mode,
+                        const std::string& id, BrowsePreferences& prefs) {
+    if (mode == BrowseMode::Search ||
+        std::none_of(sources.begin(), sources.end(), [&](const auto& source) { return source.id == id; }))
+        return false;
+    (mode == BrowseMode::Latest ? prefs.latestSourceId : prefs.popularSourceId) = id;
+    return true;
+}
+std::vector<SearchSource> sourcesForMode(const std::vector<SearchSource>& sources,
+                                       BrowseMode mode, const BrowsePreferences& prefs) {
+    if (mode == BrowseMode::Search) return sources;
+    const auto id = resolveBrowseSource(sources, mode, prefs);
+    for (const auto& source : sources) if (source.id == id) return {source};
+    return {};
+}
 std::string encodeQuery(const std::string& value) {
     static const char hex[] = "0123456789ABCDEF";
     std::string result;

@@ -40,6 +40,19 @@ struct GameResult {
     // Preserve all variants and provenance when merging duplicate listings.
     std::vector<GameListing> listings;
 };
+// Source IDs, not list indexes, survive source reordering and renaming.
+struct BrowsePreferences {
+    std::string latestSourceId;
+    std::string popularSourceId;
+};
+BrowsePreferences parseBrowsePreferences(const std::string& body);
+std::string serializeBrowsePreferences(const BrowsePreferences& prefs);
+std::string resolveBrowseSource(const std::vector<SearchSource>& sources,
+                                BrowseMode mode, const BrowsePreferences& prefs);
+bool selectBrowseSource(const std::vector<SearchSource>& sources, BrowseMode mode,
+                        const std::string& id, BrowsePreferences& prefs);
+std::vector<SearchSource> sourcesForMode(const std::vector<SearchSource>& sources,
+                                       BrowseMode mode, const BrowsePreferences& prefs);
 std::string encodeQuery(const std::string& value);
 std::string requestUrl(const SearchSource& source, BrowseMode mode,
                        const std::string& query, std::size_t page = 1);

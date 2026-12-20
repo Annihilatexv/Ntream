@@ -13,10 +13,11 @@
 #include <sstream>
 #include <string>
 #include <vector>
+#include <sys/stat.h>
 
 namespace {
 using namespace ntream;
-constexpr const char* Version = "0.0.13";
+constexpr const char* Version = "0.0.14";
 std::string readFile(const std::string& path, std::size_t limit) {
     std::ifstream file(path, std::ios::binary);
     if (!file) throw std::runtime_error("Cannot open configuration/resource file");
@@ -29,6 +30,21 @@ std::string readFile(const std::string& path, std::size_t limit) {
     }
     if (file.bad()) throw std::runtime_error("Cannot read file");
     return result;
+}
+constexpr const char* BrowseConfig = "sdmc:/switch/Ntream/browse.json";
+bool saveBrowsePreferences(const BrowsePreferences& prefs) {
+    mkdir("sdmc:/switch", 0777);
+    mkdir("sdmc:/switch/Ntream", 0777);
+    const std::string temporary = std::string(BrowseConfig) + ".tmp";
+    std::ofstream file(temporary, std::ios::binary | std::ios::trunc);
+    if (!file) return false;
+    file << serializeBrowsePreferences(prefs);
+    file.close();
+    if (!file || std::rename(temporary.c_str(), BrowseConfig) != 0) {
+        std::remove(temporary.c_str());
+        return false;
+    }
+    return true;
 }
 struct Job {
     SearchSource source;
@@ -67,7 +83,7 @@ int main() {
     if (!ui.initialize()) {
         ui.close();
         consoleInit(nullptr);
-        std::printf("Ntream v0.0.13: graphics/shared font initialization failed. Press + to exit.\n");
+        std::printf("Ntream v0.0.14: graphics/shared font initialization failed. Press + to exit.\n");
         padConfigureInput(1, HidNpadStyleSet_NpadStandard);
         PadState fallbackPad;
         padInitializeDefault(&fallbackPad);
@@ -95,6 +111,10 @@ int main() {
     std::string query, message;
     std::size_t selected = 0, page = 1, detailSource = 0;
     bool detail = false, dirty = true, configurationReady = false;
+    bool sourceFocus = false, pendingLoad = false, preferenceSaveFailed = false;
+    BrowsePreferences prefs;
+    try { prefs = parseBrowsePreferences(readFile(BrowseConfig, 4096)); }
+    catch (const std::exception&) {} // Missing or unreadable file: use configured defaults.
     try {
         std::ifstream local("sdmc:/switch/Ntream/sources.json");
         const auto path = local.good() ? "sdmc:/switch/Ntream/sources.json" : "romfs:/sources.json";
@@ -103,6 +123,11 @@ int main() {
     } catch (const std::exception&) {
         message = "Source configuration failed. Y retries loaded sources; restart after fixing configuration.";
     }
+    auto sourceIndex = [&] {
+        const auto id = resolveBrowseSource(sources, mode, prefs);
+        return static_cast<std::size_t>(std::find_if(sources.begin(), sources.end(),
+            [&](const auto& source) { return source.id == id; }) - sources.begin());
+    };
     auto busy = [&] {
         return std::any_of(jobs.begin(), jobs.end(), [](const auto& job) { return !job->collected; });
     };
@@ -134,7 +159,11 @@ int main() {
         }
         message.clear();
         if (!networkReady) { message = "Network initialization failed"; dirty = true; return; }
-        for (const auto& source : sources) {
+        for (const auto& source : sourcesForMode(sources, mode, prefs)) {
+            if (mode == BrowseMode::Popular && source.popularEndpoint.empty()) {
+                loaded.push_back({source, {}, "此来源暂无已验证的热门榜单"});
+                continue;
+            }
             auto job = std::make_unique<Job>();
             job->source = source; job->mode = mode; job->query = query; job->page = page;
             Result rc = threadCreate(&job->thread, fetch, job.get(), nullptr, 256 * 1024, 0x2c, -2);
@@ -151,6 +180,22 @@ int main() {
         }
         recompute();
     };
+    // At most one generation of workers runs at a time. A new selection is
+    // shown immediately, but late results from the old selection are discarded.
+    auto requestReload = [&] {
+        if (!busy()) { pendingLoad = false; load(); return; }
+        pendingLoad = true;
+        loaded.clear(); games.clear(); selected = 0; detail = false; detailSource = 0;
+        message.clear(); dirty = true;
+    };
+    auto switchSource = [&](std::size_t index) {
+        if (mode == BrowseMode::Search || index >= sources.size()) return;
+        const bool changed = index != sourceIndex();
+        if (!selectBrowseSource(sources, mode, sources[index].id, prefs)) return;
+        preferenceSaveFailed = !saveBrowsePreferences(prefs);
+        if (changed) { page = 1; requestReload(); }
+        dirty = true;
+    };
     std::map<std::string,Cover> cache;
     Cover cover;
     Thread coverThread{};
@@ -163,6 +208,7 @@ int main() {
             if (job->started && !job->collected && job->done.load(std::memory_order_acquire)) {
                 threadWaitForExit(&job->thread); threadClose(&job->thread);
                 job->collected = true;
+                if (pendingLoad) continue;
                 loaded.push_back(std::move(job->result));
                 // Stable source order makes equal-rank aggregation deterministic.
                 std::stable_sort(loaded.begin(), loaded.end(), [&](const auto& a, const auto& b) {
@@ -174,22 +220,30 @@ int main() {
                 recompute();
             }
         }
+        if (pendingLoad && !busy()) { pendingLoad = false; load(); }
         padUpdate(&pad);
         auto buttons = padGetButtonsDown(&pad);
         HidTouchScreenState touch{};
         const bool touching = hidGetTouchScreenStates(&touch, 1) > 0 && touch.count > 0;
         if (touching && !touchHeld) {
             const int x = touch.touches[0].x, y = touch.touches[0].y;
-            if (x < 246 && y >= 140 && y < 324 && !busy()) {
+            if (x < 246 && y >= 140 && y < 324) {
                 const int tab = (y-140)/66;
                 if (tab == 2) buttons |= HidNpadButton_Minus;
                 else if ((tab == 0 && mode != BrowseMode::Latest) || (tab == 1 && mode != BrowseMode::Popular)) {
                     mode = tab == 0 ? BrowseMode::Latest : BrowseMode::Popular;
-                    page = 1; load();
+                    page = 1; sourceFocus = false; requestReload();
+                }
+            } else if (!detail && mode != BrowseMode::Search &&
+                       x >= 274 && x < 1246 && y >= 112 && y < 200) {
+                const int col = (x - 274) / 243, row = (y - 112) / 44;
+                if ((x - 274) % 243 < 235 && (y - 112) % 44 < 40) {
+                    sourceFocus = true;
+                    switchSource(static_cast<std::size_t>(row * 4 + col));
                 }
             } else if (!detail && x >= 274 && x < 1246 && y >= 242 && y < 646) {
                 const auto index = selected/6*6 + (y-242)/202*3 + (x-274)/324;
-                if (index < games.size()) { selected = index; buttons |= HidNpadButton_A; }
+                if (index < games.size()) { sourceFocus = false; selected = index; buttons |= HidNpadButton_A; }
             } else if (y >= 674 && x >= 274) {
                 if (detail) buttons |= HidNpadButton_B;
                 else if (x < 550) buttons |= HidNpadButton_L;
@@ -202,10 +256,34 @@ int main() {
         touchHeld = touching;
         if (buttons & HidNpadButton_Plus) break;
         if (buttons & HidNpadButton_B) { detail = false; dirty = true; }
+        if (buttons & HidNpadButton_X) {
+            mode = mode == BrowseMode::Popular ? BrowseMode::Latest : BrowseMode::Popular;
+            page = 1; sourceFocus = false; requestReload();
+        }
+        if (!detail && mode != BrowseMode::Search && !sources.empty()) {
+            auto index = sourceIndex();
+            if (buttons & HidNpadButton_ZL) {
+                switchSource((index + sources.size() - 1) % sources.size());
+                index = sourceIndex();
+            }
+            if (buttons & HidNpadButton_ZR) switchSource((index + 1) % sources.size());
+            if (!sourceFocus && (buttons & HidNpadButton_Up) && (games.empty() || selected % 6 < 3)) {
+                sourceFocus = true; dirty = true;
+                buttons &= ~HidNpadButton_Up;
+            }
+            if (sourceFocus) {
+                index = sourceIndex();
+                if (buttons & HidNpadButton_Left) switchSource((index + sources.size() - 1) % sources.size());
+                if (buttons & HidNpadButton_Right) switchSource((index + 1) % sources.size());
+                if (buttons & (HidNpadButton_Down | HidNpadButton_A | HidNpadButton_B)) {
+                    sourceFocus = false; dirty = true;
+                }
+                buttons &= ~(HidNpadButton_Left | HidNpadButton_Right | HidNpadButton_Up |
+                             HidNpadButton_Down | HidNpadButton_A);
+            }
+        }
         if (!busy()) {
             bool reload = false;
-            if ((buttons & HidNpadButton_X) && mode == BrowseMode::Popular) { mode = BrowseMode::Latest; page = 1; reload = true; }
-            else if (buttons & HidNpadButton_X) { mode = BrowseMode::Popular; page = 1; reload = true; }
             if (buttons & HidNpadButton_Y) { cache.clear(); reload = true; }
             if ((buttons & HidNpadButton_R) && !detail && mode != BrowseMode::Popular && page < 100) { ++page; reload = true; }
             if ((buttons & HidNpadButton_L) && !detail && page > 1) { --page; reload = true; }
@@ -219,7 +297,7 @@ int main() {
                     char text[129] = {};
                     const auto result = swkbdShow(&keyboard, text, sizeof(text));
                     swkbdClose(&keyboard);
-                    if (R_SUCCEEDED(result) && text[0]) { query = text; mode = BrowseMode::Search; page = 1; reload = true; }
+                    if (R_SUCCEEDED(result) && text[0]) { query = text; mode = BrowseMode::Search; page = 1; sourceFocus = false; reload = true; }
                 } else { message = "Keyboard unavailable in this mode"; dirty = true; }
             }
             if (reload) load();
@@ -299,17 +377,37 @@ int main() {
             ui.text(28, 606, "+ 退出", 18, muted, 210);
             ui.text(280, 26, detail ? "游戏详情" : labels[active], 32, white, 670);
             ui.text(280, 76, mode == BrowseMode::Search ? "关键词  " + query :
-                "方向键选择游戏，按 A 进入详情", 19, muted, 950);
+                detail ? "方向键选择游戏，按 A 进入详情" :
+                "触屏 / ZL·ZR 切换来源，上键进入来源栏", 19, muted, 950);
             ui.text(1010, 34, "第 " + std::to_string(page) + " 页", 20, muted, 230);
-            int row = 112;
-            for (const auto& result : loaded) {
-                ui.text(280, row, result.source.name + "  " + (result.error.empty() ?
-                    std::to_string(result.games.size()) + " 条" : result.error), 17,
-                    result.error.empty() ? accent : RGBA8_MAXALPHA(255, 180, 132), 950);
-                row += 23;
-                if (row > 181) break;
+            if (!detail && mode != BrowseMode::Search) {
+                const auto current = sourceIndex();
+                for (std::size_t i = 0; i < sources.size(); ++i) {
+                    const int x = 274 + static_cast<int>(i % 4) * 243;
+                    const int y = 112 + static_cast<int>(i / 4) * 44;
+                    const bool activeSource = i == current;
+                    if (activeSource && sourceFocus) ui.rect(x, y, 235, 40, accent);
+                    ui.rect(x + 2, y + 2, 231, 36, activeSource ?
+                        RGBA8_MAXALPHA(36,91,86) : RGBA8_MAXALPHA(25,35,53));
+                    ui.text(x + 12, y + 7, sources[i].name, 20, activeSource ? white : muted, 211);
+                }
+                std::string status = "共 " + std::to_string(games.size()) + " 项";
+                if (busy()) status += " / 正在加载所选来源...";
+                else if (!loaded.empty() && !loaded.front().error.empty()) status = loaded.front().error;
+                ui.text(280, 210, status, 19,
+                    !loaded.empty() && !loaded.front().error.empty() ? RGBA8_MAXALPHA(255,180,132) : muted, 950);
+            } else if (!detail) {
+                int row = 112;
+                for (const auto& result : loaded) {
+                    ui.text(280, row, result.source.name + "  " + (result.error.empty() ?
+                        std::to_string(result.games.size()) + " 条" : result.error), 17,
+                        result.error.empty() ? accent : RGBA8_MAXALPHA(255, 180, 132), 950);
+                    row += 23;
+                    if (row > 181) break;
+                }
+                ui.text(280, 210, "来源 " + std::to_string(loaded.size()) + "/" + std::to_string(sources.size()) +
+                    "  /  共 " + std::to_string(games.size()) + " 项" + (busy() ? " / 正在加载来源..." : ""), 19, muted, 950);
             }
-            ui.text(280, 210, "来源 " + std::to_string(loaded.size()) + "/" + std::to_string(sources.size()) + "  /  共 " + std::to_string(games.size()) + " 项" + (busy() ? " / 正在加载来源..." : ""), 19, muted, 900);
             if (detail && !games.empty()) {
                 const auto& game = games[selected];
                 ui.rect(274, 250, 970, 330, RGBA8_MAXALPHA(25, 35, 53));
@@ -328,7 +426,7 @@ int main() {
                 for (auto i = firstCard; i < std::min(firstCard + 6, games.size()); ++i) {
                     int x = 274 + int((i-firstCard)%3)*324;
                     int y = 242 + int((i-firstCard)/3)*202;
-                    ui.rect(x,y,312,196,i == selected ? RGBA8_MAXALPHA(36,91,86) : RGBA8_MAXALPHA(25,35,53));
+                    ui.rect(x,y,312,196,i == selected && !sourceFocus ? RGBA8_MAXALPHA(36,91,86) : RGBA8_MAXALPHA(25,35,53));
                     const auto& url = bestCover(games[i]);
                     auto image = cache.find(url);
                     if (image != cache.end() && !image->second.pixels.empty())
@@ -341,7 +439,7 @@ int main() {
                     ui.text(300, 350, mode == BrowseMode::Popular ? "来源尚未提供可验证的热门排名" : "请检查来源状态或修改关键词", 21, muted, 900);
                 }
             }
-            ui.text(280, 650, message, 15, muted, 950);
+            ui.text(280, 650, preferenceSaveFailed ? "来源选择保存失败，请检查 SD 卡；本次选择仍有效" : message, 15, muted, 950);
             ui.text(280, 684,
                 detail ? "L/R 切换来源   B 返回   + 退出" :
                 "上一页 L                 下一页 R                 刷新 Y", 17, muted, 950);

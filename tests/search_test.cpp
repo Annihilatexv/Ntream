@@ -37,6 +37,33 @@ int main() {
     check(aggregateGames({sourceA}, BrowseMode::Latest, "", 0).empty(), "zero limit");
     auto failed = sourceB; failed.error = "offline";
     check(aggregateGames({sourceA, failed}, BrowseMode::Latest, "").size() == 2, "one failed source does not hide successful source");
+    const std::vector<SearchSource> choices{a, b};
+    BrowsePreferences prefs;
+    check(resolveBrowseSource(choices, BrowseMode::Latest, prefs) == "a" &&
+          resolveBrowseSource(choices, BrowseMode::Popular, prefs) == "a", "first launch defaults independently");
+    check(selectBrowseSource(choices, BrowseMode::Latest, "b", prefs) &&
+          resolveBrowseSource(choices, BrowseMode::Popular, prefs) == "a", "latest selection does not change popular");
+    check(selectBrowseSource(choices, BrowseMode::Popular, "a", prefs), "select popular independently");
+    const auto restored = parseBrowsePreferences(serializeBrowsePreferences(prefs));
+    check(restored.latestSourceId == "b" && restored.popularSourceId == "a", "restore both selections from persisted JSON");
+    check(resolveBrowseSource({b, a}, BrowseMode::Popular, restored) == "a", "source reorder preserves ID");
+    check(resolveBrowseSource({a}, BrowseMode::Latest, restored) == "a", "removed source defaults safely");
+    check(resolveBrowseSource({}, BrowseMode::Latest, restored).empty(), "empty source configuration");
+    check(parseBrowsePreferences("{broken").latestSourceId.empty(), "invalid preferences fall back");
+    const auto partial = parseBrowsePreferences(R"json({"schema":1,"latest_source_id":42,"popular_source_id":"b"})json");
+    check(partial.latestSourceId.empty() && partial.popularSourceId == "b", "bad preference field isolated");
+    check(!selectBrowseSource(choices, BrowseMode::Latest, "missing", prefs) &&
+          !selectBrowseSource(choices, BrowseMode::Search, "a", prefs) && prefs.latestSourceId == "b", "reject invalid ID and search preference");
+    const auto latestTargets = sourcesForMode(choices, BrowseMode::Latest, restored);
+    const auto popularTargets = sourcesForMode(choices, BrowseMode::Popular, restored);
+    check(latestTargets.size() == 1 && latestTargets.front().id == "b" &&
+          popularTargets.size() == 1 && popularTargets.front().id == "a", "only request selected browse source");
+    check(sourcesForMode(choices, BrowseMode::Search, restored).size() == 2, "search remains multi-source");
+    const auto singleLatest = aggregateGames({sourceB}, BrowseMode::Latest, "");
+    check(singleLatest.size() == 2 && singleLatest.front().listings.size() == 1 &&
+          singleLatest.front().listings.front().sourceId == "b", "latest cards contain only selected source");
+    const auto singleHot = aggregateGames({sourceA}, BrowseMode::Popular, "");
+    check(singleHot.size() == 2 && singleHot.front().listings.front().sourceId == "a", "popular cards contain only selected source");
     const auto noRanking = parseListings(a, R"json({"schema":1,"games":[{"title":"Unknown heat","url":"https://example.com/game"}]})json");
     check(aggregateGames({noRanking}, BrowseMode::Popular, "").empty(), "do not fabricate popularity");
     const auto versions = parseListings(a, R"json({"schema":1,"games":[{"title":"A","version":"base","url":"https://example.com/base"},{"title":"A","version":"dlc","url":"https://example.com/dlc"}]})json");
