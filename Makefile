@@ -1,12 +1,15 @@
 ifeq ($(strip $(DEVKITPRO)),)
 $(error DEVKITPRO is not set)
 endif
+export DEVKITA64 ?= $(DEVKITPRO)/devkitA64
+export PATH := $(DEVKITA64)/bin:$(DEVKITPRO)/tools/bin:$(PATH)
 ifeq ($(strip $(DEVKITA64)),)
 $(error DEVKITA64 is not set)
 endif
 
 include $(DEVKITA64)/switch_rules
 
+.DEFAULT_GOAL := all
 TARGET := Ntream
 BUILD := build
 ARCH := -march=armv8-a+crc+crypto -mtune=cortex-a57 -mtp=soft -fPIE
