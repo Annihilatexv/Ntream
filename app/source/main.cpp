@@ -17,7 +17,7 @@
 
 namespace {
 using namespace ntream;
-constexpr const char* Version = "0.0.14";
+constexpr const char* Version = "0.0.15";
 std::string readFile(const std::string& path, std::size_t limit) {
     std::ifstream file(path, std::ios::binary);
     if (!file) throw std::runtime_error("Cannot open configuration/resource file");
@@ -40,10 +40,33 @@ bool saveBrowsePreferences(const BrowsePreferences& prefs) {
     if (!file) return false;
     file << serializeBrowsePreferences(prefs);
     file.close();
-    if (!file || std::rename(temporary.c_str(), BrowseConfig) != 0) {
+    if (!file) {
         std::remove(temporary.c_str());
         return false;
     }
+    // libnx's rename delegates to FS RenameFile and may reject an existing
+    // destination. Keep the previous file until the new one is installed.
+    const std::string backup = std::string(BrowseConfig) + ".bak";
+    if (std::rename(temporary.c_str(), BrowseConfig) == 0) {
+        std::remove(backup.c_str());
+        return true;
+    }
+    struct stat info{};
+    if (stat(BrowseConfig, &info) != 0 || !S_ISREG(info.st_mode)) {
+        std::remove(temporary.c_str());
+        return false;
+    }
+    std::remove(backup.c_str());
+    if (std::rename(BrowseConfig, backup.c_str()) != 0) {
+        std::remove(temporary.c_str());
+        return false;
+    }
+    if (std::rename(temporary.c_str(), BrowseConfig) != 0) {
+        std::rename(backup.c_str(), BrowseConfig);
+        std::remove(temporary.c_str());
+        return false;
+    }
+    std::remove(backup.c_str());
     return true;
 }
 struct Job {
@@ -83,7 +106,7 @@ int main() {
     if (!ui.initialize()) {
         ui.close();
         consoleInit(nullptr);
-        std::printf("Ntream v0.0.14: graphics/shared font initialization failed. Press + to exit.\n");
+        std::printf("Ntream v0.0.15: graphics/shared font initialization failed. Press + to exit.\n");
         padConfigureInput(1, HidNpadStyleSet_NpadStandard);
         PadState fallbackPad;
         padInitializeDefault(&fallbackPad);
@@ -114,7 +137,11 @@ int main() {
     bool sourceFocus = false, pendingLoad = false, preferenceSaveFailed = false;
     BrowsePreferences prefs;
     try { prefs = parseBrowsePreferences(readFile(BrowseConfig, 4096)); }
-    catch (const std::exception&) {} // Missing or unreadable file: use configured defaults.
+    catch (const std::exception&) {
+        // Recover the previous preferences if interrupted during replacement.
+        try { prefs = parseBrowsePreferences(readFile(std::string(BrowseConfig) + ".bak", 4096)); }
+        catch (const std::exception&) {} // First launch or unreadable configuration.
+    }
     try {
         std::ifstream local("sdmc:/switch/Ntream/sources.json");
         const auto path = local.good() ? "sdmc:/switch/Ntream/sources.json" : "romfs:/sources.json";
