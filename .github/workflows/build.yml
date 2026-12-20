@@ -37,7 +37,19 @@ jobs:
             dkp-pacman -Syu --noconfirm --needed switch-curl switch-freetype
           fi
       - name: Build
-        run: make
+        shell: bash
+        run: make -j2 2>&1 | tee build.log
+      - name: Report build diagnostics
+        if: failure()
+        run: |
+          python3 - <<'PYDIAG'
+          from pathlib import Path
+          path = Path('build.log')
+          if path.exists():
+              message = path.read_text(errors='replace')[-16000:]
+              message = message.replace('%', '%25').replace('\r', '%0D').replace('\n', '%0A')
+              print('::error title=Switch build diagnostics::' + message)
+          PYDIAG
       - name: Verify NRO
         run: |
           test -s Ntream.nro
@@ -45,8 +57,10 @@ jobs:
           sha256sum Ntream.nro > checksums.sha256
       - uses: actions/upload-artifact@v4
         with:
-          name: Ntream-v0.0.4
+          name: Ntream-v0.0.5
           path: |
             Ntream.nro
             checksums.sha256
+            third_party/nlohmann/LICENSE.MIT
+            third_party/README.md
           if-no-files-found: error

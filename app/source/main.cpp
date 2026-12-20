@@ -14,7 +14,7 @@
 
 namespace {
 using namespace ntream;
-constexpr const char* Version = "0.0.4";
+constexpr const char* Version = "0.0.5";
 std::string readFile(const std::string& path, std::size_t limit) {
     std::ifstream file(path, std::ios::binary);
     if (!file) throw std::runtime_error("Cannot open configuration/resource file");
@@ -71,7 +71,7 @@ int main() {
     if (!ui.initialize()) {
         ui.close();
         consoleInit(nullptr);
-        std::printf("Ntream v0.0.4: graphics/shared font initialization failed. Press + to exit.\n");
+        std::printf("Ntream v0.0.5: graphics/shared font initialization failed. Press + to exit.\n");
         padConfigureInput(1, HidNpadStyleSet_NpadStandard);
         PadState fallbackPad;
         padInitializeDefault(&fallbackPad);
