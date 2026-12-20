@@ -9,8 +9,8 @@ struct WebCommonReply {};
 enum WebExitReason { WebExitReason_ExitButton = 0, WebExitReason_BackButton = 1,
     WebExitReason_Requested = 2, WebExitReason_LastUrl = 3, WebExitReason_ErrorDialog = 7 };
 enum WebLeftStickMode { WebLeftStickMode_Pointer = 0 };
-Result webPageCreate(WebCommonConfig*, const char*);
-Result webConfigSetWhitelist(WebCommonConfig*, const char*);
+Result webNewsCreate(WebCommonConfig*, const char*);
+Result webConfigSetEcClientCert(WebCommonConfig*, bool);
 Result webConfigSetCallbackUrl(WebCommonConfig*, const char*);
 Result webConfigSetFooter(WebCommonConfig*, bool);
 Result webConfigSetPointer(WebCommonConfig*, bool);

@@ -20,7 +20,7 @@ void fetchCover(Cover& cover) {
     std::unique_ptr<unsigned char, decltype(&stbi_image_free)> data(
         stbi_load_from_memory(bytes, length, &w, &h, &channels, 4), stbi_image_free);
     if (!data) { cover.error = "图片解码失败"; return; }
-    double scale = std::min({1.0, 280.0 / w, 180.0 / h});
+    double scale = std::min({1.0, 280.0 / w, 150.0 / h});
     cover.width = std::max(1, int(w * scale));
     cover.height = std::max(1, int(h * scale));
     cover.pixels.resize(cover.width * cover.height);

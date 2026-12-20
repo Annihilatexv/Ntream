@@ -155,6 +155,8 @@ SourceResult parseListings(const SearchSource& source, const std::string& body) 
                 if (item.contains("title") && item["title"].is_object())
                     game.title = displayText(field(item["title"], "rendered"));
                 game.pageUrl = field(item, "link", 2048);
+                if (item.contains("excerpt") && item["excerpt"].is_object())
+                    game.summary = displayText(field(item["excerpt"], "rendered", 32768));
                 game.updated = field(item, "modified", 32).substr(0, 10);
                 if (item.contains("_embedded") && item["_embedded"].is_object()) {
                     const auto media = item["_embedded"].find("wp:featuredmedia");

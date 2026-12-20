@@ -11,8 +11,8 @@ std::string returnedUrl = "https://pan.quark.cn/s/test123?pwd=abcd";
 std::string callback, whitelist;
 bool shown = false;
 }
-Result webPageCreate(WebCommonConfig*, const char*) { shown = false; return createResult; }
-Result webConfigSetWhitelist(WebCommonConfig*, const char* text) { whitelist = text; return 0; }
+Result webNewsCreate(WebCommonConfig*, const char*) { shown = false; return createResult; }
+Result webConfigSetEcClientCert(WebCommonConfig*, bool enabled) { whitelist = enabled ? "yes" : "no"; return 0; }
 Result webConfigSetCallbackUrl(WebCommonConfig*, const char* text) { callback = text; return 0; }
 Result webConfigSetFooter(WebCommonConfig*, bool) { return 0; }
 Result webConfigSetPointer(WebCommonConfig*, bool) { return 0; }
@@ -47,7 +47,7 @@ int main() {
         check(quarkShareLink(bad).empty(), "reject unrelated or invalid share URL");
     auto result = browseForShare("https://www.gamer520.com/");
     check(shown && result.result == 0 && result.shareUrl == returnedUrl, "successful callback returns share to application");
-    check(callback == QuarkShareCallback && whitelist == "^https://.*$", "configure Quark callback and HTTPS navigation");
+    check(callback == QuarkShareCallback && whitelist == "no", "configure Quark callback and HTTPS navigation");
     reason = WebExitReason_ExitButton;
     check(browseForShare("https://www.gamer520.com/").shareUrl.empty(), "closing browser is not capture success");
     reason = WebExitReason_BackButton;

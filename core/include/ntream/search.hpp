@@ -25,6 +25,7 @@ struct GameListing {
     std::string pageUrl;
     std::string sourceId;
     std::string sourceName;
+    std::string summary;
     int popularRank = 0; // 1 is highest, 0 means unavailable, source-local.
 };
 struct SourceResult {

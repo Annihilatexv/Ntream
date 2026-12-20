@@ -11,10 +11,9 @@ BrowserResult browseForShare(const std::string& initialUrl) {
     }
     WebCommonConfig config{};
     WebCommonReply reply{};
-    Result rc = webPageCreate(&config, initialUrl.c_str());
-    // Normal interactive web navigation may need third-party CAPTCHA frames and
-    // redirects. This is the applet navigation setting, not TLS configuration.
-    if (R_SUCCEEDED(rc)) rc = webConfigSetWhitelist(&config, "^https://.*$");
+    Result rc = webNewsCreate(&config, initialUrl.c_str());
+    // News mode allows the initial domain without reserving a 4096-byte whitelist.
+    if (R_SUCCEEDED(rc)) rc = webConfigSetEcClientCert(&config, false);
     if (R_SUCCEEDED(rc)) rc = webConfigSetCallbackUrl(&config, ntream::QuarkShareCallback);
     if (R_SUCCEEDED(rc)) rc = webConfigSetFooter(&config, true);
     if (R_SUCCEEDED(rc)) rc = webConfigSetPointer(&config, true);
