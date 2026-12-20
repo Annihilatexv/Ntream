@@ -88,3 +88,9 @@ void SearchUi::text(int x, int y, const std::string& value, int size, std::uint3
         pen += advance;
     }
 }
+
+void SearchUi::coverImage(int x, int y, const Cover& cover) {
+    if (!pixels || x < 0 || y < 0 || x + cover.width > 1280 || y + cover.height > 720) return;
+    for (int row = 0; row < cover.height; ++row)
+        std::copy_n(cover.pixels.data() + row * cover.width, cover.width, pixels + (y + row) * stride + x);
+}

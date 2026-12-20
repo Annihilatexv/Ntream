@@ -1,5 +1,6 @@
 #pragma once
 #include <switch.h>
+#include "cover.hpp"
 #include <ft2build.h>
 #include FT_FREETYPE_H
 #include <cstdint>
@@ -11,6 +12,7 @@ public:
     bool initialize();
     ~SearchUi();
     void close();
+    void coverImage(int x, int y, const Cover& cover);
     void begin();
     void end();
     void rect(int x, int y, int width, int height, std::uint32_t color);

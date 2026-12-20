@@ -19,8 +19,8 @@ int main() {
     };
     SearchSource a{"a", "Source A", "https://example.com/feed.json", SourceFormat::JsonFeed, "https://example.com/hot.json", true};
     SearchSource b{"b", "Source B", "https://example.org/feed.json", SourceFormat::JsonFeed, "https://example.org/hot.json", true};
-    const auto sourceA = parseListings(a, read("resources/demo-a.json"));
-    const auto sourceB = parseListings(b, read("resources/demo-b.json"));
+    const auto sourceA = parseListings(a, read("tests/fixtures/demo-a.json"));
+    const auto sourceB = parseListings(b, read("tests/fixtures/demo-b.json"));
     check(sourceA.error.empty() && sourceA.games.size() == 2, "parse first feed");
     check(sourceB.error.empty() && sourceB.games.size() == 2, "parse second feed");
     auto latest = aggregateGames({sourceA, sourceB}, BrowseMode::Latest, "");
