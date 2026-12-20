@@ -1,6 +1,6 @@
 # Ntream v0.0.1 技术验证
 
-- [ ] devkitA64 编译成功
+- [x] devkitA64 编译成功（[CI #7](https://github.com/Annihilatexv/Ntream/actions/runs/50613498685)）
 - [ ] 真机启动并显示版本
 - [ ] 按 + 正常退出
 - [ ] HTTPS 和代理测试
@@ -9,3 +9,7 @@
 - [ ] 后台服务验证
 
 当前源码仅为平台启动测试，不包含网盘或后台功能。
+
+## 真机测试
+
+下载 CI #7 的 Ntream-poc，解压并复制 Ntream.nro 至 SD:/switch/Ntream/Ntream.nro。通过 Homebrew Menu 启动，确认版本文字及 + 退出。记录固件、Atmosphère 版本、运行模式及异常。CI 已通过 NRO 文件头检查并上传产物，但尚未真机验证。
