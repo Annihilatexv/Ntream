@@ -12,6 +12,12 @@
       "name": "Switch618",
       "format": "wordpress",
       "endpoint": "https://www.switch618.com/wp-json/wp/v2/posts"
+    },
+    {
+      "id": "nsthwj",
+      "name": "NS头号玩家",
+      "format": "native_html",
+      "endpoint": "https://nsthwj.cn/games/switch/page/1"
     }
   ]
 }

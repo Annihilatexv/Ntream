@@ -6,7 +6,7 @@
 
 namespace ntream {
 enum class BrowseMode { Latest, Popular, Search };
-enum class SourceFormat { JsonFeed, WordPress };
+enum class SourceFormat { JsonFeed, WordPress, NativeHtml };
 struct SearchSource {
     std::string id;
     std::string name;

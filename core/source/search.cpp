@@ -144,7 +144,11 @@ bool selectBrowseSource(const std::vector<SearchSource>& sources, BrowseMode mod
 }
 std::vector<SearchSource> sourcesForMode(const std::vector<SearchSource>& sources,
                                        BrowseMode mode, const BrowsePreferences& prefs) {
-    if (mode == BrowseMode::Search) return sources;
+    if (mode == BrowseMode::Search) {
+        std::vector<SearchSource> supported;
+        for(const auto& source:sources) if(source.format!=SourceFormat::NativeHtml) supported.push_back(source);
+        return supported;
+    }
     const auto id = resolveBrowseSource(sources, mode, prefs);
     for (const auto& source : sources) if (source.id == id) return {source};
     return {};
@@ -165,6 +169,7 @@ std::string requestUrl(const SearchSource& source, BrowseMode mode,
     const auto endpoint = mode == BrowseMode::Popular ? source.popularEndpoint : source.endpoint;
     if (!https(endpoint)) throw std::runtime_error(mode == BrowseMode::Popular ?
         "No verified popular feed" : "Invalid source endpoint");
+    if (source.format == SourceFormat::NativeHtml) throw std::runtime_error("No verified search feed");
     if (source.format == SourceFormat::JsonFeed) return endpoint;
     auto url = endpoint + (endpoint.find('?') == std::string::npos ? "?" : "&");
     url += "_embed=wp%3Afeaturedmedia&per_page=20&page=" + std::to_string(page);
@@ -333,8 +338,11 @@ std::vector<SearchSource> parseSources(const std::string& body) {
         source.endpoint = field(item, "endpoint", 2048);
         source.popularEndpoint = field(item, "popular_endpoint", 2048);
         const auto format = field(item, "format", 32);
-        if (format != "json" && format != "wordpress") throw std::runtime_error("Unsupported source format");
-        source.format = format == "wordpress" ? SourceFormat::WordPress : SourceFormat::JsonFeed;
+        if (format != "json" && format != "wordpress" && format != "native_html") throw std::runtime_error("Unsupported source format");
+        if(format=="native_html" && (source.id!="nsthwj" || source.endpoint!="https://nsthwj.cn/games/switch/page/1"))
+            throw std::runtime_error("Unsupported native adapter");
+        source.format = format == "native_html" ? SourceFormat::NativeHtml :
+            format == "wordpress" ? SourceFormat::WordPress : SourceFormat::JsonFeed;
         source.demo = item.value("demo", false);
         if (source.id.empty() || source.name.empty() || !ids.insert(source.id).second || !https(source.endpoint) ||
             (!source.popularEndpoint.empty() && !https(source.popularEndpoint))) throw std::runtime_error("Invalid source");

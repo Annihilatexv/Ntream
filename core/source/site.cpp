@@ -11,6 +11,7 @@ namespace {
 std::string origin(const SearchSource& source) {
     if (source.id == "gamer520") return "https://www.gamer520.com";
     if (source.id == "switch618") return "https://www.switch618.com";
+    if (source.id == "nsthwj") return "https://nsthwj.cn";
     return {};
 }
 std::string value(const SiteFilter& filter, const BrowsePreferences& prefs) {
@@ -77,6 +78,12 @@ std::string postUrl(const std::string& base, const std::string& href) {
     const auto end = url.find_first_of("?#");
     if (end != std::string::npos) url.resize(end);
     const auto path = url.substr(base.size()+1);
+    if(base=="https://nsthwj.cn") {
+        const std::string prefix="game/switch/";
+        if(path.compare(0,prefix.size(),prefix)!=0 || path.size()<=prefix.size() || path.size()>prefix.size()+16) return {};
+        if(!std::all_of(path.begin()+prefix.size(),path.end(),[](char c){return c>='0'&&c<='9';})) return {};
+        return url;
+    }
     if (path.size() <= 5 || path.substr(path.size()-5) != ".html") return {};
     if (!std::all_of(path.begin(), path.end()-5, [](char c){ return c >= '0' && c <= '9'; })) return {};
     return url;
@@ -144,6 +151,10 @@ std::vector<SiteFilter> siteFilters(const SearchSource& source, const BrowsePref
     return {};
 }
 std::string siteRequestUrl(const SearchSource& source, const BrowsePreferences& prefs, std::size_t page) {
+    if(source.id=="nsthwj" && source.format==SourceFormat::NativeHtml) {
+        if(page<1 || page>10000) throw std::runtime_error("Invalid website page");
+        return "https://nsthwj.cn/games/switch/page/"+std::to_string(page);
+    }
     const auto filters = siteFilters(source,prefs);
     if (filters.empty()) return {};
     if (page < 1 || page > 10000) throw std::runtime_error("Invalid website page");
@@ -480,8 +491,107 @@ std::string siteAccountPage(const GameListing& listing) {
     return postUrl("https://www.switch618.com",listing.pageUrl);
 }
 bool supportsSiteDetail(const GameListing& listing) {
+    if(listing.sourceId=="nsthwj") return !postUrl("https://nsthwj.cn",listing.pageUrl).empty();
     return (listing.sourceId=="gamer520" && !postUrl("https://www.gamer520.com",listing.pageUrl).empty()) ||
         !siteAccountPage(listing).empty();
+}
+namespace {
+// Public game metadata only. Resource and account areas are not interpreted
+// as authorized, and no session endpoints are inferred from page scripts.
+GameDetail parseNstDetail(const GameListing& listing,const std::string& body) {
+    GameDetail out;
+    out.cover=listing.cover;
+    out.resourceStatus="资源访问需原站授权；登录接口尚未确认";
+    const std::string base="https://nsthwj.cn";
+    struct Frame {std::string name;bool blocked;};
+    std::vector<Frame> stack;
+    std::string text;
+    std::set<std::string> seen;
+    bool intro=false,ended=false;
+    auto heading=[&](const std::string& line) {
+        return line=="游戏介绍" || line=="游戏简介" || line=="关于这款游戏" || line=="游戏截图";
+    };
+    auto boundary=[](const std::string& name) {
+        return blockTag(name) || name=="h5" || name=="h6" || name=="article" || name=="main" || name=="figure";
+    };
+    auto flush=[&] {
+        auto line=trim(displayText(text));text.clear();
+        if(line.empty() || ended) return;
+        if(line.find("访问验证未能完成")!=std::string::npos || line.find("当前网络暂受访问限制")!=std::string::npos ||
+           line.find("资源信息暂未开放")!=std::string::npos) {
+            out.resourceStatus="原站资源未开放或要求访问验证";
+            intro=false;return;
+        }
+        if(line=="资源获取" || line=="下载地址" || line=="资源下载") {intro=false;return;}
+        if(line.find("浏览完整 Switch 游戏目录")!=std::string::npos ||
+           line.find("同平台近期游戏")!=std::string::npos || line=="相关推荐") {ended=true;return;}
+        if(heading(line)) {intro=true;return;}
+        if(intro && line.size()<=32768-out.introduction.size()) {
+            if(!out.introduction.empty() && out.introduction.size()<32768) out.introduction+='\n';
+            if(line.size()<=32768-out.introduction.size()) out.introduction+=line;
+        }
+    };
+    for(std::size_t pos=0;pos<body.size()&&!ended;) {
+        const bool blocked=!stack.empty()&&stack.back().blocked;
+        if(body[pos]!='<') {
+            const auto end=body.find('<',pos),n=(end==std::string::npos?body.size():end)-pos;
+            if(!blocked && text.size()<32768) text+=body.substr(pos,std::min(n,32768-text.size()));
+            pos+=n;continue;
+        }
+        if(body.compare(pos,4,"<!--")==0) {
+            const auto end=body.find("-->",pos+4);
+            if(end==std::string::npos) break;
+            pos=end+3;continue;
+        }
+        std::size_t end=pos+1;char quote=0;
+        for(;end<body.size();++end) {
+            const auto c=body[end];
+            if(quote) {if(c==quote) quote=0;}
+            else if(c=='"'||c=='\'') quote=c;
+            else if(c=='>'||c=='<') break;
+        }
+        if(end==body.size()) break;
+        if(body[end]!='>') {pos=end;continue;}
+        auto tag=parseTag(std::string_view(body).substr(pos+1,end-pos-1));pos=end+1;
+        if(!tag.closing && (tag.name=="script"||tag.name=="style"||tag.name=="template")) {
+            const auto close=body.find("</"+tag.name,pos);
+            if(close==std::string::npos) break;
+            pos=close;continue;
+        }
+        if(!tag.closing && tag.name=="meta" && lower(tag.get("property"))=="og:image") {
+            auto url=absolute(base,tag.get("content"));
+            if(!url.empty()) out.cover=url;
+        }
+        if(tag.closing) {
+            if(!blocked && boundary(tag.name)) flush();
+            for(std::size_t i=stack.size();i>0;--i) if(stack[i-1].name==tag.name) {stack.resize(i-1);break;}
+            continue;
+        }
+        const bool hidden=blocked||excluded(tag)||tag.attrs.count("hidden")||tag.name=="head"||tag.name=="header"||
+            hasClass(tag,"sidebar")||hasClass(tag,"modal")||hasClass(tag,"resource")||hasClass(tag,"download");
+        if(!blocked&&boundary(tag.name)) flush();
+        if(!hidden && (tag.name=="img"||tag.name=="source")) {
+            flush();
+            const auto url=imageUrl(tag,base,560);
+            const auto label=lower(tag.get("alt")+" "+tag.get("class")+" "+url);
+            const bool safe=!url.empty() && label.find("二维码")==std::string::npos &&
+                label.find("qrcode")==std::string::npos && label.find("qr-code")==std::string::npos &&
+                label.find("avatar")==std::string::npos && label.find("placeholder")==std::string::npos;
+            if(safe && !intro && out.cover.empty() && !listing.title.empty() && tag.get("alt").find(listing.title)!=std::string::npos)
+                out.cover=url;
+            else if(safe && intro && !ended && url!=out.cover && url!=listing.cover &&
+                    out.screenshots.size()<24 && seen.insert(url).second) out.screenshots.push_back(url);
+        }
+        if(!voidTag(tag.name)&&!tag.name.empty()&&tag.name[0]!='!'&&tag.name[0]!='?') {
+            if(stack.size()>=128) {out.error="详情页面嵌套过深";break;}
+            stack.push_back({tag.name,hidden});
+        }
+    }
+    flush();
+    if(out.introduction.empty() && out.screenshots.empty() && out.error.empty())
+        out.error="未识别到公开游戏介绍或截图";
+    return out;
+}
 }
 GameDetail parseSiteDetail(const GameListing& listing, const std::string& body) {
     GameDetail result;
@@ -489,6 +599,7 @@ GameDetail parseSiteDetail(const GameListing& listing, const std::string& body) 
         result.error="不支持的详情来源或响应过大"; return result;
     }
     if(listing.sourceId=="switch618") return parse618Detail(listing,body);
+    if(listing.sourceId=="nsthwj") return parseNstDetail(listing,body);
     const std::string base="https://www.gamer520.com";
     // Prefer known article-body containers; use article as a limited fallback.
     struct Frame { std::string name; bool active=false, blocked=false, anchor=false; };

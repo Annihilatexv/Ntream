@@ -115,6 +115,28 @@ int main() {
     check(html.error.empty() && html.games.size()==2 && html.games[0].title=="B & game" && html.games[0].cover=="https://cdn.example.com/first.jpg" && html.games[1].cover=="https://www.gamer520.com/images/a.png", "website heading and cover metadata");
     const auto thumb=parseSiteListings(config[1],R"html(<article><a href="/12.html"><img src="/full.png" data-srcset="/small.webp 160w, /medium.webp 320w, /large.webp 1200w"></a><h3><a href="/12.html">Demo</a></h3></article>)html");
     check(thumb.games.size()==1 && thumb.games[0].cover=="https://www.switch618.com/medium.webp","select card-sized responsive image");
+    const auto nstSources=parseSources(R"json({"schema":1,"sources":[{"id":"nsthwj","name":"NS头号玩家","format":"native_html","endpoint":"https://nsthwj.cn/games/switch/page/1"}]})json");
+    check(nstSources.size()==1 && nstSources[0].format==SourceFormat::NativeHtml,"native HTML source registration");
+    check(siteRequestUrl(nstSources[0],{},2)=="https://nsthwj.cn/games/switch/page/2","NST public catalog pagination");
+    check(siteFilters(nstSources[0],{}).empty() && sourcesForMode(nstSources,BrowseMode::Search,{}).empty(),"no invented filters or search endpoint");
+    const auto nst=parseSiteListings(nstSources[0],R"html(<main><h1>Switch 游戏历史目录</h1>
+      <a href="/game/switch/123"><img src="https://example.invalid/cover.jpg"></a>
+      <h3><a href="/game/switch/123">示例游戏 A</a></h3>
+      <h3><a href="/game/switch/124">示例游戏 B</a></h3>
+      <h3><a href="/game/pc/125">非 Switch</a></h3>
+      <h3><a href="https://nsthwj.cn.evil.example/game/switch/126">伪造来源</a></h3>
+      <h3><a href="/game/switch/123">重复</a></h3></main>)html");
+    check(nst.error.empty() && nst.games.size()==2 && nst.games[0].title=="示例游戏 A" &&
+        nst.games[0].cover=="https://example.invalid/cover.jpg","NST ordered metadata and same-origin paths");
+    check(!parseSiteListings(nstSources[0],"<html>challenge</html>").error.empty(),"NST challenge is not a list");
+    if(!nst.games.empty()) {
+        const auto d=parseSiteDetail(nst.games.front(),R"html(<html><head><meta property="og:image" content="https://example.invalid/cover.jpg"></head><body>
+        <h1>示例游戏 A</h1><h2>资源获取</h2><p>访问验证未能完成</p>
+        <h2>游戏介绍</h2><p>公开介绍内容</p><img src="/shot.jpg">
+        <div hidden><img src="/private.jpg"></div><h2>浏览完整 Switch 游戏目录</h2><p>无关内容</p></body></html>)html");
+        check(d.error.empty() && d.introduction=="公开介绍内容" && d.screenshots.size()==1 &&
+            d.links.empty() && d.resourceImages.empty() && !d.resourceStatus.empty(),"NST public detail and separated access status");
+    }
     GameListing detailListing;
     detailListing.sourceId="gamer520";detailListing.pageUrl="https://www.gamer520.com/12.html";
     detailListing.cover="https://www.gamer520.com/cover.webp";
@@ -182,7 +204,7 @@ int main() {
     const auto ordered=siteGames({html});
     check(ordered.size()==2 && ordered[0].title=="B & game" && ordered[1].title=="A game", "keep native page order");
     check(!parseSiteListings(config[1],"<html>challenge</html>").error.empty(), "website challenge is not data");
-    check(config.size() == 2 && config[0].id == "gamer520" && config[1].id == "switch618", "selected candidate sources");
+    check(config.size() == 3 && config[0].id == "gamer520" && config[1].id == "switch618" && config[2].id == "nsthwj", "selected candidate sources");
     rejected = false;
     try { parseSources(R"json({"schema":1,"sources":[{"id":"x","name":"x","endpoint":"http://example.com/","format":"json"}]})json"); } catch (...) { rejected = true; }
     check(rejected, "reject insecure source configuration");

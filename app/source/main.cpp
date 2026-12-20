@@ -21,7 +21,7 @@
 
 namespace {
 using namespace ntream;
-constexpr const char* Version = "0.0.22";
+constexpr const char* Version = "0.0.23";
 std::string readFile(const std::string& path, std::size_t limit) {
     std::ifstream file(path, std::ios::binary);
     if (!file) throw std::runtime_error("Cannot open configuration/resource file");
@@ -179,7 +179,7 @@ int main() {
     if (!ui.initialize()) {
         ui.close();
         consoleInit(nullptr);
-        std::printf("Ntream v0.0.22: graphics/shared font initialization failed. Press + to exit.\n");
+        std::printf("Ntream v0.0.23: graphics/shared font initialization failed. Press + to exit.\n");
         padConfigureInput(1, HidNpadStyleSet_NpadStandard);
         PadState fallbackPad;
         padInitializeDefault(&fallbackPad);
@@ -230,6 +230,10 @@ int main() {
         return static_cast<std::size_t>(std::find_if(sources.begin(), sources.end(),
             [&](const auto& source) { return source.id == id; }) - sources.begin());
     };
+    auto nativeBrowse = [&] {
+        const auto i=sourceIndex();
+        return i<sources.size() && !siteRequestUrl(sources[i],prefs,1).empty();
+    };
     auto currentFilters = [&] {
         const auto index = sourceIndex();
         return index < sources.size() ? siteFilters(sources[index], prefs) : std::vector<SiteFilter>{};
@@ -243,7 +247,7 @@ int main() {
             previousSource = games[selected].listings.front().sourceId;
             previousUrl = games[selected].listings.front().pageUrl;
         }
-        games = mode == BrowseMode::Search || currentFilters().empty() ? aggregateGames(loaded, mode, query) : siteGames(loaded);
+        games = mode == BrowseMode::Search || !nativeBrowse() ? aggregateGames(loaded, mode, query) : siteGames(loaded);
         const auto previous = std::find_if(games.begin(), games.end(), [&](const auto& game) {
             return std::any_of(game.listings.begin(), game.listings.end(), [&](const auto& listing) {
                 return listing.sourceId == previousSource && listing.pageUrl == previousUrl;
@@ -645,7 +649,7 @@ int main() {
                 }
                 reload = true;
             }
-            if ((buttons & HidNpadButton_R) && !detail && page < (mode == BrowseMode::Search || currentFilters().empty() ? 100U : 10000U)) { ++page; reload = true; }
+            if ((buttons & HidNpadButton_R) && !detail && page < (mode == BrowseMode::Search || !nativeBrowse() ? 100U : 10000U)) { ++page; reload = true; }
             if ((buttons & HidNpadButton_L) && !detail && page > 1) { --page; reload = true; }
             if (buttons & HidNpadButton_Minus) {
                 SwkbdConfig keyboard;
@@ -870,7 +874,7 @@ int main() {
                     ui.text(x+12, 206, filters[i].label + "  " +
                         filters[i].options[siteFilterIndex(filters[i],prefs)].label + "  ▼", 20, accent, 450);
                 }
-                if (filters.empty()) ui.text(280,210,"自定义来源 / 原始订阅",19,muted,950);
+                if (filters.empty()) ui.text(280,210,nativeBrowse()?"Switch 游戏历史目录 / 按更新时间":"自定义来源 / 原始订阅",19,muted,950);
             } else if (!detail) {
                 int row = 112;
                 for (const auto& result : loaded) {
@@ -880,7 +884,7 @@ int main() {
                     row += 23;
                     if (row > 181) break;
                 }
-                ui.text(280, 210, "来源 " + std::to_string(loaded.size()) + "/" + std::to_string(sources.size()) +
+                ui.text(280, 210, "来源 " + std::to_string(loaded.size()) + "/" + std::to_string(sourcesForMode(sources,BrowseMode::Search,prefs).size()) +
                     "  /  共 " + std::to_string(games.size()) + " 项" + (busy() ? " / 正在加载来源..." : ""), 19, muted, 950);
             }
             if (detail && !games.empty()) {
