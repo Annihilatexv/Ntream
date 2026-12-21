@@ -47,6 +47,10 @@ class DownloadCenter {
     bool cloudPage = true, returnToCloud = false, taskDetails = false;
     Task* running = nullptr;
     Task* removalTask = nullptr;
+    enum class DownloadAction { Details, Retry, Remove };
+    bool actionMenu = false;
+    std::size_t selectedAction = 0;
+    std::vector<DownloadAction> actions;
     bool confirmRemoval = false;
     std::string removalName, removalPath;
     static bool isPartial(const std::string& name) {
@@ -238,6 +242,26 @@ class DownloadCenter {
         if (unlink(path.c_str()) != 0) {notice="删除失败，请检查 SD 卡";return false;}
         return true;
     }
+    void openActionMenu() {
+        actions = {DownloadAction::Details};
+        if (taskPage) {
+            const auto& task = *tasks[taskSelected];
+            if (!task.historyOnly && (task.state == State::Failed || task.state == State::Cancelled))
+                actions.push_back(DownloadAction::Retry);
+        }
+        actions.push_back(DownloadAction::Remove);
+        selectedAction = 0;
+        actionMenu = true;
+    }
+    void selectAction() {
+        if (actions[selectedAction] == DownloadAction::Remove) {
+            requestRemoval();
+            return;
+        }
+        actionMenu = false;
+        if (actions[selectedAction] == DownloadAction::Retry) retry();
+        else taskDetails = true;
+    }
     void requestRemoval() {
         if (taskPage && taskSelected < tasks.size()) {
             removalTask = tasks[taskSelected].get();
@@ -254,6 +278,7 @@ class DownloadCenter {
     }
     void finishRemoval() {
         confirmRemoval = false;
+        actionMenu = false;
         if (!removalTask) {
             if (running && (isPartial(removalName) ||
                 (folder == root && foldName(removalName) == foldName(running->name)))) {notice="请先取消正在运行的下载";return;}
@@ -307,7 +332,7 @@ public:
         if (!readHistory(historyPath)) historyLoadedFromBackup = readHistory(historyBackup);
     }
     bool open() const { return visible; }
-    void show(bool tasksTab) { visible=true;taskPage=tasksTab;cloudPage=!tasksTab;returnToCloud=false;taskDetails=false;notice.clear();if(cloudPage&&ready)cloud.show(); }
+    void show(bool tasksTab) { visible=true;taskPage=tasksTab;cloudPage=!tasksTab;returnToCloud=false;taskDetails=false;actionMenu=false;confirmRemoval=false;notice.clear();if(cloudPage&&ready)cloud.show(); }
     // Always call, even while showing the game browser.
     bool tick() {
         bool changed=cloud.tick();
@@ -371,6 +396,19 @@ public:
                 finishRemoval();
             return;
         }
+        if (actionMenu) {
+            if (buttons & HidNpadButton_B) {actionMenu=false;return;}
+            if ((buttons & HidNpadButton_Up) && selectedAction>0) --selectedAction;
+            if ((buttons & HidNpadButton_Down) && selectedAction+1<actions.size()) ++selectedAction;
+            if (touched && x>=436 && x<1118 && y>=322) {
+                const auto row=static_cast<std::size_t>((y-322)/55);
+                if (row<actions.size() && (y-322)%55<48) {
+                    selectedAction=row;
+                    selectAction();
+                } else if (y>=510 && y<554) actionMenu=false;
+            } else if (buttons & HidNpadButton_A) selectAction();
+            return;
+        }
         if(taskDetails){
             if((buttons&(HidNpadButton_B|HidNpadButton_A))||
                (touched&&(x<420||x>1150||y<150||y>580||y>=510)))taskDetails=false;
@@ -419,7 +457,7 @@ public:
             } else if (y>=674) {
                 if (x<520) buttons|=HidNpadButton_B;
                 else if (x<850) buttons|=HidNpadButton_Y;
-                else buttons|=HidNpadButton_X;
+                else buttons|=HidNpadButton_A;
             }
         }
         if (buttons & HidNpadButton_StickR) {visible=false;return;}
@@ -435,16 +473,16 @@ public:
         if ((buttons & HidNpadButton_Up) && selected>0) --selected;
         if ((buttons & HidNpadButton_Down) && selected+1<count) ++selected;
         if (taskPage) {
-            if (buttons & HidNpadButton_A) {if(!tasks.empty())taskDetails=true;}
-            else if (buttons & HidNpadButton_X) requestRemoval();
-            else if (buttons & HidNpadButton_Y) retry();
+            if ((buttons & HidNpadButton_A) && !tasks.empty()) openActionMenu();
         } else {
             if (buttons & HidNpadButton_Y) refresh();
-            if (buttons & HidNpadButton_X) requestRemoval();
             if (buttons & HidNpadButton_ZR) {sortSize=!sortSize;refresh();}
-            if ((buttons & HidNpadButton_A) && !entries.empty() && entries[selected].directory &&
-                folder.size()+entries[selected].name.size()<900) {
-                folder+="/"+entries[selected].name;fileSelected=0;refresh();
+            if ((buttons & HidNpadButton_A) && selected<entries.size()) {
+                const auto& entry=entries[selected];
+                if (!entry.directory) openActionMenu();
+                else if (folder.size()+entry.name.size()<900) {
+                    folder+="/"+entry.name;fileSelected=0;refresh();
+                }
             }
         }
     }
@@ -456,7 +494,7 @@ public:
         ui.begin();
         ui.rect(0,0,246,720,RGBA8_MAXALPHA(20,28,44));
         ui.text(28,26,"Ntream",34,white,210);
-        ui.text(30,72,"v0.0.47 / 文件管理",18,muted,210);
+        ui.text(30,72,"v0.0.48 / 文件管理",18,muted,210);
         const char* labels[]={"游戏源","聚合搜索","我的网盘","下载任务","下载管理"};
         for (int i=0;i<5;++i) {
             const bool active=i==(cloudPage?2:taskPage?3:4);
@@ -506,8 +544,8 @@ public:
             if(entries.empty())ui.text(300,285,"本地下载目录为空",23,muted,920);
         }
         ui.text(280,650,taskPage && historyError ? "下载历史保存失败，请检查 SD 卡" : notice,16,muted,950);
-        ui.text(280,684,taskPage?"B 返回   L/R 切换   A 详情   Y 重试   X 取消 / 删除":
-            "B 返回   L/R 切换   A 进入目录   Y 刷新   X 删除",17,muted,950);
+        ui.text(280,684,taskPage?"B 返回   L/R 切换   A 操作菜单":
+            "B 返回   L/R 切换   A 打开目录 / 操作菜单   Y 刷新",17,muted,950);
         if(taskPage&&taskDetails&&taskSelected<tasks.size()){
             const auto& t=*tasks[taskSelected];
             ui.rect(400,130,770,470,RGBA8_MAXALPHA(12,20,33));
@@ -527,6 +565,35 @@ public:
                     ui.text(444,434,"请先测试较小文件，核对夸克下载权限。",18,muted,680);
             }
             ui.rect(444,510,680,48,focus);ui.text(466,521,"A / B 返回",22,accent,640);
+        }
+        if (!taskPage && taskDetails && fileSelected < entries.size()) {
+            const auto& entry = entries[fileSelected];
+            ui.rect(420,150,730,430,panel);
+            ui.text(444,168,"文件详情",30,white,680);
+            ui.text(444,222,entry.name,22,white,680);
+            ui.text(444,270,isPartial(entry.name)?"下载临时文件":"本地文件",20,accent,680);
+            ui.text(444,310,"大小："+ntream::formatDownloadBytes(entry.bytes),20,muted,680);
+            ui.text(444,350,folder,20,muted,680);
+            ui.rect(444,510,680,48,focus);
+            ui.text(466,521,"A / B 返回",22,accent,640);
+        }
+        if (actionMenu && !confirmRemoval) {
+            ui.rect(410,200,720,370,panel);
+            ui.text(436,222,taskPage?"下载任务操作":"文件操作",28,white,680);
+            ui.text(436,274,taskPage?tasks[taskSelected]->name:entries[fileSelected].name,20,muted,680);
+            const auto danger=RGBA8_MAXALPHA(250,145,123);
+            for (std::size_t i=0;i<actions.size();++i) {
+                const int y=322+static_cast<int>(i)*55;
+                const auto action=actions[i];
+                if (i==selectedAction) ui.rect(436,y,682,48,focus);
+                const bool cancel=taskPage && (tasks[taskSelected]->state==State::Waiting ||
+                    tasks[taskSelected]->state==State::Running);
+                const char* label=action==DownloadAction::Details?"查看详情":
+                    action==DownloadAction::Retry?"重新下载":
+                    cancel?"取消下载":taskPage?"删除任务及本地文件":"删除本地文件";
+                ui.text(452,y+9,label,22,action==DownloadAction::Remove?danger:white,650);
+            }
+            ui.text(436,520,"↑ / ↓ 选择    A 确定    B 返回",18,muted,680);
         }
         if (confirmRemoval) {
             const auto danger = RGBA8_MAXALPHA(250,145,123);
