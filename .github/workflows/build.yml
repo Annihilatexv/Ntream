@@ -88,10 +88,12 @@ jobs:
         run: |
           test -s Ntream.nro
           test "$(dd if=Ntream.nro bs=1 skip=16 count=4 2>/dev/null)" = NRO0
+          grep -aFq 'sdmc:/switch/Ntream/download-diagnostic.log' Ntream.nro
+          grep -aFq 'Response statuses:' Ntream.nro
           sha256sum Ntream.nro > checksums.sha256
       - uses: actions/upload-artifact@v4
         with:
-          name: Ntream-v0.0.36
+          name: Ntream-v0.0.37
           path: |
             Ntream.nro
             checksums.sha256

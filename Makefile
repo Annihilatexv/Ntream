@@ -40,7 +40,7 @@ $(BUILD)/cloud.o: core/source/cloud.cpp core/include/ntream/cloud_auth.hpp core/
 
 $(BUILD)/download.o: core/source/download.cpp core/include/ntream/download.hpp core/include/ntream/cloud_auth.hpp
 	mkdir -p $(BUILD)
-	$(CXX) $(CXXFLAGS) -c $< -o $@
+	$(CXX) $(CXXFLAGS) -DNTREAM_SWITCH -c $< -o $@
 
 $(BUILD)/http.o: core/source/http.cpp core/include/ntream/http.hpp
 	mkdir -p $(BUILD)
@@ -79,7 +79,7 @@ $(TARGET).elf: $(BUILD)/cloud_auth.o $(BUILD)/qrcodegen.o $(BUILD)/cloud.o $(BUI
 	$(CXX) $(LDFLAGS) $^ -lcurl -lwebp $(FREETYPE_LIBS) -lz -lm -lnx -o $@
 
 $(TARGET).nacp: Makefile
-	nacptool --create "Ntream" "Ntream contributors" "0.0.36" $@
+	nacptool --create "Ntream" "Ntream contributors" "0.0.37" $@
 
 $(TARGET).nro: $(TARGET).elf $(TARGET).nacp $(wildcard resources/*)
 	elf2nro $(TARGET).elf $@ --nacp=$(TARGET).nacp --romfsdir=resources

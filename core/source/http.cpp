@@ -63,7 +63,7 @@ HttpResponse httpsGet(const std::string& url, const std::string& caFile, std::si
     }
     option(CURLOPT_NOSIGNAL, 1L);
     if (!followImageRedirects) option(CURLOPT_ACCEPT_ENCODING, "");
-    option(CURLOPT_USERAGENT, "Ntream/0.0.36");
+    option(CURLOPT_USERAGENT, "Ntream/0.0.37");
     option(CURLOPT_WRITEFUNCTION, &receive);
     option(CURLOPT_WRITEDATA, &buffer);
     if (!caFile.empty()) option(CURLOPT_CAINFO, caFile.c_str());
