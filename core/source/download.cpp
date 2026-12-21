@@ -305,16 +305,32 @@ static DownloadResult transferFile(const std::string& url,const std::string& dir
         directory.find('\0') != std::string::npos || caFile.find('\0') != std::string::npos ||
         limit == 0 || limit > MaxDownloadBytes) return {"Invalid HTTPS download or filename"};
     if(session&&(!validQuarkSession(*session)||expected>limit))return {"Invalid authorized session or file exceeds FAT32 limit"};
+    struct stat directoryInfo{};
+    if (stat(directory.c_str(), &directoryInfo) != 0) {
+        const int checkError = errno;
+        if (checkError != ENOENT)
+            return {"Cannot access download directory (SD error " + std::to_string(checkError) + ")"};
+        if (mkdir(directory.c_str(), 0777) != 0 && errno != EEXIST)
+            return {"Cannot create download directory (SD error " + std::to_string(errno) + ")"};
+        if (stat(directory.c_str(), &directoryInfo) != 0)
+            return {"Cannot open download directory (SD error " + std::to_string(errno) + ")"};
+    }
+    if (!S_ISDIR(directoryInfo.st_mode)) return {"Download path is not a directory"};
     const auto target = directory + "/" + name;
     if (!absent(target)) return {"Destination exists or is inaccessible"};
     std::string partial;
     int fd = -1;
     for (int attempt = 0; attempt < 32; ++attempt) {
-        partial = target + (attempt ? "." + std::to_string(attempt) : "") + ".ntream.part";
+        partial = directory + "/Ntream-transfer-" + std::to_string(attempt) + ".ntream.part";
         fd = open(partial.c_str(), O_WRONLY | O_CREAT | O_EXCL, 0600);
         if (fd >= 0) break;
         const int openError = errno;
         if (openError == EEXIST) continue;
+        if (openError == ENOENT) {
+            struct stat occupied{};
+            if (stat(partial.c_str(), &occupied) == 0) continue;
+            return {"SD directory was found, but temporary file creation returned SD error 2"};
+        }
         if (openError == ENOSPC) return {"SD card has no space for the temporary file"};
         if (openError == EROFS || openError == EACCES)
             return {"Download directory is read-only or inaccessible"};
@@ -378,7 +394,7 @@ static DownloadResult transferFile(const std::string& url,const std::string& dir
         const auto host = std::string_view(url).substr(8, hostEnd - 8);
         const auto isQuark = host == "quark.cn" ||
             (host.size() > 9 && host.substr(host.size() - 9) == ".quark.cn");
-        option(CURLOPT_USERAGENT,session && isQuark ? kQuarkDriveUserAgent : "Ntream/0.0.44");
+        option(CURLOPT_USERAGENT,session && isQuark ? kQuarkDriveUserAgent : "Ntream/0.0.45");
         option(CURLOPT_HEADERFUNCTION,&recordResponse);
         option(CURLOPT_HEADERDATA,&writer);
         option(CURLOPT_WRITEFUNCTION,&receive);
@@ -427,7 +443,7 @@ static DownloadResult transferFile(const std::string& url,const std::string& dir
 #ifdef NTREAM_SWITCH
     if (session && !progress.cancel.load() && (error.empty() || tryRange)) {
         if (auto* log = std::fopen("sdmc:/switch/Ntream/download-speed.log", "w")) {
-            std::fprintf(log, "Ntream 0.0.44\nMode: %s\nCompleted: %d\nRanges: %d\n",
+            std::fprintf(log, "Ntream 0.0.45\nMode: %s\nCompleted: %d\nRanges: %d\n",
                 ranged ? (speeds.lanes == 4 ? "four ranges" : "two ranges") :
                     tryRange ? "single fallback" : "single",
                 error.empty() ? 1 : 0, speeds.lanes);
@@ -447,7 +463,7 @@ static DownloadResult transferFile(const std::string& url,const std::string& dir
 #ifdef NTREAM_SWITCH
             // Keep only the latest failed transfer. Never write request headers or URLs.
             if (auto* log = std::fopen("sdmc:/switch/Ntream/download-diagnostic.log", "w")) {
-                std::fprintf(log, "Ntream 0.0.44%s\nResponse statuses:", summary.c_str());
+                std::fprintf(log, "Ntream 0.0.45%s\nResponse statuses:", summary.c_str());
                 for (std::size_t i = 0; i < writer.responseCount; ++i)
                     std::fprintf(log, " %ld", writer.responses[i]);
                 std::fprintf(log, "\nExpected bytes: %llu\nWritten bytes: %llu\n",

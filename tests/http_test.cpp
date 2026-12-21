@@ -93,6 +93,22 @@ int main(int argc, char** argv) {
         const std::string payload((std::istreambuf_iterator<char>(oldPart)),{});
         check(payload == stale, "preserve original partial");
     }
+    const std::string createdDir = dir + "/new-downloads";
+    check(ntream::downloadHttps(base, createdDir, "sample.bin", transfer, ca).ok() &&
+          exists("new-downloads/sample.bin"), "recreate missing download directory");
+    {
+        std::ofstream occupied(dir+"/Ntream-transfer-0.ntream.part", std::ios::binary);
+        occupied << stale;
+    }
+    check(ntream::downloadHttps(base, dir, "slot-fallback.bin", transfer, ca).ok() &&
+          !exists("Ntream-transfer-1.ntream.part"), "skip occupied temporary slot");
+    check(!ntream::downloadHttps(base+"missing", dir, "slot-failure.bin", transfer, ca).ok() &&
+          !exists("Ntream-transfer-1.ntream.part"), "clean failed temporary slot");
+    {
+        std::ifstream occupied(dir+"/Ntream-transfer-0.ntream.part", std::ios::binary);
+        const std::string payload((std::istreambuf_iterator<char>(occupied)),{});
+        check(payload == stale, "preserve occupied temporary slot");
+    }
     transfer.cancel.store(true);
     check(!ntream::downloadHttps(base,dir,"cancelled.bin",transfer,ca).ok() &&
           !exists("cancelled.bin") && !exists("cancelled.bin.ntream.part"),"download cancellation");
