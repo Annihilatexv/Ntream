@@ -43,53 +43,58 @@ void SearchUi::rect(int x, int y, int width, int height, std::uint32_t color) {
         for (int col = std::max(0, x); col < std::min(1280, x + width); ++col)
             pixels[row * stride + col] = color;
 }
-void SearchUi::text(int x, int y, const std::string& value, int size, std::uint32_t color, int maxWidth) {
+void SearchUi::text(int x, int y, const std::string& value, int size, std::uint32_t color, int maxWidth, bool alignRight) {
     if (!pixels || fonts.empty() || y+size+8<clipTop || y>=clipBottom) return;
     for (auto face : fonts) FT_Set_Pixel_Sizes(face, 0, size);
     const int right = std::min(1280, x + maxWidth);
-    int pen = x;
-    for (std::size_t i = 0; i < value.size();) {
-        auto first = static_cast<unsigned char>(value[i++]);
-        unsigned long cp = first;
-        int extra = 0;
-        if ((first & 0xe0) == 0xc0) { cp = first & 31; extra = 1; }
-        else if ((first & 0xf0) == 0xe0) { cp = first & 15; extra = 2; }
-        else if ((first & 0xf8) == 0xf0) { cp = first & 7; extra = 3; }
-        else if (first >= 0x80) cp = '?';
-        for (int n = 0; n < extra; ++n) {
-            if (i >= value.size() || (static_cast<unsigned char>(value[i]) & 0xc0) != 0x80) { cp = '?'; break; }
-            cp = (cp << 6) | (static_cast<unsigned char>(value[i++]) & 63);
-        }
-        FT_Face selected = fonts.front();
-        for (auto face : fonts) if (FT_Get_Char_Index(face, cp)) { selected = face; break; }
-        if (FT_Load_Char(selected, cp, FT_LOAD_RENDER)) continue;
-        const auto glyph = selected->glyph;
-        const auto advance = static_cast<int>(glyph->advance.x >> 6);
-        if (pen + advance > right) break;
-        const auto& bitmap = glyph->bitmap;
-        const int left = pen + glyph->bitmap_left;
-        const int top = y + size - glyph->bitmap_top;
-        if (bitmap.pixel_mode == FT_PIXEL_MODE_GRAY) {
-            for (unsigned int row = 0; row < bitmap.rows; ++row) {
-                for (unsigned int col = 0; col < bitmap.width; ++col) {
-                    const int xx = left + static_cast<int>(col), yy = top + static_cast<int>(row);
-                    if (xx < x || xx >= right || yy < clipTop || yy >= clipBottom) continue;
-                    const int pitch = bitmap.pitch;
-                    const auto index = pitch >= 0 ? row * pitch + col : (bitmap.rows - 1 - row) * (-pitch) + col;
-                    const unsigned int alpha = bitmap.buffer[index];
-                    if (!alpha) continue;
-                    const auto old = pixels[yy * stride + xx];
-                    std::uint32_t blended = 0xff000000;
-                    for (unsigned int shift : {0U, 8U, 16U}) {
-                        const auto channel = (((color >> shift) & 255) * alpha + ((old >> shift) & 255) * (255 - alpha)) / 255;
-                        blended |= channel << shift;
+    auto layout = [&](int pen, bool draw) {
+        for (std::size_t i = 0; i < value.size();) {
+            auto first = static_cast<unsigned char>(value[i++]);
+            unsigned long cp = first;
+            int extra = 0;
+            if ((first & 0xe0) == 0xc0) { cp = first & 31; extra = 1; }
+            else if ((first & 0xf0) == 0xe0) { cp = first & 15; extra = 2; }
+            else if ((first & 0xf8) == 0xf0) { cp = first & 7; extra = 3; }
+            else if (first >= 0x80) cp = '?';
+            for (int n = 0; n < extra; ++n) {
+                if (i >= value.size() || (static_cast<unsigned char>(value[i]) & 0xc0) != 0x80) { cp = '?'; break; }
+                cp = (cp << 6) | (static_cast<unsigned char>(value[i++]) & 63);
+            }
+            FT_Face selected = fonts.front();
+            for (auto face : fonts) if (FT_Get_Char_Index(face, cp)) { selected = face; break; }
+            if (FT_Load_Char(selected, cp, draw ? FT_LOAD_RENDER : FT_LOAD_DEFAULT)) continue;
+            const auto glyph = selected->glyph;
+            const auto advance = static_cast<int>(glyph->advance.x >> 6);
+            if (pen + advance > right) break;
+            if (!draw) {pen += advance;continue;}
+            const auto& bitmap = glyph->bitmap;
+            const int left = pen + glyph->bitmap_left;
+            const int top = y + size - glyph->bitmap_top;
+            if (bitmap.pixel_mode == FT_PIXEL_MODE_GRAY) {
+                for (unsigned int row = 0; row < bitmap.rows; ++row) {
+                    for (unsigned int col = 0; col < bitmap.width; ++col) {
+                        const int xx = left + static_cast<int>(col), yy = top + static_cast<int>(row);
+                        if (xx < x || xx >= right || yy < clipTop || yy >= clipBottom) continue;
+                        const int pitch = bitmap.pitch;
+                        const auto index = pitch >= 0 ? row * pitch + col : (bitmap.rows - 1 - row) * (-pitch) + col;
+                        const unsigned int alpha = bitmap.buffer[index];
+                        if (!alpha) continue;
+                        const auto old = pixels[yy * stride + xx];
+                        std::uint32_t blended = 0xff000000;
+                        for (unsigned int shift : {0U, 8U, 16U}) {
+                            const auto channel = (((color >> shift) & 255) * alpha + ((old >> shift) & 255) * (255 - alpha)) / 255;
+                            blended |= channel << shift;
+                        }
+                        pixels[yy * stride + xx] = blended;
                     }
-                    pixels[yy * stride + xx] = blended;
                 }
             }
+            pen += advance;
         }
-        pen += advance;
-    }
+        return pen;
+    };
+    const int pen = alignRight ? right - (layout(x, false) - x) : x;
+    layout(pen, true);
 }
 
 void SearchUi::coverImage(int x, int y, const Cover& cover) {
