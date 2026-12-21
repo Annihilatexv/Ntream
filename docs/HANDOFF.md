@@ -164,3 +164,5 @@ NACP 作者字段为 Hahappify（cloud-shop 为小写）。这些线索仅证明
 新增 core/include/ntream/cloud.hpp、core/source/cloud.cpp 与 app/source/cloud_ui.hpp；独立远程网盘页和本地文件页，沿用任务中心。X 显式从 SD:/switch/Ntream/quark-cookie.txt 导入本人账号单行 Cookie（最大8192字节，应用不自动保存或删除文件）；- 清除内存会话。后台请求固定夸克 HTTPS 目录端点，启用 TLS 校验、拒绝重定向、限制响应，连接状态仅在成功解析服务端状态及列表后显示；根目录、子目录、刷新、分页与取消，失败不伪造列表。参考 MIT 源码的目录协议，保留许可证，未测试真实接口；服务拒绝时停止，不降低校验。tests/run_cloud.py 为合成目录、状态码、文件类型、非法会话/ID、取消等回归；Actions 结果另记录。扫码认证仍需核实真实接口，未开启；网盘文件下载、转存、安装、断点续传仍待实现。原有下载与搜索保持不变。真机测试先用自有账号目录与普通文件，不向聊天或仓库提供会话。
 
 首次 Actions #45（cd2ee12）host-tests 全部通过，Switch 编译因 libcurl/multi.h 的 fd_set 未声明失败；cloud.cpp 补齐与现有 HTTP 模块相同的 sys/select.h，重试同版本构建。修复后的实际结果待核对。
+
+修复后的 [main Actions #46](https://github.com/Annihilatexv/Ntream/actions/runs/50753144093) 对代码提交 `a2c5ac46ab5878dd16e90299b349c7d5e799f22d` 的 host-tests 和 build 均 success，NRO 校验及上传成功。产物 Ntream-v0.0.28，artifact ID 17416114495，ZIP 1722350 字节，核验时未过期；未独立下载产物，未安装真机，未验证真实夸克账号。下一步先验证本人账号目录，核实扫码授权流程及远程文件下载授权，保持 TLS 与凭据隔离；安装仍待开发。
