@@ -11,6 +11,8 @@
 #include <algorithm>
 #include <string_view>
 #include <chrono>
+#include <array>
+#include <vector>
 #include <memory>
 
 namespace ntream {
@@ -196,7 +198,9 @@ bool completeRange(CURL* curl, CURLcode result, const RangePart& part) {
 }
 
 struct RangeSpeeds {
-    double first = 0, second = 0, total = 0;
+    std::array<double, 4> parts{};
+    double total = 0;
+    int lanes = 0;
 };
 
 bool downloadRanges(CURL* base, const std::string& session, Writer& writer, std::uint64_t bytes, RangeSpeeds& speeds) {
@@ -221,56 +225,70 @@ bool downloadRanges(CURL* base, const std::string& session, Writer& writer, std:
     if (!completeRange(probeCurl.get(), probeResult, probe) || probe.etag.empty()) return false;
     probeCurl.reset();
 
-    const auto split = bytes / 2;
-    RangePart parts[] = {
-        {writer, 0, split - 1, bytes, false, 0, false, {}, probe.etag},
-        {writer, split, bytes - 1, bytes, false, 0, false, {}, probe.etag}
+    auto attempt = [&](int lanes) {
+        writer.written = 0;
+        writer.progress.received.store(0);
+        speeds = {};
+        std::vector<RangePart> parts;
+        std::vector<Easy> handles;
+        parts.reserve(lanes);
+        handles.reserve(lanes);
+        for (int i = 0; i < lanes; ++i) {
+            const auto first = bytes * i / lanes;
+            const auto last = bytes * (i + 1) / lanes - 1;
+            parts.push_back({writer, first, last, bytes, false, 0, false, {}, probe.etag});
+            handles.emplace_back(curl_easy_duphandle(base), &curl_easy_cleanup);
+            if (!copyCookies(handles.back().get())) return false;
+        }
+        using Multi = std::unique_ptr<CURLM, decltype(&curl_multi_cleanup)>;
+        Multi multi(curl_multi_init(), &curl_multi_cleanup);
+        if (!multi) return false;
+        int added = 0;
+        for (int i = 0; i < lanes; ++i) {
+            if (!configureRange(handles[i].get(), parts[i], parts[i].range()) ||
+                curl_multi_add_handle(multi.get(), handles[i].get()) != CURLM_OK) break;
+            ++added;
+        }
+        const auto started = std::chrono::steady_clock::now();
+        std::array<bool, 4> complete{};
+        if (added == lanes) {
+            int running = 0;
+            CURLMcode result = CURLM_OK;
+            bool failed = false;
+            do {
+                result = curl_multi_perform(multi.get(), &running);
+                if (result != CURLM_OK) break;
+                int pending = 0;
+                while (const auto* message = curl_multi_info_read(multi.get(), &pending)) {
+                    if (message->msg != CURLMSG_DONE) continue;
+                    for (int i = 0; i < lanes; ++i) {
+                        if (message->easy_handle != handles[i].get()) continue;
+                        complete[i] = completeRange(handles[i].get(), message->data.result, parts[i]);
+                        failed |= !complete[i];
+                        break;
+                    }
+                }
+                if (running && !failed)
+                    result = curl_multi_wait(multi.get(), nullptr, 0, 100, nullptr);
+            } while (running && !failed && result == CURLM_OK && !writer.progress.cancel.load());
+        }
+        for (int i = 0; i < added; ++i)
+            curl_multi_remove_handle(multi.get(), handles[i].get());
+        for (int i = 0; i < lanes; ++i) {
+            if (!complete[i]) return false;
+            double seconds = 0;
+            curl_easy_getinfo(handles[i].get(), CURLINFO_TOTAL_TIME, &seconds);
+            speeds.parts[i] = seconds > 0 ? parts[i].written / seconds : 0;
+        }
+        const double elapsed = std::chrono::duration<double>(
+            std::chrono::steady_clock::now() - started).count();
+        speeds.total = elapsed > 0 ? bytes / elapsed : 0;
+        speeds.lanes = lanes;
+        return true;
     };
-    Easy first(curl_easy_duphandle(base), &curl_easy_cleanup);
-    Easy second(curl_easy_duphandle(base), &curl_easy_cleanup);
-    if (!copyCookies(first.get()) || !copyCookies(second.get())) return false;
-    CURL* handles[] = {first.get(), second.get()};
-    using Multi = std::unique_ptr<CURLM, decltype(&curl_multi_cleanup)>;
-    Multi multi(curl_multi_init(), &curl_multi_cleanup);
-    if (!multi) return false;
-    int added = 0;
-    for (int i = 0; i < 2; ++i) {
-        if (!configureRange(handles[i], parts[i], parts[i].range()) ||
-            curl_multi_add_handle(multi.get(), handles[i]) != CURLM_OK) break;
-        ++added;
-    }
-    const auto started = std::chrono::steady_clock::now();
-    bool complete[] = {false, false};
-    if (added == 2) {
-        int running = 0;
-        CURLMcode result = CURLM_OK;
-        bool failed = false;
-        do {
-            result = curl_multi_perform(multi.get(), &running);
-            if (result != CURLM_OK) break;
-            int pending = 0;
-            while (const auto* message = curl_multi_info_read(multi.get(), &pending)) {
-                if (message->msg != CURLMSG_DONE) continue;
-                const int i = message->easy_handle == handles[0] ? 0 : 1;
-                complete[i] = completeRange(handles[i], message->data.result, parts[i]);
-                failed |= !complete[i];
-            }
-            if (running && !failed)
-                result = curl_multi_wait(multi.get(), nullptr, 0, 100, nullptr);
-        } while (running && !failed && result == CURLM_OK && !writer.progress.cancel.load());
-    }
-    for (int i = 0; i < added; ++i)
-        curl_multi_remove_handle(multi.get(), handles[i]);
-    if (!complete[0] || !complete[1]) return false;
-    double seconds[2]{};
-    for (int i = 0; i < 2; ++i)
-        curl_easy_getinfo(handles[i], CURLINFO_TOTAL_TIME, &seconds[i]);
-    const double elapsed = std::chrono::duration<double>(
-        std::chrono::steady_clock::now() - started).count();
-    speeds.first = seconds[0] > 0 ? parts[0].written / seconds[0] : 0;
-    speeds.second = seconds[1] > 0 ? parts[1].written / seconds[1] : 0;
-    speeds.total = elapsed > 0 ? bytes / elapsed : 0;
-    return true;
+    if (attempt(4)) return true;
+    if (writer.ioFailed || writer.progress.cancel.load()) return false;
+    return attempt(2);
 }
 
 bool absent(const std::string& path) {
@@ -349,7 +367,7 @@ static DownloadResult transferFile(const std::string& url,const std::string& dir
         const auto host = std::string_view(url).substr(8, hostEnd - 8);
         const auto isQuark = host == "quark.cn" ||
             (host.size() > 9 && host.substr(host.size() - 9) == ".quark.cn");
-        option(CURLOPT_USERAGENT,session && isQuark ? kQuarkDriveUserAgent : "Ntream/0.0.41");
+        option(CURLOPT_USERAGENT,session && isQuark ? kQuarkDriveUserAgent : "Ntream/0.0.42");
         option(CURLOPT_HEADERFUNCTION,&recordResponse);
         option(CURLOPT_HEADERDATA,&writer);
         option(CURLOPT_WRITEFUNCTION,&receive);
@@ -365,7 +383,7 @@ static DownloadResult transferFile(const std::string& url,const std::string& dir
             code = CURLE_OK;
             status = 200;
         } else if (!writer.ioFailed && !progress.cancel.load()) {
-            if (writer.written && lseek(fd, 0, SEEK_SET) != 0) {
+            if (tryRange && lseek(fd, 0, SEEK_SET) != 0) {
                 writer.ioFailed = true;
             } else {
                 writer.written = 0;
@@ -398,9 +416,13 @@ static DownloadResult transferFile(const std::string& url,const std::string& dir
 #ifdef NTREAM_SWITCH
     if (session && !progress.cancel.load() && (error.empty() || tryRange)) {
         if (auto* log = std::fopen("sdmc:/switch/Ntream/download-speed.log", "w")) {
-            std::fprintf(log, "Ntream 0.0.41\nMode: %s\nCompleted: %d\nRange 1 B/s: %.0f\nRange 2 B/s: %.0f\nTotal B/s: %.0f\n",
-                ranged ? "two ranges" : tryRange ? "single fallback" : "single",
-                error.empty() ? 1 : 0, speeds.first, speeds.second, speeds.total);
+            std::fprintf(log, "Ntream 0.0.42\nMode: %s\nCompleted: %d\nRanges: %d\n",
+                ranged ? (speeds.lanes == 4 ? "four ranges" : "two ranges") :
+                    tryRange ? "single fallback" : "single",
+                error.empty() ? 1 : 0, speeds.lanes);
+            for (int i = 0; i < speeds.lanes; ++i)
+                std::fprintf(log, "Range %d B/s: %.0f\n", i + 1, speeds.parts[i]);
+            std::fprintf(log, "Total B/s: %.0f\n", speeds.total);
             std::fclose(log);
         }
     }
@@ -414,7 +436,7 @@ static DownloadResult transferFile(const std::string& url,const std::string& dir
 #ifdef NTREAM_SWITCH
             // Keep only the latest failed transfer. Never write request headers or URLs.
             if (auto* log = std::fopen("sdmc:/switch/Ntream/download-diagnostic.log", "w")) {
-                std::fprintf(log, "Ntream 0.0.41%s\nResponse statuses:", summary.c_str());
+                std::fprintf(log, "Ntream 0.0.42%s\nResponse statuses:", summary.c_str());
                 for (std::size_t i = 0; i < writer.responseCount; ++i)
                     std::fprintf(log, " %ld", writer.responses[i]);
                 std::fprintf(log, "\nExpected bytes: %llu\nWritten bytes: %llu\n",

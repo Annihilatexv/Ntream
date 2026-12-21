@@ -16,14 +16,17 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if self.path == '/requires-referer' and self.headers.get('Referer') != 'https://pan.quark.cn/':
             self.send_error(403)
             return
-        if self.path in ('/range', '/range-ignored', '/range-invalid'):
+        if self.path in ('/range', '/range-ignored', '/range-invalid', '/range-two'):
             data = b'0123456789abcdef' * 65536
             value = self.headers.get('Range')
-            if self.path == '/range' and not value:
+            if self.path in ('/range', '/range-two') and not value:
                 self.send_error(400)
                 return
             if value and self.path != '/range-ignored':
                 start, end = map(int, value.removeprefix('bytes=').split('-'))
+                if self.path == '/range-two' and 1 < end - start + 1 < len(data) // 2:
+                    self.send_error(416)
+                    return
                 self.send_response(206)
                 declared_end = end + int(self.path == '/range-invalid' and end != 0)
                 self.send_header('Content-Range', f'bytes {start}-{declared_end}/{len(data)}')
