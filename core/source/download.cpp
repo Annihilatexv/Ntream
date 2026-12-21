@@ -9,6 +9,7 @@
 #include <cstdio>
 #include <limits>
 #include <algorithm>
+#include <string_view>
 
 namespace ntream {
 bool validDownloadName(const std::string& name) {
@@ -57,8 +58,26 @@ struct Writer {
     DownloadProgress& progress;
     std::uint64_t limit;
     std::uint64_t written = 0;
+    long responses[12]{};
+    std::size_t responseCount = 0;
     bool tooLarge = false, ioFailed = false, expectedKnown = false;
 };
+size_t recordResponse(char* data, size_t size, size_t count, void* opaque) {
+    auto& writer = *static_cast<Writer*>(opaque);
+    const auto bytes = size * count;
+    if (bytes < 12 || writer.responseCount == 12) return bytes;
+    const std::string_view line(data, bytes);
+    if (line.substr(0, 5) != "HTTP/") return bytes;
+    const auto space = line.find(' ');
+    if (space == line.npos || bytes - space < 5) return bytes;
+    long status = 0;
+    for (std::size_t i = space + 1; i <= space + 3; ++i) {
+        if (line[i] < '0' || line[i] > '9') return bytes;
+        status = status * 10 + line[i] - '0';
+    }
+    writer.responses[writer.responseCount++] = status;
+    return bytes;
+}
 size_t receive(char* data, size_t size, size_t count, void* opaque) {
     auto& w = *static_cast<Writer*>(opaque);
     if (w.progress.cancel.load(std::memory_order_relaxed)) return 0;
@@ -109,6 +128,7 @@ static DownloadResult transferFile(const std::string& url,const std::string& dir
     CURL* curl = curl_easy_init();
     CURLcode code = CURLE_FAILED_INIT;
     long status = 0;
+    long redirects = 0;
     if (curl) {
         CURLcode setup = CURLE_OK;
         auto option = [&](CURLoption key, auto value) {
@@ -145,7 +165,9 @@ static DownloadResult transferFile(const std::string& url,const std::string& dir
         option(CURLOPT_LOW_SPEED_LIMIT,1L);
         option(CURLOPT_LOW_SPEED_TIME,45L);
         option(CURLOPT_MAXFILESIZE_LARGE,static_cast<curl_off_t>(limit));
-        option(CURLOPT_USERAGENT,"Ntream/0.0.35");
+        option(CURLOPT_USERAGENT,"Ntream/0.0.36");
+        option(CURLOPT_HEADERFUNCTION,&recordResponse);
+        option(CURLOPT_HEADERDATA,&writer);
         option(CURLOPT_WRITEFUNCTION,&receive);
         option(CURLOPT_WRITEDATA,&writer);
         option(CURLOPT_NOPROGRESS,0L);
@@ -154,6 +176,7 @@ static DownloadResult transferFile(const std::string& url,const std::string& dir
         if (!caFile.empty()) option(CURLOPT_CAINFO,caFile.c_str());
         code = setup == CURLE_OK ? curl_easy_perform(curl) : setup;
         curl_easy_getinfo(curl,CURLINFO_RESPONSE_CODE,&status);
+        curl_easy_getinfo(curl,CURLINFO_REDIRECT_COUNT,&redirects);
         curl_easy_cleanup(curl);
     }
     if (close(fd) != 0) writer.ioFailed = true;
@@ -168,7 +191,28 @@ static DownloadResult transferFile(const std::string& url,const std::string& dir
     else if (session && writer.written!=expected) error = "Downloaded size differs from cloud file";
     else if (progress.total.load() && progress.total.load() != writer.written) error = "Incomplete response";
     else if (!absent(target) || std::rename(partial.c_str(),target.c_str()) != 0) error = "Cannot publish file";
-    if (!error.empty()) { std::remove(partial.c_str()); return {error}; }
+    if (!error.empty()) {
+        std::remove(partial.c_str());
+        if (session && !progress.cancel.load()) {
+            const auto summary = " | transfer HTTP " + std::to_string(status) +
+                " | redirects " + std::to_string(redirects) +
+                " | curl " + std::to_string(static_cast<int>(code));
+#ifdef __SWITCH__
+            // Keep only the latest failed transfer. Never write request headers or URLs.
+            if (auto* log = std::fopen("sdmc:/switch/Ntream/download-diagnostic.log", "w")) {
+                std::fprintf(log, "Ntream 0.0.36%s\nResponse statuses:", summary.c_str());
+                for (std::size_t i = 0; i < writer.responseCount; ++i)
+                    std::fprintf(log, " %ld", writer.responses[i]);
+                std::fprintf(log, "\nExpected bytes: %llu\nWritten bytes: %llu\n",
+                    static_cast<unsigned long long>(expected),
+                    static_cast<unsigned long long>(writer.written));
+                std::fclose(log);
+            }
+#endif
+            error += summary;
+        }
+        return {error};
+    }
     progress.total.store(writer.written);
     return {};
 }
