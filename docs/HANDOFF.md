@@ -196,3 +196,5 @@ NACP 作者字段为 Hahappify（cloud-shop 为小写）。这些线索仅证明
 用户反馈 A 直接下载过于简陋、实际下载提示 Download authorization HTTP 400。说明失败发生于文件授权 POST 阶段，未确认根因。比对 pinned Piz 参考源码，现有 endpoint、fids JSON 与参考相同；参考另有 Origin/Referer/Accept-Language/Accept 和不同 UA、Cookie 域提升。补齐正常请求上下文头、允许保留真实 drive.quark.cn Cookie 原始域/路径，保留 Ntream UA、TLS、禁止授权请求重定向、不复制上游扩大 Cookie 域行为。非 200 安全诊断仅 HTTP、数字 status/code、响应分类，不显示原始 body/message/URL；测试覆盖恶意域与诊断脱敏。尚未使用真实账户验证 400 是否修复。
 
 原生文件/目录操作菜单，A 或触屏名称打开，A 确认、B 返回，支持下载、属性、勾选/取消、批量下载、清除选择、打开文件夹；顶部进入批量菜单，不直接执行。未核实远程修改接口不启用。模态输入隔离避免触屏穿透或切页。保留 SD:/downloads、登录及任务中心。后续请用户用有权访问的普通小文件复测；若失败，提供界面显示 HTTP/status/code（不要提供 Cookie 或 URL），确认具体服务拒绝原因再修改。构建结果另记。
+
+最终 [Actions #56](https://github.com/Annihilatexv/Ntream/actions/runs/50760109617) 对代码提交 `1dfb5e8bd581c95fca942e8d446296e6156e13bd` 的 host-tests、Switch build、NRO 校验及上传均 success。产物 Ntream-v0.0.32，artifact ID 17420660616，ZIP 1766142 字节，核验时未过期。新增授权数字诊断及域名校验的合成测试通过。未独立下载 ZIP；菜单真机交互及真实账号 HTTP 400 是否消失均待验证。

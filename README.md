@@ -2,7 +2,7 @@
 
 面向 Nintendo Switch 1 的纯本地聚合搜索、夸克网盘与下载客户端。
 
-**开发状态：v0.0.32 增加原生文件操作菜单及下载授权 HTTP 400 兼容性修复；实际下载待真机复测。**
+**开发状态：v0.0.32 增加原生文件操作菜单及下载授权 HTTP 400 兼容性修复；[Actions #56](https://github.com/Annihilatexv/Ntream/actions/runs/50760109617) 主机测试及 Switch 构建通过，菜单和实际下载待真机复测。**
 
 其他 Agent 接手请先阅读 [开发交接与当前进度](docs/HANDOFF.md)。
 
