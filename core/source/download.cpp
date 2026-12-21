@@ -10,6 +10,8 @@
 #include <limits>
 #include <algorithm>
 #include <string_view>
+#include <chrono>
+#include <memory>
 
 namespace ntream {
 bool validDownloadName(const std::string& name) {
@@ -104,6 +106,173 @@ int transferProgress(void* opaque, curl_off_t total, curl_off_t, curl_off_t, cur
     }
     return w.progress.cancel.load(std::memory_order_relaxed) ? 1 : 0;
 }
+struct RangePart {
+    Writer& writer;
+    std::uint64_t first, last, total;
+    bool probe;
+    std::uint64_t written = 0;
+    bool contentRange = false;
+    std::string etag;
+    std::string expectedEtag;
+    std::string range() const {
+        return std::to_string(first) + "-" + std::to_string(last);
+    }
+};
+
+size_t rangeHeader(char* data, size_t size, size_t count, void* opaque) {
+    const auto bytes = size * count;
+    auto& part = *static_cast<RangePart*>(opaque);
+    try {
+        std::string_view line(data, bytes);
+        if (line.substr(0, 5) == "HTTP/") {
+            part.contentRange = false;
+            part.etag.clear();
+            return bytes;
+        }
+        const auto colon = line.find(':');
+        if (colon == line.npos || colon > 16) return bytes;
+        std::string key(line.substr(0, colon));
+        for (auto& ch : key) if (ch >= 'A' && ch <= 'Z') ch += 'a' - 'A';
+        auto value = line.substr(colon + 1);
+        const auto start = value.find_first_not_of(" \t\r\n");
+        if (start == value.npos) return bytes;
+        value = value.substr(start, value.find_last_not_of(" \t\r\n") - start + 1);
+        if (key == "content-range")
+            part.contentRange = value == "bytes " + part.range() + "/" + std::to_string(part.total);
+        if (key == "etag" && value.size() >= 2 && value.size() <= 256 &&
+            value.front() == '"' && value.back() == '"' &&
+            value.find_first_of("\r\n") == value.npos)
+            part.etag.assign(value);
+        return bytes;
+    } catch (...) {
+        return 0;
+    }
+}
+
+size_t rangeBody(char* data, size_t size, size_t count, void* opaque) {
+    auto& part = *static_cast<RangePart*>(opaque);
+    auto& writer = part.writer;
+    const auto bytes = size * count;
+    if (writer.progress.cancel.load() || !part.contentRange ||
+        (!part.probe && part.etag != part.expectedEtag) ||
+        bytes > part.last - part.first + 1 - part.written) return 0;
+    if (!part.probe) {
+        const auto offset = static_cast<off_t>(part.first + part.written);
+        if (lseek(writer.fd, offset, SEEK_SET) != offset) {
+            writer.ioFailed = true;
+            return 0;
+        }
+        std::size_t done = 0;
+        while (done < bytes) {
+            if (writer.progress.cancel.load()) return 0;
+            const auto n = write(writer.fd, data + done, bytes - done);
+            if (n < 0 && errno == EINTR) continue;
+            if (n <= 0) {
+                writer.ioFailed = true;
+                return 0;
+            }
+            done += static_cast<std::size_t>(n);
+            writer.written += static_cast<std::uint64_t>(n);
+            writer.progress.received.store(writer.written, std::memory_order_relaxed);
+        }
+    }
+    part.written += bytes;
+    return bytes;
+}
+
+bool configureRange(CURL* curl, RangePart& part, const std::string& range) {
+    return curl_easy_setopt(curl, CURLOPT_RANGE, range.c_str()) == CURLE_OK &&
+        curl_easy_setopt(curl, CURLOPT_HEADERFUNCTION, &rangeHeader) == CURLE_OK &&
+        curl_easy_setopt(curl, CURLOPT_HEADERDATA, &part) == CURLE_OK &&
+        curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, &rangeBody) == CURLE_OK &&
+        curl_easy_setopt(curl, CURLOPT_WRITEDATA, &part) == CURLE_OK;
+}
+
+bool completeRange(CURL* curl, CURLcode result, const RangePart& part) {
+    long status = 0;
+    curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &status);
+    return result == CURLE_OK && status == 206 && part.contentRange &&
+        part.written == part.last - part.first + 1;
+}
+
+struct RangeSpeeds {
+    double first = 0, second = 0, total = 0;
+};
+
+bool downloadRanges(CURL* base, const std::string& session, Writer& writer, std::uint64_t bytes, RangeSpeeds& speeds) {
+    // Duplicate the configured HTTPS handle so both requests inherit its URL and TLS rules.
+    using Easy = std::unique_ptr<CURL, decltype(&curl_easy_cleanup)>;
+    Easy probeCurl(curl_easy_duphandle(base), &curl_easy_cleanup);
+    auto copyCookies = [&](CURL* curl) {
+        if (!curl) return false;
+        std::size_t start = 0;
+        while (start < session.size()) {
+            const auto end = session.find('\n', start);
+            const auto line = session.substr(start, end - start);
+            if (curl_easy_setopt(curl, CURLOPT_COOKIELIST, line.c_str()) != CURLE_OK) return false;
+            start = end + 1;
+        }
+        return true;
+    };
+    RangePart probe{writer, 0, 0, bytes, true, 0, false, {}, {}};
+    if (!copyCookies(probeCurl.get()) || !configureRange(probeCurl.get(), probe, "0-0") ||
+        curl_easy_setopt(probeCurl.get(), CURLOPT_TIMEOUT, 20L) != CURLE_OK) return false;
+    const auto probeResult = curl_easy_perform(probeCurl.get());
+    if (!completeRange(probeCurl.get(), probeResult, probe) || probe.etag.empty()) return false;
+    probeCurl.reset();
+
+    const auto split = bytes / 2;
+    RangePart parts[] = {
+        {writer, 0, split - 1, bytes, false, 0, false, {}, probe.etag},
+        {writer, split, bytes - 1, bytes, false, 0, false, {}, probe.etag}
+    };
+    Easy first(curl_easy_duphandle(base), &curl_easy_cleanup);
+    Easy second(curl_easy_duphandle(base), &curl_easy_cleanup);
+    if (!copyCookies(first.get()) || !copyCookies(second.get())) return false;
+    CURL* handles[] = {first.get(), second.get()};
+    using Multi = std::unique_ptr<CURLM, decltype(&curl_multi_cleanup)>;
+    Multi multi(curl_multi_init(), &curl_multi_cleanup);
+    if (!multi) return false;
+    int added = 0;
+    for (int i = 0; i < 2; ++i) {
+        if (!configureRange(handles[i], parts[i], parts[i].range()) ||
+            curl_multi_add_handle(multi.get(), handles[i]) != CURLM_OK) break;
+        ++added;
+    }
+    const auto started = std::chrono::steady_clock::now();
+    bool complete[] = {false, false};
+    if (added == 2) {
+        int running = 0;
+        CURLMcode result = CURLM_OK;
+        bool failed = false;
+        do {
+            result = curl_multi_perform(multi.get(), &running);
+            if (result != CURLM_OK) break;
+            int pending = 0;
+            while (const auto* message = curl_multi_info_read(multi.get(), &pending)) {
+                if (message->msg != CURLMSG_DONE) continue;
+                const int i = message->easy_handle == handles[0] ? 0 : 1;
+                complete[i] = completeRange(handles[i], message->data.result, parts[i]);
+                failed |= !complete[i];
+            }
+            if (running && !failed)
+                result = curl_multi_wait(multi.get(), nullptr, 0, 100, nullptr);
+        } while (running && !failed && result == CURLM_OK && !writer.progress.cancel.load());
+    }
+    for (int i = 0; i < added; ++i)
+        curl_multi_remove_handle(multi.get(), handles[i]);
+    if (!complete[0] || !complete[1]) return false;
+    double seconds[2]{};
+    for (int i = 0; i < 2; ++i)
+        curl_easy_getinfo(handles[i], CURLINFO_TOTAL_TIME, &seconds[i]);
+    const double elapsed = std::chrono::duration<double>(
+        std::chrono::steady_clock::now() - started).count();
+    speeds.first = seconds[0] > 0 ? parts[0].written / seconds[0] : 0;
+    speeds.second = seconds[1] > 0 ? parts[1].written / seconds[1] : 0;
+    speeds.total = elapsed > 0 ? bytes / elapsed : 0;
+    return true;
+}
+
 bool absent(const std::string& path) {
     struct stat s{};
     return stat(path.c_str(),&s) != 0 && errno == ENOENT;
@@ -129,6 +298,10 @@ static DownloadResult transferFile(const std::string& url,const std::string& dir
     CURLcode code = CURLE_FAILED_INIT;
     long status = 0;
     long redirects = 0;
+    RangeSpeeds speeds;
+    bool ranged = false;
+    const bool tryRange = session && expected >= 1024 * 1024 &&
+        expected <= static_cast<std::uint64_t>(std::numeric_limits<off_t>::max());
     if (curl) {
         CURLcode setup = CURLE_OK;
         auto option = [&](CURLoption key, auto value) {
@@ -176,7 +349,7 @@ static DownloadResult transferFile(const std::string& url,const std::string& dir
         const auto host = std::string_view(url).substr(8, hostEnd - 8);
         const auto isQuark = host == "quark.cn" ||
             (host.size() > 9 && host.substr(host.size() - 9) == ".quark.cn");
-        option(CURLOPT_USERAGENT,session && isQuark ? kQuarkDriveUserAgent : "Ntream/0.0.40");
+        option(CURLOPT_USERAGENT,session && isQuark ? kQuarkDriveUserAgent : "Ntream/0.0.41");
         option(CURLOPT_HEADERFUNCTION,&recordResponse);
         option(CURLOPT_HEADERDATA,&writer);
         option(CURLOPT_WRITEFUNCTION,&receive);
@@ -185,8 +358,25 @@ static DownloadResult transferFile(const std::string& url,const std::string& dir
         option(CURLOPT_XFERINFOFUNCTION,&transferProgress);
         option(CURLOPT_XFERINFODATA,&writer);
         if (!caFile.empty()) option(CURLOPT_CAINFO,caFile.c_str());
-        code = setup == CURLE_OK ? curl_easy_perform(curl) : setup;
-        curl_easy_getinfo(curl,CURLINFO_RESPONSE_CODE,&status);
+        if (setup == CURLE_OK && tryRange)
+            ranged = downloadRanges(curl, *session, writer, expected, speeds);
+        if (ranged) {
+            // The common completion checks require a successful full file.
+            code = CURLE_OK;
+            status = 200;
+        } else if (!writer.ioFailed && !progress.cancel.load()) {
+            if (writer.written && lseek(fd, 0, SEEK_SET) != 0) {
+                writer.ioFailed = true;
+            } else {
+                writer.written = 0;
+                progress.received.store(0);
+                code = setup == CURLE_OK ? curl_easy_perform(curl) : setup;
+                curl_easy_getinfo(curl,CURLINFO_RESPONSE_CODE,&status);
+                double seconds = 0;
+                curl_easy_getinfo(curl,CURLINFO_TOTAL_TIME,&seconds);
+                speeds.total = seconds > 0 ? writer.written / seconds : 0;
+            }
+        }
         curl_easy_getinfo(curl,CURLINFO_REDIRECT_COUNT,&redirects);
         curl_easy_cleanup(curl);
     }
@@ -202,6 +392,19 @@ static DownloadResult transferFile(const std::string& url,const std::string& dir
     else if (session && writer.written!=expected) error = "Downloaded size differs from cloud file";
     else if (progress.total.load() && progress.total.load() != writer.written) error = "Incomplete response";
     else if (!absent(target) || std::rename(partial.c_str(),target.c_str()) != 0) error = "Cannot publish file";
+#ifndef NTREAM_SWITCH
+    (void)speeds;
+#endif
+#ifdef NTREAM_SWITCH
+    if (session && !progress.cancel.load() && (error.empty() || tryRange)) {
+        if (auto* log = std::fopen("sdmc:/switch/Ntream/download-speed.log", "w")) {
+            std::fprintf(log, "Ntream 0.0.41\nMode: %s\nCompleted: %d\nRange 1 B/s: %.0f\nRange 2 B/s: %.0f\nTotal B/s: %.0f\n",
+                ranged ? "two ranges" : tryRange ? "single fallback" : "single",
+                error.empty() ? 1 : 0, speeds.first, speeds.second, speeds.total);
+            std::fclose(log);
+        }
+    }
+#endif
     if (!error.empty()) {
         std::remove(partial.c_str());
         if (session && !progress.cancel.load()) {
@@ -211,7 +414,7 @@ static DownloadResult transferFile(const std::string& url,const std::string& dir
 #ifdef NTREAM_SWITCH
             // Keep only the latest failed transfer. Never write request headers or URLs.
             if (auto* log = std::fopen("sdmc:/switch/Ntream/download-diagnostic.log", "w")) {
-                std::fprintf(log, "Ntream 0.0.40%s\nResponse statuses:", summary.c_str());
+                std::fprintf(log, "Ntream 0.0.41%s\nResponse statuses:", summary.c_str());
                 for (std::size_t i = 0; i < writer.responseCount; ++i)
                     std::fprintf(log, " %ld", writer.responses[i]);
                 std::fprintf(log, "\nExpected bytes: %llu\nWritten bytes: %llu\n",

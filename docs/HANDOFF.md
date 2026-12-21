@@ -236,3 +236,7 @@ FTP 确认 v0.0.36 未生成日志，真机 NRO 含版本号但缺少日志路�
 ## v0.0.40 夸克文件传输请求对照
 
 用户报告 v0.0.39 的 462 MB 文件稳定低于 100 kB/s。参考 Piz-liu/switch-cloud-quark，将已授权夸克传输初始请求的 User-Agent 与取址一致，仅限原始下载地址属于 quark.cn。普通直链和非夸克域初始地址沿用 Ntream UA。继续使用 libcurl 原始 Cookie 作用域。吞吐变化待 Switch 对照验证。
+
+## v0.0.41 双路 Range 下载
+
+已授权、至少 1 MiB 的夸克文件先请求一个字节，验证 206、完整 Content-Range 和强 ETag。通过后用两个 libcurl 请求在同一任务中写入各自区间，仅在两个区间完整且 ETag 一致时发布。Range 不可用或区间响应不符时，从头使用单连接。取消和 SD 错误沿用清理。真机的 download-diagnostic.log 记录传输模式、各路及总平均字节每秒，不记录链接、ETag 或会话。性能待用户使用 462 MB 原文件验收。

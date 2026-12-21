@@ -69,6 +69,16 @@ int main(int argc, char** argv) {
           !exists("downgrade.bin"),"reject HTTP redirect");
     check(!ntream::downloadAuthorizedHttps(base,dir,"unsafe.bin",transfer,"fixture=demo",contents.size(),ca).ok()&&
           !exists("unsafe.bin"),"reject unscoped credentials");
+    std::string rangeFixture;
+    for (int i = 0; i < 65536; ++i) rangeFixture += "0123456789abcdef";
+    for (const std::string endpoint : {"range", "range-ignored", "range-invalid"}) {
+        const auto name = endpoint + ".bin";
+        check(ntream::downloadAuthorizedHttps(base+endpoint,dir,name,transfer,scoped,rangeFixture.size(),ca).ok(),
+              "range transfer or safe fallback");
+        std::ifstream file(dir+"/"+name,std::ios::binary);
+        const std::string payload((std::istreambuf_iterator<char>(file)),{});
+        check(payload == rangeFixture && !exists(name+".ntream.part"), "range payload and cleanup");
+    }
     transfer.cancel.store(true);
     check(!ntream::downloadHttps(base,dir,"cancelled.bin",transfer,ca).ok() &&
           !exists("cancelled.bin") && !exists("cancelled.bin.ntream.part"),"download cancellation");

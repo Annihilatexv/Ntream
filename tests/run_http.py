@@ -16,6 +16,28 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if self.path == '/requires-referer' and self.headers.get('Referer') != 'https://pan.quark.cn/':
             self.send_error(403)
             return
+        if self.path in ('/range', '/range-ignored', '/range-invalid'):
+            data = b'0123456789abcdef' * 65536
+            value = self.headers.get('Range')
+            if self.path == '/range' and not value:
+                self.send_error(400)
+                return
+            if value and self.path != '/range-ignored':
+                start, end = map(int, value.removeprefix('bytes=').split('-'))
+                self.send_response(206)
+                declared_end = end + int(self.path == '/range-invalid' and end != 0)
+                self.send_header('Content-Range', f'bytes {start}-{declared_end}/{len(data)}')
+                self.send_header('ETag', '"fixture-v1"')
+                data = data[start:end + 1]
+            else:
+                self.send_response(200)
+            self.send_header('Content-Length', str(len(data)))
+            self.end_headers()
+            try:
+                self.wfile.write(data)
+            except (BrokenPipeError, ConnectionResetError, ssl.SSLError):
+                pass
+            return
         code = 302 if self.path in ('/redirect', '/downgrade') else 404 if self.path == '/missing' else 200
         self.send_response(code)
         if code == 302:
@@ -38,7 +60,7 @@ with tempfile.TemporaryDirectory() as temporary:
                     '-I' + str(root / 'core/include'), '-I' + str(root / 'third_party'), str(root / 'core/source/http.cpp'), str(root / 'core/source/download.cpp'), str(root / 'core/source/cloud_auth.cpp'), '-pthread',
                     str(root / 'tests/http_test.cpp'), '-o', str(binary)] +
                    subprocess.check_output(['pkg-config', '--cflags', '--libs', 'libcurl'], text=True).split(), check=True)
-    server = http.server.HTTPServer(('127.0.0.1', 0), Handler)
+    server = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Handler)
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     context.load_cert_chain(cert, key)
     server.socket = context.wrap_socket(server.socket, server_side=True)
