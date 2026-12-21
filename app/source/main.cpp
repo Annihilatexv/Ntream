@@ -1,5 +1,6 @@
 #include <switch.h>
 #include "ui.hpp"
+#include "download_ui.hpp"
 #include <map>
 #include <array>
 #include <chrono>
@@ -22,7 +23,7 @@
 
 namespace {
 using namespace ntream;
-constexpr const char* Version = "0.0.26";
+constexpr const char* Version = "0.0.27";
 std::string readFile(const std::string& path, std::size_t limit) {
     std::ifstream file(path, std::ios::binary);
     if (!file) throw std::runtime_error("Cannot open configuration/resource file");
@@ -220,7 +221,7 @@ int main() {
     if (!ui.initialize()) {
         ui.close();
         consoleInit(nullptr);
-        std::printf("Ntream v0.0.26: graphics/shared font initialization failed. Press + to exit.\n");
+        std::printf("Ntream v0.0.27: graphics/shared font initialization failed. Press + to exit.\n");
         padConfigureInput(1, HidNpadStyleSet_NpadStandard);
         PadState fallbackPad;
         padInitializeDefault(&fallbackPad);
@@ -240,6 +241,7 @@ int main() {
     const Result sockets = socketInitializeDefault();
     const bool networkReady = R_SUCCEEDED(sockets) && initializeHttp();
     const bool romfsReady = R_SUCCEEDED(romfsInit());
+    DownloadCenter downloads(networkReady);
     std::vector<SearchSource> sources;
     std::vector<SourceResult> loaded;
     std::vector<std::unique_ptr<Job>> jobs;
@@ -487,6 +489,27 @@ int main() {
         auto buttons = padGetButtonsDown(&pad);
         HidTouchScreenState touch{};
         const bool touching = hidGetTouchScreenStates(&touch, 1) > 0 && touch.count > 0;
+        const bool newTouch=touching && !touchHeld;
+        const int touchX=newTouch?touch.touches[0].x:0, touchY=newTouch?touch.touches[0].y:0;
+        const bool downloadChanged=downloads.tick();
+        if (!downloads.open() && !detail && !filterOpen && !loginOpen &&
+            ((buttons & HidNpadButton_StickR) || (newTouch && touchX<246 &&
+                ((touchY>=272 && touchY<324) || (touchY>=338 && touchY<390))))) {
+            downloads.show(newTouch && touchY>=338);
+            touchHeld=touching;
+            downloads.draw(ui);
+            svcSleepThread(16000000);
+            continue;
+        }
+        if (downloads.open()) {
+            if (buttons & HidNpadButton_Plus) break;
+            if (buttons || newTouch) downloads.input(buttons,newTouch,touchX,touchY);
+            touchHeld=touching;
+            if (!downloads.open()) dirty=true;
+            else if (buttons || newTouch || downloadChanged) downloads.draw(ui);
+            svcSleepThread(16000000);
+            continue;
+        }
         if(loginOpen) {
             if(touching && !touchHeld) {
                 const int x=touch.touches[0].x,y=touch.touches[0].y;
@@ -893,13 +916,13 @@ int main() {
             ui.rect(0, 0, 246, 720, RGBA8_MAXALPHA(20, 28, 44));
             ui.text(28, 26, "Ntream", 34, white, 210);
             ui.text(30, 72, std::string("v") + Version + " / 游戏发现", 18, muted, 210);
-            const char* labels[] = {"游戏源", "聚合搜索"};
+            const char* labels[] = {"游戏源", "聚合搜索", "我的网盘", "下载任务"};
             const int active = mode == BrowseMode::Search ? 1 : 0;
-            for (int i = 0; i < 2; ++i) {
+            for (int i = 0; i < 4; ++i) {
                 if (active == i) ui.rect(18, 140 + i * 66, 210, 52, RGBA8_MAXALPHA(35, 65, 72));
                 ui.text(36, 150 + i * 66, labels[i], 24, active == i ? accent : muted, 190);
             }
-            ui.text(28, 410, "在线来源", 20, accent, 210);
+            ui.text(28, 410, "按右摇杆：网盘/任务", 18, accent, 210);
             ui.text(28, 606, "+ 退出", 18, muted, 210);
             ui.text(280, 26, detail ? "游戏详情" : labels[active], 32, white, 670);
             ui.text(280, 76, detail ? "左右切换截图  上下滚动  Y 重试" :
@@ -1135,6 +1158,7 @@ int main() {
     if(resourceJob.active) {
         resourceJob.cancel.store(true);threadWaitForExit(&resourceJob.thread);threadClose(&resourceJob.thread);
     }
+    downloads.stop();
     if (romfsReady) romfsExit();
     if (networkReady) shutdownHttp();
     if (R_SUCCEEDED(sockets)) socketExit();

@@ -29,7 +29,7 @@ with tempfile.TemporaryDirectory() as temporary:
                     '-subj', '/CN=localhost', '-addext', 'subjectAltName=DNS:localhost'],
                    check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     subprocess.run(['c++', '-std=c++17', '-Wall', '-Wextra', '-Werror',
-                    '-I' + str(root / 'core/include'), str(root / 'core/source/http.cpp'),
+                    '-I' + str(root / 'core/include'), str(root / 'core/source/http.cpp'), str(root / 'core/source/download.cpp'),
                     str(root / 'tests/http_test.cpp'), '-o', str(binary)] +
                    subprocess.check_output(['pkg-config', '--cflags', '--libs', 'libcurl'], text=True).split(), check=True)
     server = http.server.HTTPServer(('127.0.0.1', 0), Handler)
@@ -41,7 +41,7 @@ with tempfile.TemporaryDirectory() as temporary:
     try:
         environment = os.environ.copy()
         environment['NO_PROXY'] = environment['no_proxy'] = 'localhost,127.0.0.1'
-        subprocess.run([str(binary), f'https://localhost:{server.server_port}/', str(cert)],
+        subprocess.run([str(binary), f'https://localhost:{server.server_port}/', str(cert), str(work)],
                        check=True, env=environment)
     finally:
         server.shutdown()

@@ -22,7 +22,11 @@ LDFLAGS := -specs=$(DEVKITPRO)/libnx/switch.specs $(ARCH) -Wl,--gc-sections -L$(
 .PHONY: all clean
 all: $(TARGET).nro
 
-$(BUILD)/main.o: app/source/main.cpp app/source/ui.hpp app/source/cover.hpp app/source/qr.hpp core/include/ntream/share_link.hpp core/include/ntream/http.hpp core/include/ntream/search.hpp
+$(BUILD)/main.o: app/source/main.cpp app/source/download_ui.hpp core/include/ntream/download.hpp app/source/ui.hpp app/source/cover.hpp app/source/qr.hpp core/include/ntream/share_link.hpp core/include/ntream/http.hpp core/include/ntream/search.hpp
+	mkdir -p $(BUILD)
+	$(CXX) $(CXXFLAGS) -c $< -o $@
+
+$(BUILD)/download.o: core/source/download.cpp core/include/ntream/download.hpp
 	mkdir -p $(BUILD)
 	$(CXX) $(CXXFLAGS) -c $< -o $@
 
@@ -59,11 +63,11 @@ $(BUILD)/qr.o: app/source/qr.cpp app/source/qr.hpp app/source/cover.hpp core/inc
 	mkdir -p $(BUILD)
 	$(CXX) $(CXXFLAGS) -c $< -o $@
 
-$(TARGET).elf: $(BUILD)/qr.o $(BUILD)/share_link.o $(QUIRC_OBJECTS) $(BUILD)/cover.o $(BUILD)/main.o $(BUILD)/http.o $(BUILD)/search.o $(BUILD)/site.o $(BUILD)/ui.o
+$(TARGET).elf: $(BUILD)/download.o $(BUILD)/qr.o $(BUILD)/share_link.o $(QUIRC_OBJECTS) $(BUILD)/cover.o $(BUILD)/main.o $(BUILD)/http.o $(BUILD)/search.o $(BUILD)/site.o $(BUILD)/ui.o
 	$(CXX) $(LDFLAGS) $^ -lcurl -lwebp $(FREETYPE_LIBS) -lz -lm -lnx -o $@
 
 $(TARGET).nacp: Makefile
-	nacptool --create "Ntream" "Ntream contributors" "0.0.26" $@
+	nacptool --create "Ntream" "Ntream contributors" "0.0.27" $@
 
 $(TARGET).nro: $(TARGET).elf $(TARGET).nacp $(wildcard resources/*)
 	elf2nro $(TARGET).elf $@ --nacp=$(TARGET).nacp --romfsdir=resources

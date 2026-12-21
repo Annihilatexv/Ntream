@@ -1,7 +1,11 @@
 #include <ntream/http.hpp>
+#include <ntream/download.hpp>
+#include <fstream>
+#include <sys/stat.h>
+#include <iterator>
 #include <iostream>
 int main(int argc, char** argv) {
-    if (argc != 3 || !ntream::initializeHttp()) return 2;
+    if (argc != 4 || !ntream::initializeHttp()) return 2;
     int failures = 0;
     auto check = [&](bool value, const char* name) {
         std::cout << (value ? "PASS " : "FAIL ") << name << '\n';
@@ -27,6 +31,30 @@ int main(int argc, char** argv) {
     std::atomic<bool> cancel{true};
     const auto cancelled = ntream::httpsGet(base, ca, 1024, true, &cancel);
     check(!cancelled.ok() && cancelled.error == "Request cancelled", "cancelled image request");
+    const std::string dir=argv[3];
+    ntream::DownloadProgress transfer;
+    auto exists=[&](const std::string& name){struct stat s{};return stat((dir+"/"+name).c_str(),&s)==0;};
+    check(!ntream::validDownloadName("../escape") && !ntream::validDownloadName("x.ntream.part") &&
+          !ntream::validDownloadName("bad/name") && ntream::validDownloadName("sample.bin"),"safe filename");
+    check(!ntream::validDownloadUrl("https://user:password@localhost/") &&
+          !ntream::validDownloadUrl("http://localhost/"),"reject invalid download URLs");
+    check(ntream::downloadHttps(base,dir,"sample.bin",transfer,ca).ok(),"stream HTTPS download");
+    std::ifstream downloaded(dir+"/sample.bin",std::ios::binary);
+    const std::string contents((std::istreambuf_iterator<char>(downloaded)),{});
+    check(contents=="Ntream fixture" && transfer.received.load()==contents.size() &&
+          !exists("sample.bin.ntream.part"),"complete file and byte progress");
+    check(!ntream::downloadHttps(base,dir,"sample.bin",transfer,ca).ok(),"never overwrite file");
+    check(!ntream::downloadHttps(base+"redirect",dir,"redirect.bin",transfer,ca).ok() &&
+          !exists("redirect.bin") && !exists("redirect.bin.ntream.part"),"no download redirect");
+    check(!ntream::downloadHttps(base+"missing",dir,"missing.bin",transfer,ca).ok() &&
+          !exists("missing.bin") && !exists("missing.bin.ntream.part"),"HTTP error cleanup");
+    check(!ntream::downloadHttps(base,dir,"limited.bin",transfer,ca,4).ok() &&
+          !exists("limited.bin") && !exists("limited.bin.ntream.part"),"download byte cap");
+    check(!ntream::downloadHttps(base,dir,"untrusted.bin",transfer).ok() &&
+          !exists("untrusted.bin"),"download TLS verification");
+    transfer.cancel.store(true);
+    check(!ntream::downloadHttps(base,dir,"cancelled.bin",transfer,ca).ok() &&
+          !exists("cancelled.bin") && !exists("cancelled.bin.ntream.part"),"download cancellation");
     ntream::shutdownHttp();
     return failures ? 1 : 0;
 }
