@@ -34,3 +34,7 @@ Switch 按 A 测试 `https://example.com/`，保持证书和主机名校验。�
 
 
 使用原有 devkitpro/devkita64 镜像运行 `make -j2`。依赖 Switch portlibs 的 libcurl、zlib 和 libnx。生成的 NRO 需重新真机验证，主机测试不能证明 Switch 网络栈工作。
+
+## 2026-12-21 更新
+
+本文前述 v0.0.3 为历史记录。用户新增合法游戏安装需求，并提供 MIT 参考仓库；cloud-file.nro 本次已可直接静态读取。最新调查及范围以 [CLOUD_INSTALL_PLAN.md](CLOUD_INSTALL_PLAN.md) 为准，当前实际软件基线 v0.0.27，见 [HANDOFF.md](HANDOFF.md)。

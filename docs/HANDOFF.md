@@ -154,3 +154,7 @@ NACP 作者字段为 Hahappify（cloud-shop 为小写）。这些线索仅证明
 测试入口：tests/run_http.py 增加本地 TLS 文件传输、文件名校验、禁止覆盖、错误清理、体积限制和取消测试。首次 Actions #41（4cd4307）host-tests 通过，Switch 编译因 fdopen 未声明失败。修复为 write/close 后，[Actions #42](https://github.com/Annihilatexv/Ntream/actions/runs/50750190331) 对 main 代码提交 `3444b1719f096fae1599230534d8b9bf0b556d91` 的 host-tests 与 build 均 success；NRO 校验及上传通过。产物 `Ntream-v0.0.27`，artifact ID 17416455852，ZIP 1,704,997 字节，回读时未过期。未独立下载 ZIP 或运行 Switch 真机。主机测试包括文件内容与字节数、TLS、取消、非 200、禁止覆盖、体积限制、临时文件清理和现有搜索/封面/QR/原生 UI 回归。Gamer520 仍需相同条目身份以继续定位。
 
 当前后续安排：先使用上述 NRO 真机验证文件管理、授权测试直链下载、任务取消及切换页面后台运行；再核查夸克合法授权及文件列表协议。官方开放平台页面此次未能访问，未确认可用的 Switch 授权接口。不要将本地文件列表冒充真实网盘列表，或将重新下载称为断点续传。
+
+## 9. 用户新增网盘、下载与安装目标（2026-12-21）
+
+用户指定 [switch-cloud-quark](https://github.com/Piz-liu/switch-cloud-quark/tree/main) 并重新提供三个 NRO 样本，开发优先级调整为网盘浏览、下载、合法安装。参考仓库 MIT 许可，含认证、分页目录及下载源码；尚未核实真实账户接口。三个样本本次均已静态读取，未运行、未复制。新增安装范围仅限有权安装的内容，不能绕过系统校验或授权。详细证据、架构、候选里程碑及验收见 [CLOUD_INSTALL_PLAN.md](CLOUD_INSTALL_PLAN.md)。v0.0.27 仍为当前软件基线，本次只有文档变更。
