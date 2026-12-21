@@ -95,7 +95,7 @@ jobs:
           sha256sum Ntream.nro > checksums.sha256
       - uses: actions/upload-artifact@v4
         with:
-          name: Ntream-v0.0.45
+          name: Ntream-v0.0.46
           path: |
             Ntream.nro
             checksums.sha256

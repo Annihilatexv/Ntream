@@ -13,6 +13,8 @@
 #include <cerrno>
 #include <array>
 #include <cstdio>
+#include <unistd.h>
+#include <string_view>
 #include <nlohmann/json.hpp>
 #include <ntream/cloud.hpp>
 
@@ -20,11 +22,12 @@ class DownloadCenter {
     using Clock = std::chrono::steady_clock;
     enum class State { Waiting, Running, Complete, Failed, Cancelled, Interrupted };
     struct Task {
-        std::string url, name, error, session;
+        std::string name, error, session;
         ntream::CloudEntry cloudFile;
         std::uint64_t accountEpoch=0;
         bool fromCloud=false;
         bool historyOnly=false;
+        bool cancelRequested=false;
         std::atomic<bool> authorizing{false};
         ntream::DownloadProgress progress;
         ntream::DownloadResult result;
@@ -42,6 +45,14 @@ class DownloadCenter {
     CloudBrowser cloud;
     bool cloudPage = true, returnToCloud = false, taskDetails = false;
     Task* running = nullptr;
+    Task* removalTask = nullptr;
+    bool confirmRemoval = false;
+    std::string removalName, removalPath;
+    static bool isPartial(const std::string& name) {
+        constexpr std::string_view suffix = ".ntream.part";
+        return name.size() >= suffix.size() &&
+            std::string_view(name).substr(name.size()-suffix.size()) == suffix;
+    }
     Thread worker{};
     Clock::time_point lastPaint{};
     static constexpr const char* historyPath = "sdmc:/switch/Ntream/download-history.json";
@@ -131,14 +142,12 @@ class DownloadCenter {
     static void run(void* opaque) {
         auto& t = *static_cast<Task*>(opaque);
         try {
-            if(t.fromCloud){
-                t.progress.total.store(t.cloudFile.bytes);
-                auto grant=ntream::requestQuarkDownload(t.session,t.cloudFile,&t.progress.cancel);
-                t.authorizing.store(false);
-                if(!grant.ok())t.result.error=grant.error;
-                else t.result=ntream::downloadAuthorizedHttps(grant.url,root,t.name,t.progress,grant.session,t.cloudFile.bytes);
-                for(std::size_t i=0;i<grant.session.size();++i)static_cast<volatile char*>(&grant.session[0])[i]=0;
-            }else t.result=ntream::downloadHttps(t.url,root,t.name,t.progress);
+            t.progress.total.store(t.cloudFile.bytes);
+            auto grant=ntream::requestQuarkDownload(t.session,t.cloudFile,&t.progress.cancel);
+            t.authorizing.store(false);
+            if(!grant.ok())t.result.error=grant.error;
+            else t.result=ntream::downloadAuthorizedHttps(grant.url,root,t.name,t.progress,grant.session,t.cloudFile.bytes);
+            for(std::size_t i=0;i<grant.session.size();++i)static_cast<volatile char*>(&grant.session[0])[i]=0;
         }catch(...){t.result.error="Download worker failed";}
         for(std::size_t i=0;i<t.session.size();++i)static_cast<volatile char*>(&t.session[0])[i]=0;
         t.session.clear();t.authorizing.store(false);
@@ -160,19 +169,6 @@ class DownloadCenter {
             default: return "已取消";
         }
     }
-    static std::string keyboard(const char* prompt,std::size_t max) {
-        SwkbdConfig config;
-        if (R_FAILED(swkbdCreate(&config,0))) return {};
-        swkbdConfigMakePresetDefault(&config);
-        swkbdConfigSetGuideText(&config,prompt);
-        swkbdConfigSetStringLenMax(&config,static_cast<u32>(max));
-        char value[2049]{};
-        auto rc = swkbdShow(&config,value,sizeof(value));
-        swkbdClose(&config);
-        std::string result = R_SUCCEEDED(rc) ? value : "";
-        for (volatile char* p=value;p<value+sizeof(value);++p) *p=0;
-        return result;
-    }
     void refresh() {
         entries.clear();
         DIR* dir = opendir(folder.c_str());
@@ -182,8 +178,7 @@ class DownloadCenter {
             if (!e) break;
             std::string name=e->d_name;
             if (name=="." || name==".." || name.find('/')!=std::string::npos ||
-                name.find('\\')!=std::string::npos ||
-                (name.size()>=12 && name.compare(name.size()-12,12,".ntream.part")==0)) continue;
+                name.find('\\')!=std::string::npos) continue;
             struct stat info{};
             if (stat((folder+"/"+name).c_str(),&info)!=0 ||
                 (!S_ISREG(info.st_mode) && !S_ISDIR(info.st_mode))) continue;
@@ -197,21 +192,6 @@ class DownloadCenter {
         });
         if (fileSelected>=entries.size()) fileSelected=entries.empty()?0:entries.size()-1;
         if (entries.size()==256) notice="目录最多显示 256 项";
-    }
-    void add() {
-        if (!ready) { notice="网络未初始化"; return; }
-        if (tasks.size()>=32) { notice="任务上限 32，X 清理已结束任务"; return; }
-        auto url=keyboard("Authorized direct HTTPS file URL",2048);
-        if (url.empty()) return;
-        if (!ntream::validDownloadUrl(url)) { notice="仅支持 HTTPS 直链，不支持分享页或带用户信息的 URL"; return; }
-        auto name=keyboard("Filename including extension",128);
-        if (name.empty()) return;
-        if (!ntream::validDownloadName(name)) { notice="文件名不符合 SD 卡规则"; return; }
-        auto t=std::make_unique<Task>();
-        t->url=std::move(url);t->name=std::move(name);
-        tasks.push_back(std::move(t));
-        taskPage=true;taskSelected=tasks.size()-1;notice="已加入队列";
-        saveHistory();
     }
     static std::string foldName(std::string value) {
         for(char& c:value)if(c>='A'&&c<='Z')c=static_cast<char>(c+32);
@@ -244,15 +224,61 @@ class DownloadCenter {
         saveHistory();
         return true;
     }
-    void cancelOrRemove() {
-        if (tasks.empty()) return;
-        auto& t=*tasks[taskSelected];
-        if (t.state==State::Running) {t.progress.cancel.store(true);notice="正在取消…";}
-        else if (t.state==State::Waiting) {t.state=State::Cancelled;notice="任务已取消";}
-        else {
+    bool deleteLocal(const std::string& path, bool missingOk) {
+        struct stat info{};
+        if (stat(path.c_str(), &info) != 0) {
+            if (missingOk && errno == ENOENT) return true;
+            notice="无法读取所选文件";return false;
+        }
+        if (!S_ISREG(info.st_mode)) {notice="只能删除普通文件";return false;}
+        if (unlink(path.c_str()) != 0) {notice="删除失败，请检查 SD 卡";return false;}
+        return true;
+    }
+    void requestRemoval() {
+        if (taskPage && taskSelected < tasks.size()) {
+            removalTask = tasks[taskSelected].get();
+            removalName = removalTask->name;
+            removalPath.clear();
+        } else if (!taskPage && fileSelected < entries.size() && !entries[fileSelected].directory) {
+            removalTask = nullptr;
+            removalName = entries[fileSelected].name;
+            removalPath = folder + "/" + removalName;
+            if (running && (isPartial(removalName) ||
+                (folder == root && foldName(removalName) == foldName(running->name)))) {notice="请先取消正在运行的下载";return;}
+        } else return;
+        confirmRemoval = true;
+    }
+    void finishRemoval() {
+        confirmRemoval = false;
+        if (!removalTask) {
+            if (running && (isPartial(removalName) ||
+                (folder == root && foldName(removalName) == foldName(running->name)))) {notice="请先取消正在运行的下载";return;}
+            if (!deleteLocal(removalPath, false)) return;
+            if (folder == root) {
+                const auto name = foldName(removalName);
+                tasks.erase(std::remove_if(tasks.begin(), tasks.end(), [&](const auto& task) {
+                    return task->state == State::Complete && foldName(task->name) == name;
+                }), tasks.end());
+                if (taskSelected >= tasks.size()) taskSelected = tasks.empty() ? 0 : tasks.size()-1;
+                saveHistory();
+            }
+            refresh();notice="已删除本地文件";return;
+        }
+        auto& task = *removalTask;
+        if (task.state == State::Running) {
+            task.cancelRequested = true;
+            task.progress.cancel.store(true);
+            notice="正在取消并清理临时文件…";return;
+        }
+        if (task.state == State::Waiting) {
+            task.state=State::Cancelled;
+            notice="任务已取消";
+        } else {
+            if (task.state == State::Complete &&
+                !deleteLocal(std::string(root)+"/"+task.name, true)) return;
             tasks.erase(tasks.begin()+taskSelected);
             if (taskSelected>=tasks.size()) taskSelected=tasks.empty()?0:tasks.size()-1;
-            notice="已清除记录，下载文件保留";
+            notice="已删除任务记录及其本地文件";
         }
         saveHistory();
     }
@@ -261,11 +287,12 @@ class DownloadCenter {
         auto& t=*tasks[taskSelected];
         if (t.historyOnly) {
             if (t.state != State::Complete)
-                notice=t.fromCloud?"请从我的网盘重新添加下载":"请按 - 重新输入下载地址";
+                notice=t.fromCloud?"请从我的网盘重新添加下载":"旧版直链记录，仅可查看或删除";
             return;
         }
         if (t.state!=State::Failed && t.state!=State::Cancelled) return;
         if(t.fromCloud&&t.accountEpoch!=cloud.accountGeneration()){notice="账号会话已切换，请从网盘重新添加文件";return;}
+        t.cancelRequested=false;
         t.progress.cancel.store(false);t.progress.received.store(0);t.progress.total.store(t.fromCloud?t.cloudFile.bytes:0);
         t.done.store(false);t.error.clear();t.state=State::Waiting;notice="已重新排队（从头下载）";
         saveHistory();
@@ -286,7 +313,13 @@ public:
             running->error=running->result.error;
             running->state=running->result.ok()?State::Complete:
                 running->result.error=="Download cancelled"?State::Cancelled:State::Failed;
-            if (running->state==State::Complete) running->url.clear();
+            if (running->cancelRequested && running->result.ok() &&
+                deleteLocal(std::string(root)+"/"+running->name, true))
+                running->state=State::Cancelled;
+            if (running->cancelRequested && running->state==State::Cancelled) {
+                running->progress.received.store(0);
+                notice="任务已取消，临时文件已清理";
+            }
             running=nullptr;
             saveHistory();
             if (visible && !taskPage && !cloudPage) refresh();
@@ -318,12 +351,22 @@ public:
             running->progress.cancel.store(true);
             threadWaitForExit(&worker);threadClose(&worker);
             running->state = running->result.ok() ? State::Complete : State::Interrupted;
+            if (running->cancelRequested && running->result.ok() &&
+                deleteLocal(std::string(root)+"/"+running->name, true))
+                running->state=State::Cancelled;
             running=nullptr;
             saveHistory();
         }
         cloud.stop();
     }
     void input(u64 buttons,bool touched,int x,int y) {
+        if (confirmRemoval) {
+            if ((buttons & HidNpadButton_B) || (touched && y>=476 && y<532 && x>=440 && x<750))
+                confirmRemoval=false;
+            else if ((buttons & HidNpadButton_A) || (touched && y>=476 && y<532 && x>=770 && x<1100))
+                finishRemoval();
+            return;
+        }
         if(taskDetails){
             if((buttons&(HidNpadButton_B|HidNpadButton_A))||
                (touched&&(x<420||x>1150||y<150||y>580||y>=510)))taskDetails=false;
@@ -361,8 +404,9 @@ public:
                 if (y>=140 && y<258) { visible=false;return; }
                 if (y>=272 && y<324) {taskPage=false;refresh();}
                 if (y>=338 && y<390) taskPage=true;
-            } else if (y>=116 && y<160 && x>=985) buttons|=HidNpadButton_Minus;
-            else if (y>=184 && y<624) {
+            } else if (!taskPage && y>=116 && y<160 && x>=985) {
+                sortSize=!sortSize;refresh();return;
+            } else if (y>=184 && y<624) {
                 const auto row=static_cast<std::size_t>((y-184)/55);
                 auto& selected=taskPage?taskSelected:fileSelected;
                 const auto count=taskPage?tasks.size():entries.size();
@@ -371,7 +415,7 @@ public:
             } else if (y>=674) {
                 if (x<520) buttons|=HidNpadButton_B;
                 else if (x<850) buttons|=HidNpadButton_Y;
-                else buttons|=taskPage?HidNpadButton_X:HidNpadButton_Minus;
+                else buttons|=HidNpadButton_X;
             }
         }
         if (buttons & HidNpadButton_StickR) {visible=false;return;}
@@ -386,14 +430,14 @@ public:
         const auto count=taskPage?tasks.size():entries.size();
         if ((buttons & HidNpadButton_Up) && selected>0) --selected;
         if ((buttons & HidNpadButton_Down) && selected+1<count) ++selected;
-        if (buttons & HidNpadButton_Minus) {add();return;}
         if (taskPage) {
-            if (buttons & HidNpadButton_A) {if(tasks.empty())add();else taskDetails=true;}
-            else if (buttons & HidNpadButton_X) cancelOrRemove();
+            if (buttons & HidNpadButton_A) {if(!tasks.empty())taskDetails=true;}
+            else if (buttons & HidNpadButton_X) requestRemoval();
             else if (buttons & HidNpadButton_Y) retry();
         } else {
             if (buttons & HidNpadButton_Y) refresh();
-            if (buttons & HidNpadButton_X) {sortSize=!sortSize;refresh();}
+            if (buttons & HidNpadButton_X) requestRemoval();
+            if (buttons & HidNpadButton_ZR) {sortSize=!sortSize;refresh();}
             if ((buttons & HidNpadButton_A) && !entries.empty() && entries[selected].directory &&
                 folder.size()+entries[selected].name.size()<900) {
                 folder+="/"+entries[selected].name;fileSelected=0;refresh();
@@ -408,8 +452,8 @@ public:
         ui.begin();
         ui.rect(0,0,246,720,RGBA8_MAXALPHA(20,28,44));
         ui.text(28,26,"Ntream",34,white,210);
-        ui.text(30,72,"v0.0.45 / 文件管理",18,muted,210);
-        const char* labels[]={"游戏源","聚合搜索","我的网盘","下载任务","本地文件"};
+        ui.text(30,72,"v0.0.46 / 文件管理",18,muted,210);
+        const char* labels[]={"游戏源","聚合搜索","我的网盘","下载任务","下载管理"};
         for (int i=0;i<5;++i) {
             const bool active=i==(cloudPage?2:taskPage?3:4);
             if(active)ui.rect(18,140+i*66,210,52,focus);
@@ -417,14 +461,16 @@ public:
         }
         ui.text(28,606,"+ 退出",18,muted,210);
         if(cloudPage){cloud.draw(ui);ui.end();return;}
-        ui.text(280,26,taskPage?"下载任务":"本地文件",32,white,940);
+        ui.text(280,26,taskPage?"下载任务":"下载管理",32,white,940);
         ui.text(280,76,taskPage?"任务进度与下载历史":"SD 卡下载目录",20,muted,940);
         ui.rect(274,116,970,44,panel);
         const auto completed = std::count_if(tasks.begin(), tasks.end(),
             [](const auto& task) { return task->state == State::Complete; });
         ui.text(286,124,taskPage?"已完成 "+std::to_string(completed)+"    全部 "+std::to_string(tasks.size())+"/32":folder,19,white,690);
-        ui.rect(985,116,259,44,focus);
-        ui.text(998,124,"- 新建 HTTPS 下载",20,accent,240);
+        if (!taskPage) {
+            ui.rect(985,116,259,44,focus);
+            ui.text(998,124,sortSize?"ZR 按大小排序":"ZR 按名称排序",20,accent,240);
+        }
         if (taskPage) {
             const auto base=taskSelected/8*8;
             for(std::size_t i=base;i<std::min(base+8,tasks.size());++i) {
@@ -449,21 +495,21 @@ public:
                 if(percent)ui.rect(286,y+30,432*percent/100,5,accent);
                 ui.text(748,y+28,t.error,15,muted,480);
             }
-            if(tasks.empty())ui.text(300,285,"暂无任务。从我的网盘选择文件，或按 - 添加 HTTPS 直链。",23,muted,920);
+            if(tasks.empty())ui.text(300,285,"暂无任务。请从「我的网盘」选择要下载的文件。",23,muted,920);
         } else {
             ui.text(286,164,"本地已下载文件",16,muted,720);
             const auto base=fileSelected/8*8;
             for(std::size_t i=base;i<std::min(base+8,entries.size());++i) {
                 const auto& e=entries[i];const int y=184+static_cast<int>(i-base)*55;
                 ui.rect(274,y,970,51,i==fileSelected?focus:panel);
-                ui.text(286,y+12,(e.directory?"[目录]  ":"[文件]  ")+e.name,20,white,710);
+                ui.text(286,y+12,(e.directory?"[目录]  ":isPartial(e.name)?"[临时]  ":"[文件]  ")+e.name,20,white,710);
                 ui.text(1030,y+12,e.directory?"文件夹":bytes(e.bytes),19,muted,200);
             }
             if(entries.empty())ui.text(300,285,"本地下载目录为空",23,muted,920);
         }
         ui.text(280,650,taskPage && historyError ? "下载历史保存失败，请检查 SD 卡" : notice,16,muted,950);
-        ui.text(280,684,taskPage?"B 返回   L/R 切换   A 详情   Y 重试   X 取消/清除   - 新建":
-            "B 返回   L/R 切换   A 进入目录   Y 刷新   X 排序   - 下载",17,muted,950);
+        ui.text(280,684,taskPage?"B 返回   L/R 切换   A 详情   Y 重试   X 取消 / 删除":
+            "B 返回   L/R 切换   A 进入目录   Y 刷新   X 删除",17,muted,950);
         if(taskPage&&taskDetails&&taskSelected<tasks.size()){
             const auto& t=*tasks[taskSelected];
             ui.rect(400,130,770,470,RGBA8_MAXALPHA(12,20,33));
@@ -474,13 +520,27 @@ public:
             ui.text(444,310,"进度："+bytes(t.progress.received.load())+" / "+bytes(t.progress.total.load()),20,muted,680);
             ui.text(444,350,"保存位置：SD:/downloads/",20,muted,680);
             if(t.historyOnly && t.state != State::Complete)
-                ui.text(444,392,t.fromCloud?"历史记录 · 请从我的网盘重新添加":"历史记录 · 请按 - 重新输入下载地址",18,muted,680);
+                ui.text(444,392,t.fromCloud?"历史记录 · 请从我的网盘重新添加":"历史记录 · 旧版直链记录，仅可查看或删除",18,muted,680);
             if(!t.error.empty()){
                 ui.text(444,392,t.error,19,RGBA8_MAXALPHA(245,174,113),680);
                 if(t.error.find("23018")!=std::string::npos)
                     ui.text(444,434,"请先测试较小文件，核对夸克下载权限。",18,muted,680);
             }
             ui.rect(444,510,680,48,focus);ui.text(466,521,"A / B 返回",22,accent,640);
+        }
+        if (confirmRemoval) {
+            const auto danger = RGBA8_MAXALPHA(250,145,123);
+            const bool cancel = removalTask && (removalTask->state == State::Waiting ||
+                removalTask->state == State::Running);
+            ui.rect(410,200,720,355,panel);
+            ui.text(440,226,cancel?"取消下载？":"删除所选项目？",30,danger,660);
+            ui.text(440,292,removalName,21,white,660);
+            ui.text(440,354,cancel?"停止任务并清理本次下载的数据。":
+                "将删除对应的 SD 卡文件，此操作无法撤销。",19,muted,660);
+            ui.rect(440,476,310,56,focus);
+            ui.text(458,490,"B 返回",22,accent,280);
+            ui.rect(770,476,330,56,RGBA8_MAXALPHA(94,42,40));
+            ui.text(788,490,cancel?"A 确认取消":"A 确认删除",22,danger,300);
         }
         ui.end();
     }
