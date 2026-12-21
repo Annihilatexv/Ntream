@@ -45,6 +45,7 @@ class DownloadCenter {
     CloudBrowser cloud;
     bool cloudPage = true, returnToCloud = false, taskDetails = false;
     Task* running = nullptr;
+    Thread worker{};
     Task* removalTask = nullptr;
     enum class DownloadAction { Details, Retry, Pause, Install, Remove };
     bool actionMenu = false;
