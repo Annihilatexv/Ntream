@@ -28,6 +28,7 @@ class DownloadCenter {
         std::uint64_t accountEpoch=0;
         bool fromCloud=false;
         bool historyOnly=false;
+        bool installAfterDownload=false;
         bool cancelRequested=false;
         std::atomic<bool> authorizing{false};
         ntream::DownloadProgress progress;
@@ -48,7 +49,7 @@ class DownloadCenter {
     bool cloudPage = true, returnToCloud = false, taskDetails = false;
     Task* running = nullptr;
     Task* removalTask = nullptr;
-    enum class DownloadAction { Details, Retry, Pause, Remove };
+    enum class DownloadAction { Details, Retry, Pause, Install, Remove };
     bool actionMenu = false;
     std::size_t selectedAction = 0;
     std::vector<DownloadAction> actions;
@@ -145,6 +146,60 @@ class DownloadCenter {
     }
     void saveHistory() { historyError = !writeHistory(); }
 
+    struct InstallJob {
+        std::string directory, name;
+        const char* error = nullptr;
+        std::atomic<bool> cancel{false}, done{false};
+    };
+    std::unique_ptr<InstallJob> installing;
+    std::vector<std::unique_ptr<InstallJob>> installQueue;
+    Thread installWorker{};
+    bool confirmInstall = false;
+    static void installWork(void* opaque) {
+        auto& job=*static_cast<InstallJob*>(opaque);
+        try {
+            job.error=ntream::installHomebrewNro(job.directory,"sdmc:/switch",job.name,job.cancel);
+        } catch (...) {
+            job.error="安装任务失败";
+        }
+        job.done.store(true,std::memory_order_release);
+    }
+    bool installationUses(const std::string& path) const {
+        const auto uses=[&](const auto& job) {
+            return job && foldName(job->directory+"/"+job->name)==foldName(path);
+        };
+        return uses(installing) || std::any_of(installQueue.begin(),installQueue.end(),uses);
+    }
+    bool queueInstall(const std::string& directory,const std::string& name) {
+        if (!ntream::isNroName(name) || installationUses(directory+"/"+name) ||
+            installQueue.size()>=32) {notice="无法加入安装队列";return false;}
+        auto job=std::make_unique<InstallJob>();
+        job->directory=directory;job->name=name;
+        installQueue.push_back(std::move(job));
+        notice="已加入 NRO 安装队列";
+        return true;
+    }
+    bool tickInstall() {
+        bool changed=false;
+        if (installing && installing->done.load(std::memory_order_acquire)) {
+            threadWaitForExit(&installWorker);threadClose(&installWorker);
+            notice=installing->error ? installing->error : "NRO 已安装，可从 Homebrew Menu 启动";
+            installing.reset();
+            changed=true;
+        }
+        if (!installing && !installQueue.empty()) {
+            installing=std::move(installQueue.front());
+            installQueue.erase(installQueue.begin());
+            if (R_SUCCEEDED(threadCreate(&installWorker,installWork,installing.get(),nullptr,128*1024,0x2c,-2))) {
+                if (R_SUCCEEDED(threadStart(&installWorker))) return true;
+                threadClose(&installWorker);
+            }
+            installing.reset();
+            notice="无法启动安装任务";
+            changed=true;
+        }
+        return changed;
+    }
     static void run(void* opaque) {
         auto& t = *static_cast<Task*>(opaque);
         try {
@@ -206,7 +261,10 @@ class DownloadCenter {
         for(char& c:value)if(c>='A'&&c<='Z')c=static_cast<char>(c+32);
         return value;
     }
-    bool enqueueCloud(const std::vector<ntream::CloudEntry>& files,std::uint64_t epoch,std::string& message) {
+    bool enqueueCloud(const std::vector<ntream::CloudEntry>& files,std::uint64_t epoch,std::string& message,bool autoInstall) {
+        if(autoInstall && (files.size()!=1 || !ntream::isNroName(files.front().name))){
+            message="仅支持安装 NRO 文件";return false;
+        }
         if(!ready||files.empty()||epoch!=cloud.accountGeneration()){message="网盘未连接";return false;}
         if(files.size()>32-tasks.size()){message="任务上限 32，请先清理已结束任务";return false;}
         std::set<std::string> names;
@@ -225,15 +283,17 @@ class DownloadCenter {
         const auto first=tasks.size();
         for(const auto& e:files){
             auto t=std::make_unique<Task>();t->fromCloud=true;t->cloudFile=e;t->name=e.name;
-            t->accountEpoch=epoch;t->progress.total.store(e.bytes);tasks.push_back(std::move(t));
+            t->accountEpoch=epoch;t->installAfterDownload=autoInstall;t->progress.total.store(e.bytes);tasks.push_back(std::move(t));
         }
         taskSelected=first;cloudPage=false;taskPage=true;returnToCloud=true;taskDetails=false;
         notice="已加入 "+std::to_string(files.size())+" 个下载任务";
+        if (autoInstall) notice="已排队，下载完成后自动安装 NRO";
         message=notice;
         saveHistory();
         return true;
     }
     bool deleteLocal(const std::string& path, bool missingOk) {
+        if (installationUses(path)) {notice="该文件正在等待安装或安装中";return false;}
         struct stat info{};
         if (stat(path.c_str(), &info) != 0) {
             if (missingOk && errno == ENOENT) return true;
@@ -261,11 +321,19 @@ class DownloadCenter {
             if (!task.historyOnly && (task.state == State::Failed || task.state == State::Cancelled))
                 actions.push_back(DownloadAction::Retry);
         }
+        if ((taskPage && tasks[taskSelected]->state==State::Complete &&
+             ntream::isNroName(tasks[taskSelected]->name)) ||
+            (!taskPage && ntream::isNroName(entries[fileSelected].name)))
+            actions.push_back(DownloadAction::Install);
         actions.push_back(DownloadAction::Remove);
         selectedAction = 0;
         actionMenu = true;
     }
     void selectAction() {
+        if (actions[selectedAction] == DownloadAction::Install) {
+            confirmInstall=true;
+            return;
+        }
         if (actions[selectedAction] == DownloadAction::Remove) {
             requestRemoval();
             return;
@@ -354,10 +422,11 @@ public:
         if (!readHistory(historyPath)) historyLoadedFromBackup = readHistory(historyBackup);
     }
     bool open() const { return visible; }
-    void show(bool tasksTab) { visible=true;taskPage=tasksTab;cloudPage=!tasksTab;returnToCloud=false;taskDetails=false;actionMenu=false;confirmRemoval=false;notice.clear();if(cloudPage&&ready)cloud.show(); }
+    void show(bool tasksTab) { visible=true;taskPage=tasksTab;cloudPage=!tasksTab;returnToCloud=false;taskDetails=false;actionMenu=false;confirmRemoval=false;confirmInstall=false;notice.clear();if(cloudPage&&ready)cloud.show(); }
     // Always call, even while showing the game browser.
     bool tick() {
         bool changed=cloud.tick();
+        changed=tickInstall()||changed;
         if(running&&running->fromCloud&&running->accountEpoch!=cloud.accountGeneration())running->progress.cancel.store(true);
         if (running && running->done.load(std::memory_order_acquire)) {
             threadWaitForExit(&worker);threadClose(&worker);
@@ -371,6 +440,8 @@ public:
                 running->progress.received.store(0);
                 notice="任务已取消，临时文件已清理";
             }
+            if (running->state==State::Complete && running->installAfterDownload && !running->cancelRequested)
+                queueInstall(root,running->name);
             running=nullptr;
             saveHistory();
             if (visible && !taskPage && !cloudPage) refresh();
@@ -419,9 +490,25 @@ public:
             running=nullptr;
             saveHistory();
         }
+        if (installing) {
+            installing->cancel.store(true);
+            threadWaitForExit(&installWorker);threadClose(&installWorker);
+            installing.reset();
+        }
+        installQueue.clear();
         cloud.stop();
     }
     void input(u64 buttons,bool touched,int x,int y) {
+        if (confirmInstall) {
+            if ((buttons&HidNpadButton_B)||(touched&&y>=476&&y<532&&x>=440&&x<750))
+                confirmInstall=false;
+            else if ((buttons&HidNpadButton_A)||(touched&&y>=476&&y<532&&x>=770&&x<1100)) {
+                const auto name=taskPage?tasks[taskSelected]->name:entries[fileSelected].name;
+                queueInstall(taskPage?root:folder,name);
+                confirmInstall=false;actionMenu=false;
+            }
+            return;
+        }
         if (confirmRemoval) {
             if ((buttons & HidNpadButton_B) || (touched && y>=476 && y<532 && x>=440 && x<750))
                 confirmRemoval=false;
@@ -454,8 +541,8 @@ public:
             return;
         }
         if(cloudPage&&cloud.modalOpen()){
-            cloud.input(buttons,touched,x,y,[&](const auto& files,auto epoch,auto& message){
-                return enqueueCloud(files,epoch,message);
+            cloud.input(buttons,touched,x,y,[&](const auto& files,auto epoch,auto& message,bool install){
+                return enqueueCloud(files,epoch,message,install);
             });return;
         }
         if (buttons & HidNpadButton_StickR) {visible=false;return;}
@@ -475,8 +562,8 @@ public:
             selectTab((tab+((buttons&HidNpadButton_L)?2:1))%3);return;
         }
         if(cloudPage){
-            if(!cloud.input(buttons,touched,x,y,[&](const auto& files,auto epoch,auto& message){
-                return enqueueCloud(files,epoch,message);
+            if(!cloud.input(buttons,touched,x,y,[&](const auto& files,auto epoch,auto& message,bool install){
+                return enqueueCloud(files,epoch,message,install);
             }))visible=false;
             return;
         }
@@ -533,7 +620,7 @@ public:
         ui.begin();
         ui.rect(0,0,246,720,RGBA8_MAXALPHA(20,28,44));
         ui.text(28,26,"Ntream",34,white,210);
-        ui.text(30,72,"v0.0.50 / 文件管理",18,muted,210);
+        ui.text(30,72,"v0.0.51 / 文件管理",18,muted,210);
         const char* labels[]={"游戏源","聚合搜索","我的网盘","下载任务","下载管理"};
         for (int i=0;i<5;++i) {
             const bool active=i==(cloudPage?2:taskPage?3:4);
@@ -626,7 +713,7 @@ public:
             ui.rect(444,510,680,48,focus);
             ui.text(466,521,"A / B 返回",22,accent,640);
         }
-        if (actionMenu && !confirmRemoval) {
+        if (actionMenu && !confirmRemoval && !confirmInstall) {
             const int top=menuTop();
             ui.rect(menuLeft-2,top-2,menuWidth+4,menuHeight()+4,focus);
             ui.rect(menuLeft,top,menuWidth,menuHeight(),panel);
@@ -641,11 +728,22 @@ public:
                     tasks[taskSelected]->state==State::Running);
                 const char* label=action==DownloadAction::Details?"查看详情":
                     action==DownloadAction::Retry?"重试下载":
+                    action==DownloadAction::Install?"安装 NRO":
                     action==DownloadAction::Pause?(tasks[taskSelected]->progress.pause.load()?"继续下载":"暂停下载"):
                     cancel?"取消下载":taskPage?"删除任务及本地文件":"删除本地文件";
                 ui.text(menuLeft+16,y+6,label,18,action==DownloadAction::Remove?danger:white,menuWidth-30);
             }
             ui.text(menuLeft+12,top+menuHeight()-27,"A 确定    B 返回",15,muted,menuWidth-24);
+        }
+        if (confirmInstall) {
+            ui.rect(410,200,720,355,panel);
+            ui.text(440,226,"安装 NRO？",30,white,660);
+            ui.text(440,292,taskPage?tasks[taskSelected]->name:entries[fileSelected].name,21,white,660);
+            ui.text(440,354,"复制到 SD:/switch/，从 Homebrew Menu 启动",19,muted,660);
+            ui.rect(440,476,310,56,focus);
+            ui.text(458,490,"B 返回",22,accent,280);
+            ui.rect(770,476,330,56,focus);
+            ui.text(788,490,"A 确认安装",22,accent,300);
         }
         if (confirmRemoval) {
             const auto danger = RGBA8_MAXALPHA(250,145,123);

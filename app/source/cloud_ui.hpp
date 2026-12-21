@@ -1,4 +1,5 @@
 #pragma once
+#include "nro_install.hpp"
 #include "ui.hpp"
 #include <ntream/cloud.hpp>
 #include <ntream/cloud_auth.hpp>
@@ -37,7 +38,7 @@ class CloudBrowser {
     std::size_t selected=0,restoreSelected=0;
     std::uint64_t generation=1;
     std::set<std::string> marked;
-    enum class Menu { None, File, Batch, Details };
+    enum class Menu { None, File, Batch, Details, Install };
     Menu menu=Menu::None;
     std::size_t menuIndex=0;
     void closeMenu(){menu=Menu::None;menuIndex=0;}
@@ -177,7 +178,7 @@ public:
         if(job){job->cancel.store(true);threadWaitForExit(&worker);threadClose(&worker);erase(job->session);job.reset();}
         erase(session);
     }
-    using Enqueue=std::function<bool(const std::vector<ntream::CloudEntry>&,std::uint64_t,std::string&)>;
+    using Enqueue=std::function<bool(const std::vector<ntream::CloudEntry>&,std::uint64_t,std::string&,bool)>;
     void toggleMark(){
         if(selected>=entries.size()||entries[selected].directory)return;
         const auto& id=entries[selected].id;
@@ -197,13 +198,24 @@ public:
         if(menu==Menu::File&&selected<entries.size()){
             if(entries[selected].directory)return {"查看属性","取消"};
             std::vector<std::string> out={"下载","查看属性",marked.count(entries[selected].id)?"取消勾选":"勾选此文件"};
+            if(!entries[selected].directory && ntream::isNroName(entries[selected].name))
+                out.insert(out.begin()+1,"下载并安装 NRO");
             if(!marked.empty())out.push_back("批量操作");
             out.push_back("取消");return out;
         }
         return {};
     }
     bool menuInput(u64 buttons,bool touched,int x,int y,const Enqueue& enqueue){
-        if(buttons&HidNpadButton_B){if(menu==Menu::Details)openMenu(Menu::File);else closeMenu();return true;}
+        if(buttons&HidNpadButton_B){if(menu==Menu::Details||menu==Menu::Install)openMenu(Menu::File);else closeMenu();return true;}
+        if(menu==Menu::Install){
+            if((buttons&HidNpadButton_A)||(touched&&x>=490&&x<1060&&y>=490&&y<544)){
+                if(selected<entries.size() && !entries[selected].directory &&
+                   ntream::isNroName(entries[selected].name))
+                    enqueue({entries[selected]},generation,notice,true);
+                closeMenu();
+            }
+            return true;
+        }
         if(menu==Menu::Details){
             if((buttons&HidNpadButton_A)||(touched&&x>=470&&x<1080&&y>=490&&y<550))openMenu(Menu::File);
             return true;
@@ -221,13 +233,14 @@ public:
         if(!(buttons&HidNpadButton_A))return true;
         const auto action=labels[menuIndex];
         if(action=="取消"){closeMenu();return true;}
+        if(action=="下载并安装 NRO"){openMenu(Menu::Install);return true;}
         if(action=="查看属性"){openMenu(Menu::Details);return true;}
         if(action=="勾选此文件"||action=="取消勾选"){toggleMark();closeMenu();return true;}
         if(action=="批量操作"){openMenu(Menu::Batch);return true;}
         if(action=="清除选择"){marked.clear();notice="已清除选择";closeMenu();return true;}
         if(action=="下载"||action=="下载所选文件"){
             const auto chosen=action=="下载所选文件"?batch():std::vector<ntream::CloudEntry>{entries[selected]};
-            if(enqueue(chosen,generation,notice)){
+            if(enqueue(chosen,generation,notice,false)){
                 for(const auto& item:chosen)marked.erase(item.id);
             }
             closeMenu();return true;
@@ -291,7 +304,11 @@ public:
         const std::string name=menu==Menu::Batch?std::to_string(marked.size())+" 个已选文件":valid?entries[selected].name:"";
         ui.text(490,148,menu==Menu::Details?"文件属性":menu==Menu::Batch?"批量操作":"文件操作",28,white,566);
         ui.text(490,192,name,20,muted,566);
-        if(menu==Menu::Details&&valid){
+        if(menu==Menu::Install&&valid){
+            ui.text(490,252,"下载完成后复制到 SD:/switch/",22,white,566);
+            ui.text(490,300,"安装后从 Homebrew Menu 启动",20,muted,566);
+            ui.rect(490,490,570,54,focus);ui.text(510,504,"确认下载并安装",22,accent,530);
+        }else if(menu==Menu::Details&&valid){
             const auto& e=entries[selected];
             ui.text(490,250,e.directory?"类型：文件夹":"类型：文件",22,white,566);
             ui.text(490,294,e.directory?"大小：未提供":"大小："+sizeText(e.bytes)+" ("+std::to_string(e.bytes)+" 字节)",20,white,566);

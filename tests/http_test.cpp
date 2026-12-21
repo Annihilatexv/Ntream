@@ -1,3 +1,4 @@
+#include "../app/source/nro_install.hpp"
 #include <thread>
 #include <chrono>
 #include "../app/source/download_format.hpp"
@@ -130,6 +131,22 @@ int main(int argc, char** argv) {
         worker.join();
         check(pausedResult.ok() && pausable.received.load()==expected, "paused download continues");
     }
+    const auto nroDir=dir+"/installed";
+    check(mkdir(nroDir.c_str(),0700)==0,"create isolated install directory");
+    std::string fixture(256,'\0');
+    fixture.replace(16,4,"NRO0");
+    fixture[25]=1;
+    {
+        std::ofstream nro(dir+"/homebrew.nro",std::ios::binary);nro.write(fixture.data(),fixture.size());
+        std::ofstream invalid(dir+"/invalid.nro",std::ios::binary);invalid<<"not an NRO";
+    }
+    check(ntream::isNroName("demo.NRO")&&!ntream::isNroName("demo.nsp")&&!ntream::isNroName("../demo.nro"),"NRO action eligibility");
+    check(ntream::installHomebrewNro(dir,nroDir,"homebrew.nro",transfer.cancel)==nullptr,"install synthetic NRO");
+    check(ntream::installHomebrewNro(dir,nroDir,"homebrew.nro",transfer.cancel)!=nullptr,"never replace installed NRO");
+    check(ntream::installHomebrewNro(dir,nroDir,"invalid.nro",transfer.cancel)!=nullptr && !exists("installed/invalid.nro"),"reject malformed NRO");
+    std::ifstream installed(nroDir+"/homebrew.nro",std::ios::binary);
+    const std::string installedBytes((std::istreambuf_iterator<char>(installed)),{});
+    check(installedBytes==fixture && exists("homebrew.nro"),"installed bytes match and source retained");
     transfer.cancel.store(true);
     check(!ntream::downloadHttps(base,dir,"cancelled.bin",transfer,ca).ok() &&
           !exists("cancelled.bin") && !exists("cancelled.bin.ntream.part"),"download cancellation");
