@@ -1,5 +1,6 @@
 #include <ntream/cloud.hpp>
 #include <nlohmann/json.hpp>
+#include <sys/select.h>
 #include <curl/curl.h>
 #include <algorithm>
 #include <limits>
