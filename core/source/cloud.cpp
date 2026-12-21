@@ -163,7 +163,7 @@ CloudPage listQuarkFolder(const std::string& session, const std::string& id, uns
     option(CURLOPT_SSL_VERIFYPEER,1L);option(CURLOPT_SSL_VERIFYHOST,2L);
     option(CURLOPT_FOLLOWLOCATION,0L);option(CURLOPT_CONNECTTIMEOUT,10L);option(CURLOPT_TIMEOUT,20L);
     option(CURLOPT_NOSIGNAL,1L);option(CURLOPT_ACCEPT_ENCODING,"");
-    option(CURLOPT_USERAGENT,"Ntream/0.0.34");
+    option(CURLOPT_USERAGENT,"Ntream/0.0.35");
     option(CURLOPT_WRITEFUNCTION,&receive);option(CURLOPT_WRITEDATA,&b);
     if(cancel){option(CURLOPT_NOPROGRESS,0L);option(CURLOPT_XFERINFOFUNCTION,&progress);
         option(CURLOPT_XFERINFODATA,const_cast<std::atomic<bool>*>(cancel));}
@@ -294,7 +294,7 @@ CloudDownloadGrant requestQuarkDownload(const std::string& session,const CloudEn
     option(CURLOPT_SSL_VERIFYPEER,1L);option(CURLOPT_SSL_VERIFYHOST,2L);
     option(CURLOPT_FOLLOWLOCATION,0L);option(CURLOPT_CONNECTTIMEOUT,10L);option(CURLOPT_TIMEOUT,20L);
     option(CURLOPT_NOSIGNAL,1L);option(CURLOPT_ACCEPT_ENCODING,"");
-    option(CURLOPT_USERAGENT,"Ntream/0.0.34");
+    option(CURLOPT_USERAGENT,"Ntream/0.0.35");
     option(CURLOPT_WRITEFUNCTION,&receive);option(CURLOPT_WRITEDATA,&b);
     if(cancel){option(CURLOPT_NOPROGRESS,0L);option(CURLOPT_XFERINFOFUNCTION,&progress);
         option(CURLOPT_XFERINFODATA,const_cast<std::atomic<bool>*>(cancel));}
@@ -303,7 +303,16 @@ CloudDownloadGrant requestQuarkDownload(const std::string& session,const CloudEn
     if(cancel&&cancel->load())return {{},"Download cancelled"};
     if(rc!=CURLE_OK)return {{},b.exceeded?"Download authorization response too large":"HTTPS download authorization failed"};
     if(status!=200)return {{},quarkDownloadHttpError(status,b.data)};
-    return parseQuarkDownload(b.data,entry.id,entry.bytes);
+    auto grant=parseQuarkDownload(b.data,entry.id,entry.bytes);
+    if(!grant.ok())return grant;
+    curl_slist* cookies=nullptr;
+    if(curl_easy_getinfo(h.get(),CURLINFO_COOKIELIST,&cookies)!=CURLE_OK)return {{},"Cannot read authorization session"};
+    std::unique_ptr<curl_slist,decltype(&curl_slist_free_all)> jar(cookies,curl_slist_free_all);
+    std::vector<std::string> records;
+    for(auto* node=cookies;node;node=node->next)if(node->data)records.emplace_back(node->data);
+    grant.session=filterQuarkSession(records);
+    if(!validQuarkSession(grant.session))return {{},"Authorization session unavailable"};
+    return grant;
 }
 
 }

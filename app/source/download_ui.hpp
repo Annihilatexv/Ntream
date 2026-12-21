@@ -48,7 +48,8 @@ class DownloadCenter {
                 auto grant=ntream::requestQuarkDownload(t.session,t.cloudFile,&t.progress.cancel);
                 t.authorizing.store(false);
                 if(!grant.ok())t.result.error=grant.error;
-                else t.result=ntream::downloadAuthorizedHttps(grant.url,root,t.name,t.progress,t.session,t.cloudFile.bytes);
+                else t.result=ntream::downloadAuthorizedHttps(grant.url,root,t.name,t.progress,grant.session,t.cloudFile.bytes);
+                for(std::size_t i=0;i<grant.session.size();++i)static_cast<volatile char*>(&grant.session[0])[i]=0;
             }else t.result=ntream::downloadHttps(t.url,root,t.name,t.progress);
         }catch(...){t.result.error="Download worker failed";}
         for(std::size_t i=0;i<t.session.size();++i)static_cast<volatile char*>(&t.session[0])[i]=0;
@@ -303,7 +304,7 @@ public:
         ui.begin();
         ui.rect(0,0,246,720,RGBA8_MAXALPHA(20,28,44));
         ui.text(28,26,"Ntream",34,white,210);
-        ui.text(30,72,"v0.0.34 / 文件管理",18,muted,210);
+        ui.text(30,72,"v0.0.35 / 文件管理",18,muted,210);
         const char* labels[]={"游戏源","聚合搜索","我的网盘","下载任务","本地文件"};
         for (int i=0;i<5;++i) {
             const bool active=i==(cloudPage?2:taskPage?3:4);

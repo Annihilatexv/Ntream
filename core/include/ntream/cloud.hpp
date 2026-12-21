@@ -20,6 +20,7 @@ struct CloudPage {
 };
 struct CloudDownloadGrant {
     std::string url,error;
+    std::string session{};
     bool ok() const { return error.empty() && !url.empty(); }
 };
 // Only numeric service status and code are included in diagnostics; never response text.
