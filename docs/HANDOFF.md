@@ -166,3 +166,7 @@ NACP 作者字段为 Hahappify（cloud-shop 为小写）。这些线索仅证明
 首次 Actions #45（cd2ee12）host-tests 全部通过，Switch 编译因 libcurl/multi.h 的 fd_set 未声明失败；cloud.cpp 补齐与现有 HTTP 模块相同的 sys/select.h，重试同版本构建。修复后的实际结果待核对。
 
 修复后的 [main Actions #46](https://github.com/Annihilatexv/Ntream/actions/runs/50753144093) 对代码提交 `a2c5ac46ab5878dd16e90299b349c7d5e799f22d` 的 host-tests 和 build 均 success，NRO 校验及上传成功。产物 Ntream-v0.0.28，artifact ID 17416114495，ZIP 1722350 字节，核验时未过期；未独立下载产物，未安装真机，未验证真实夸克账号。下一步先验证本人账号目录，核实扫码授权流程及远程文件下载授权，保持 TLS 与凭据隔离；安装仍待开发。
+
+## 11. 用户确认扫码优先及开源致谢（2026-12-21）
+
+用户不希望手工 Cookie 登录，因 Switch 操作不便；下一阶段优先原生二维码、手机 App 确认、后台轮询、服务端会话验证和目录联动。v0.0.28 手工导入仅为历史试验，不要求用户以此验收；后续正常入口不再要求手工提取或写入 Cookie。扫码取得的内部会话与手工 Cookie 登录是不同概念。README 新增上游致谢，明确 Piz 的 MIT 参考仓库和目录协议/分页/扫码方案，保留原许可证和现有 NOTICE；未进行定量代码相似度测量。此次纯文档调整不改变软件版本，真实扫码接口仍待验证。

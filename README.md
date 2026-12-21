@@ -22,6 +22,11 @@ v0.0.13 的已核验构建为 [main #23](https://github.com/Annihilatexv/Ntream/
 - FAT32 分片、断点续传、HTTP/SOCKS5 代理
 - 自动检查更新，手动确认安装
 
+## 致谢 / Acknowledgements
+
+- [Piz-liu/switch-cloud-quark](https://github.com/Piz-liu/switch-cloud-quark) — 感谢 Piz 开源 Nintendo Switch 夸克网盘客户端，为 Ntream 的夸克目录协议、分页及扫码登录方案提供参考。参考版本：[992ca33](https://github.com/Piz-liu/switch-cloud-quark/tree/992ca330c2d99729abedbfeef9f672c40e8d14fa)，MIT License，Copyright (c) 2026 Piz。原许可证见 [SWITCH_CLOUD_QUARK.LICENSE](third_party/SWITCH_CLOUD_QUARK.LICENSE)。Ntream 的原生界面、任务调度和安全网络层为独立实现，并非该项目的 fork。
+- 感谢 [quirc](https://github.com/dlbeer/quirc)、[nlohmann/json](https://github.com/nlohmann/json)、[libwebp](https://github.com/webmproject/libwebp)、FreeType 和 devkitPro/libnx 等开源项目；许可证及版权见 [third_party/NOTICE.txt](third_party/NOTICE.txt)。
+
 ## 开发文档
 
 - [开发交接与当前进度](docs/HANDOFF.md)（当前基线、真机故障证据、后续排查顺序）
@@ -108,3 +113,5 @@ Gamer520 点击卡片进入原生详情，顶部复用封面，随后为截图�
 ## v0.0.28 远程网盘浏览第一阶段
 
 右摇杆或触屏「我的网盘」进入，L/R 在网盘、下载任务、本地文件间切换。将本人账号的单行 Cookie 放入 SD:/switch/Ntream/quark-cookie.txt（不含 Cookie: 前缀），X 导入并请求真实根目录。A 进入目录，B 返回，Y 刷新，ZL/ZR 翻页，- 清除内存会话。导入文件不会自动删除，请自行妥善保管或删除，不要上传。仅使用固定夸克 HTTPS 域，验证证书、拒绝重定向，不打印响应正文或凭据。扫码、网盘下载授权、转存、安装尚未实现；实际账号响应及真机尚未验证。测试仅使用合成数据。
+
+**认证方向更新：** 用户明确要求扫码优先，不再要求在 Switch 上手工导入 Cookie 文件。v0.0.28 的手工导入仅为历史试验功能，不是后续推荐操作方式。下一版本优先完成原生二维码、手机确认、服务端会话校验及目录联动。
