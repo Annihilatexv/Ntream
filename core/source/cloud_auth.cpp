@@ -10,6 +10,9 @@
 #include <limits>
 #include <set>
 #include <ctime>
+#ifdef NTREAM_SWITCH
+#include <switch.h>
+#endif
 
 namespace ntream {
 namespace {
@@ -33,9 +36,13 @@ std::string encode(const std::string& s) {
     return out;
 }
 std::string requestId() {
-    std::random_device rng;
     std::array<unsigned char,16> bytes{};
+#ifdef NTREAM_SWITCH
+    randomGet(bytes.data(),bytes.size());
+#else
+    std::random_device rng;
     for(auto& b:bytes)b=static_cast<unsigned char>(rng());
+#endif
     bytes[6]=(bytes[6]&15)|64;bytes[8]=(bytes[8]&63)|128;
     std::string s;const char* hex="0123456789abcdef";
     for(unsigned i=0;i<bytes.size();++i){
@@ -177,7 +184,11 @@ QrLoginResult quarkQrLogin(const std::atomic<bool>& cancel,const std::function<v
         const auto expires=Clock::now()+std::chrono::minutes(5);
         while(!cancel.load()&&Clock::now()<expires) {
             for(int i=0;i<20&&!cancel.load()&&Clock::now()<expires;++i)
+#ifdef NTREAM_SWITCH
+                svcSleepThread(100000000);
+#else
                 std::this_thread::sleep_for(std::chrono::milliseconds(100));
+#endif
             if(cancel.load()||Clock::now()>=expires)break;
             const std::string pollUrl=std::string(loginBase)+"getServiceTicketByQrcodeToken?client_id=532&v=1.2&token="+encode(token)+"&request_id="+requestId();
             if(!get(handle.get(),pollUrl,cancel,body,result.error))return result;

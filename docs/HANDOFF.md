@@ -174,3 +174,5 @@ NACP 作者字段为 Hahappify（cloud-shop 为小写）。这些线索仅证明
 ## 12. v0.0.29 原生扫码登录（2026-12-21）
 
 新增 cloud_auth.hpp/cpp 及 Project Nayuki QR 生成库（原始 MIT 声明和独立许可证保留，README 致谢）。参考固定 Piz 上游提交的扫码、轮询和授权确认流程，不伪造浏览器身份、TLS 验证开启、拒绝重定向；后台请求有上限、取消与5分钟过期。只保存原始域/路径/安全/过期属性适用网盘域的 Cookie 记录，交给 libcurl 进行域路径判断；不将其他域的 host-only Cookie 扩大范围。扫码后真实目录返回成功才保存会话到 SD:/switch/Ntream/quark-session.dat，首次打开自动验证已保存会话；X 重登、- 清理、B 取消；旧手工导入不再读取。FAT32 本地会话没有加密，不能共享。二维码仅在原生 UI 渲染，不输出 token/ticket/响应正文。新增合成扫码状态、URL 编码、Cookie 域隔离、取消和 QR 生成测试；真实端点和账号未核实（开发环境 DNS 不通），构建结果另记录，真机需用户手机确认。网盘文件下载、转存、安装仍未实现。
+
+初次 Actions #49（c5c6b24）build 与 host-tests 通过。正式交付前改用 libnx randomGet/svcSleepThread 生成请求 ID 及轮询休眠，避免依赖 Switch 上的通用随机设备与线程休眠实现；增加一次性 QR challenge 探测：仅获取未授权二维码挑战，立即取消，绝不轮询账号、不输出 URL 或凭据。探测失败独立记录，不冒充离线回归或真机结论。最终构建结果另记。

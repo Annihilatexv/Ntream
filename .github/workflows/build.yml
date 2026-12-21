@@ -24,6 +24,10 @@ jobs:
         run: /usr/bin/python3 tests/run_qr.py
       - name: Enforce native-only UI
         run: python3 tests/check_native_ui.py
+      - name: Observe Quark QR challenge (v0.0.29 investigation only)
+        if: github.event_name == 'push' && contains(github.event.head_commit.message, 'in v0.0.29')
+        continue-on-error: true
+        run: python3 tests/run_quark_probe.py
       - name: Observe public HTML response (v0.0.26 investigation only)
         if: github.event_name == 'push' && contains(github.event.head_commit.message, 'in v0.0.26')
         continue-on-error: true

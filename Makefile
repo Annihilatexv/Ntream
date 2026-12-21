@@ -28,7 +28,7 @@ $(BUILD)/main.o: app/source/main.cpp app/source/download_ui.hpp app/source/cloud
 
 $(BUILD)/cloud_auth.o: core/source/cloud_auth.cpp core/include/ntream/cloud_auth.hpp third_party/nlohmann/json.hpp
 	mkdir -p $(BUILD)
-	$(CXX) $(CXXFLAGS) -c $< -o $@
+	$(CXX) $(CXXFLAGS) -DNTREAM_SWITCH -c $< -o $@
 
 $(BUILD)/qrcodegen.o: third_party/qrcodegen/qrcodegen.cpp third_party/qrcodegen/qrcodegen.hpp
 	mkdir -p $(BUILD)
