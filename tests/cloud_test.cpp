@@ -25,6 +25,12 @@ int main() {
     assert(!parseQuarkPage(R"({"status":200,"code":0,"data":{"list":[{"fid":"bad&x","file_name":"demo","dir":true}]}})",1).ok());
     assert(!parseQuarkPage(R"({"status":200,"code":0,"data":{"list":[{"fid":"f","file_name":"demo","dir":false,"size":-1}]}})",1).ok());
     assert(!parseQuarkPage(R"({"status":200,"code":0,"data":{"list":[{"fid":"f","file_name":"demo","dir":true},{"fid":"f","file_name":"demo","dir":true}]}})",1).ok());
+    const auto limited=quarkDownloadHttpError(400,R"({"status":400,"code":23018,"message":"download file size limit[52428800]"})");
+    assert(limited.find("50 MiB")!=std::string::npos&&limited.find("23018")!=std::string::npos);
+    const auto unknownLimit=quarkDownloadHttpError(400,R"({"status":400,"code":23018,"message":"https://example.invalid/secret"})");
+    assert(unknownLimit.find("23018")!=std::string::npos&&unknownLimit.find("secret")==std::string::npos);
+    const auto limitedGrant=parseQuarkDownload(R"({"status":400,"code":23018,"msg":"download file size limit[52428800]"})","f",17);
+    assert(!limitedGrant.ok()&&limitedGrant.error.find("50 MiB")!=std::string::npos);
     const auto diag=quarkDownloadHttpError(400,R"({"status":400,"code":-12,"message":"secret-fixture","data":{"download_url":"https://example.invalid/private"}})");
     assert(diag.find("400")!=std::string::npos&&diag.find("-12")!=std::string::npos);
     assert(diag.find("secret-fixture")==std::string::npos&&diag.find("example.invalid")==std::string::npos);

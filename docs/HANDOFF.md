@@ -198,3 +198,9 @@ NACP 作者字段为 Hahappify（cloud-shop 为小写）。这些线索仅证明
 原生文件/目录操作菜单，A 或触屏名称打开，A 确认、B 返回，支持下载、属性、勾选/取消、批量下载、清除选择、打开文件夹；顶部进入批量菜单，不直接执行。未核实远程修改接口不启用。模态输入隔离避免触屏穿透或切页。保留 SD:/downloads、登录及任务中心。后续请用户用有权访问的普通小文件复测；若失败，提供界面显示 HTTP/status/code（不要提供 Cookie 或 URL），确认具体服务拒绝原因再修改。构建结果另记。
 
 最终 [Actions #56](https://github.com/Annihilatexv/Ntream/actions/runs/50760109617) 对代码提交 `1dfb5e8bd581c95fca942e8d446296e6156e13bd` 的 host-tests、Switch build、NRO 校验及上传均 success。产物 Ntream-v0.0.32，artifact ID 17420660616，ZIP 1766142 字节，核验时未过期。新增授权数字诊断及域名校验的合成测试通过。未独立下载 ZIP；菜单真机交互及真实账号 HTTP 400 是否消失均待验证。
+
+## 16. v0.0.33 目录交互与 23018 诊断（2026-12-21）
+
+用户确认 v0.0.32 下载仍失败 HTTP 400/status 400/code 23018，并要求文件夹直接进入、文件下载确认后跳转任务中心。查阅夸克官方项目 issue #5 https://github.com/quark-clouddrive/quarkclouddrive_offical/issues/5 和 #15 https://github.com/quark-clouddrive/quarkclouddrive_offical/issues/15：用户报告同一账号小文件成功、大于 50 MiB 文件返回同码，服务端消息 download file size limit[52428800]；不是本项目实测，也非官方正式确认。该错误发生在授权前，不能用分片或续传解决。保留原有授权请求和 TLS/UA/Cookie 域；不绕过限制。新增安全识别 23018 及严格数字限制提取（原始文本不显示），覆盖 HTTP 和业务响应测试。真实下载仍未通过，先用本人普通小文件对照验证，再核查服务商支持的授权通道。
+
+A/触屏文件夹直接进入，B 返回父目录恢复页码和选中项；普通文件仍打开菜单；成功入队自动进入任务中心定位新任务，B 返回原目录；任务 A 查看详情、- 新建直链，文件图标和勾选框改进，SD:/downloads/ 不变。构建及真机结果另记。

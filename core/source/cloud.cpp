@@ -163,7 +163,7 @@ CloudPage listQuarkFolder(const std::string& session, const std::string& id, uns
     option(CURLOPT_SSL_VERIFYPEER,1L);option(CURLOPT_SSL_VERIFYHOST,2L);
     option(CURLOPT_FOLLOWLOCATION,0L);option(CURLOPT_CONNECTTIMEOUT,10L);option(CURLOPT_TIMEOUT,20L);
     option(CURLOPT_NOSIGNAL,1L);option(CURLOPT_ACCEPT_ENCODING,"");
-    option(CURLOPT_USERAGENT,"Ntream/0.0.32");
+    option(CURLOPT_USERAGENT,"Ntream/0.0.33");
     option(CURLOPT_WRITEFUNCTION,&receive);option(CURLOPT_WRITEDATA,&b);
     if(cancel){option(CURLOPT_NOPROGRESS,0L);option(CURLOPT_XFERINFOFUNCTION,&progress);
         option(CURLOPT_XFERINFODATA,const_cast<std::atomic<bool>*>(cancel));}
@@ -176,12 +176,36 @@ CloudPage listQuarkFolder(const std::string& session, const std::string& id, uns
     if (status!=200) return failed("Directory HTTP request rejected");
     return parseQuarkPage(b.data,page);
 }
+// Recognize only the observed numeric service code and a strictly bounded
+// numeric size-limit message. Do not surface raw server messages or URLs.
+static std::string downloadLimitHint(const Json& doc) {
+    const auto code=doc.find("code");
+    if(code==doc.end()||!code->is_number_integer()||*code!=23018)return {};
+    for(const char* key:{"message","msg"}){
+        const auto msg=doc.find(key);
+        if(msg==doc.end()||!msg->is_string())continue;
+        const auto text=msg->get<std::string>();
+        const std::string prefix="download file size limit[";
+        if(text.size()<=prefix.size()+1||text.size()>prefix.size()+13||
+           text.compare(0,prefix.size(),prefix)!=0||text.back()!=']')continue;
+        const auto digits=text.substr(prefix.size(),text.size()-prefix.size()-1);
+        if(digits.empty()||digits.size()>12||
+           !std::all_of(digits.begin(),digits.end(),[](char c){return c>='0'&&c<='9';}))continue;
+        const auto n=std::stoull(digits);
+        if(n==0)continue;
+        if(n%(1024ULL*1024)==0)return "夸克下载大小限制："+std::to_string(n/(1024ULL*1024))+" MiB (23018)";
+        return "夸克下载大小限制："+std::to_string(n)+" B (23018)";
+    }
+    return "夸克下载通道受限 (23018)，可能超出文件大小限制";
+}
 std::string quarkDownloadHttpError(long http,const std::string& body) {
     std::string out="授权 HTTP "+std::to_string(http);
     if(body.size()>responseLimit)return out+" / 响应超限";
     try {
         const auto doc=Json::parse(body,nullptr,false);
         if(!doc.is_object())return out+" / 非 JSON";
+        const auto hint=downloadLimitHint(doc);
+        if(!hint.empty())return hint+" / HTTP "+std::to_string(http);
         for(const char* key:{"status","code"}){
             const auto it=doc.find(key);
             if(it!=doc.end()&&it->is_number_integer()){
@@ -201,7 +225,10 @@ CloudDownloadGrant parseQuarkDownload(const std::string& body,const std::string&
         std::uint64_t s=0,c=0;
         if(status==doc.end()||code==doc.end()||!number(*status,s)||!number(*code,c))
             return {{},"Unrecognized download authorization response"};
-        if(s!=200||c!=0)return {{},"Download authorization refused (status "+std::to_string(s)+", code "+std::to_string(c)+")"};
+        if(s!=200||c!=0){
+            const auto hint=downloadLimitHint(doc);
+            return {{},hint.empty()?"Download authorization refused (status "+std::to_string(s)+", code "+std::to_string(c)+")":hint};
+        }
         const auto data=doc.find("data");
         if(data==doc.end())return {{},"Download authorization missing"};
         const Json* item=&*data;
@@ -267,7 +294,7 @@ CloudDownloadGrant requestQuarkDownload(const std::string& session,const CloudEn
     option(CURLOPT_SSL_VERIFYPEER,1L);option(CURLOPT_SSL_VERIFYHOST,2L);
     option(CURLOPT_FOLLOWLOCATION,0L);option(CURLOPT_CONNECTTIMEOUT,10L);option(CURLOPT_TIMEOUT,20L);
     option(CURLOPT_NOSIGNAL,1L);option(CURLOPT_ACCEPT_ENCODING,"");
-    option(CURLOPT_USERAGENT,"Ntream/0.0.32");
+    option(CURLOPT_USERAGENT,"Ntream/0.0.33");
     option(CURLOPT_WRITEFUNCTION,&receive);option(CURLOPT_WRITEDATA,&b);
     if(cancel){option(CURLOPT_NOPROGRESS,0L);option(CURLOPT_XFERINFOFUNCTION,&progress);
         option(CURLOPT_XFERINFODATA,const_cast<std::atomic<bool>*>(cancel));}

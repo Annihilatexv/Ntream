@@ -36,7 +36,7 @@ class DownloadCenter {
     std::size_t taskSelected = 0, fileSelected = 0;
     bool visible = false, taskPage = false, sortSize = false, ready = false;
     CloudBrowser cloud;
-    bool cloudPage = true;
+    bool cloudPage = true, returnToCloud = false, taskDetails = false;
     Task* running = nullptr;
     Thread worker{};
     Clock::time_point lastPaint{};
@@ -147,8 +147,9 @@ class DownloadCenter {
             auto t=std::make_unique<Task>();t->fromCloud=true;t->cloudFile=e;t->name=e.name;
             t->accountEpoch=epoch;t->progress.total.store(e.bytes);tasks.push_back(std::move(t));
         }
-        taskSelected=first;
-        message="已加入 "+std::to_string(files.size())+" 个下载任务，按 R 查看";
+        taskSelected=first;cloudPage=false;taskPage=true;returnToCloud=true;taskDetails=false;
+        notice="已加入 "+std::to_string(files.size())+" 个下载任务";
+        message=notice;
         return true;
     }
     void cancelOrRemove() {
@@ -174,7 +175,7 @@ public:
         mkdir("sdmc:/switch",0777);mkdir("sdmc:/switch/Ntream",0777);mkdir(root,0777);
     }
     bool open() const { return visible; }
-    void show(bool tasksTab) { visible=true;taskPage=tasksTab;cloudPage=!tasksTab;notice.clear();if(cloudPage&&ready)cloud.show(); }
+    void show(bool tasksTab) { visible=true;taskPage=tasksTab;cloudPage=!tasksTab;returnToCloud=false;taskDetails=false;notice.clear();if(cloudPage&&ready)cloud.show(); }
     // Always call, even while showing the game browser.
     bool tick() {
         bool changed=cloud.tick();
@@ -218,6 +219,11 @@ public:
         cloud.stop();
     }
     void input(u64 buttons,bool touched,int x,int y) {
+        if(taskDetails){
+            if((buttons&(HidNpadButton_B|HidNpadButton_A))||
+               (touched&&(x<420||x>1150||y<150||y>580||y>=510)))taskDetails=false;
+            return;
+        }
         if(cloudPage&&cloud.modalOpen()){
             cloud.input(buttons,touched,x,y,[&](const auto& files,auto epoch,auto& message){
                 return enqueueCloud(files,epoch,message);
@@ -225,7 +231,7 @@ public:
         }
         if (buttons & HidNpadButton_StickR) {visible=false;return;}
         auto selectTab=[&](int tab){
-            cloudPage=tab==0;taskPage=tab==1;
+            cloudPage=tab==0;taskPage=tab==1;returnToCloud=false;taskDetails=false;
             if(cloudPage&&ready)cloud.show();
             if(tab==2)refresh();
         };
@@ -256,7 +262,7 @@ public:
                 auto& selected=taskPage?taskSelected:fileSelected;
                 const auto count=taskPage?tasks.size():entries.size();
                 auto i=selected/8*8+row;
-                if (i<count) {selected=i;if(!taskPage)buttons|=HidNpadButton_A;}
+                if (i<count) {selected=i;buttons|=HidNpadButton_A;}
             } else if (y>=674) {
                 if (x<520) buttons|=HidNpadButton_B;
                 else if (x<850) buttons|=HidNpadButton_Y;
@@ -266,7 +272,8 @@ public:
         if (buttons & HidNpadButton_StickR) {visible=false;return;}
         if (buttons & (HidNpadButton_L|HidNpadButton_R)) {taskPage=!taskPage;if(!taskPage)refresh();}
         if (buttons & HidNpadButton_B) {
-            if (!taskPage && folder!=root) {folder.resize(folder.rfind('/'));fileSelected=0;refresh();}
+            if(taskPage&&returnToCloud){taskPage=false;cloudPage=true;returnToCloud=false;notice.clear();}
+            else if (!taskPage && folder!=root) {folder.resize(folder.rfind('/'));fileSelected=0;refresh();}
             else visible=false;
             return;
         }
@@ -276,7 +283,7 @@ public:
         if ((buttons & HidNpadButton_Down) && selected+1<count) ++selected;
         if (buttons & HidNpadButton_Minus) {add();return;}
         if (taskPage) {
-            if (buttons & HidNpadButton_A) add();
+            if (buttons & HidNpadButton_A) {if(tasks.empty())add();else taskDetails=true;}
             else if (buttons & HidNpadButton_X) cancelOrRemove();
             else if (buttons & HidNpadButton_Y) retry();
         } else {
@@ -296,7 +303,7 @@ public:
         ui.begin();
         ui.rect(0,0,246,720,RGBA8_MAXALPHA(20,28,44));
         ui.text(28,26,"Ntream",34,white,210);
-        ui.text(30,72,"v0.0.32 / 文件管理",18,muted,210);
+        ui.text(30,72,"v0.0.33 / 文件管理",18,muted,210);
         const char* labels[]={"游戏源","聚合搜索","我的网盘","下载任务","本地文件"};
         for (int i=0;i<5;++i) {
             const bool active=i==(cloudPage?2:taskPage?3:4);
@@ -345,8 +352,24 @@ public:
             if(entries.empty())ui.text(300,285,"本地下载目录为空",23,muted,920);
         }
         ui.text(280,650,notice,16,muted,950);
-        ui.text(280,684,taskPage?"B 返回   L/R 切换   A 新建   Y 从头重试   X 取消/清除":
+        ui.text(280,684,taskPage?"B 返回   L/R 切换   A 详情   Y 重试   X 取消/清除   - 新建":
             "B 返回   L/R 切换   A 进入目录   Y 刷新   X 排序   - 下载",17,muted,950);
+        if(taskPage&&taskDetails&&taskSelected<tasks.size()){
+            const auto& t=*tasks[taskSelected];
+            ui.rect(400,130,770,470,RGBA8_MAXALPHA(12,20,33));
+            ui.rect(420,150,730,430,panel);
+            ui.text(444,168,"下载详情",30,white,680);
+            ui.text(444,222,t.name,22,white,680);
+            ui.text(444,270,std::string("状态：")+(t.authorizing.load()?"获取授权":stateText(t.state)),20,accent,680);
+            ui.text(444,310,"进度："+bytes(t.progress.received.load())+" / "+bytes(t.progress.total.load()),20,muted,680);
+            ui.text(444,350,"保存位置：SD:/downloads/",20,muted,680);
+            if(!t.error.empty()){
+                ui.text(444,392,t.error,19,RGBA8_MAXALPHA(245,174,113),680);
+                if(t.error.find("23018")!=std::string::npos)
+                    ui.text(444,434,"请先测试较小文件，核对夸克下载权限。",18,muted,680);
+            }
+            ui.rect(444,510,680,48,focus);ui.text(466,521,"A / B 返回",22,accent,640);
+        }
         ui.end();
     }
 };
