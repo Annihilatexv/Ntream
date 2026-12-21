@@ -144,7 +144,7 @@ static DownloadResult transferFile(const std::string& url,const std::string& dir
         option(CURLOPT_LOW_SPEED_LIMIT,1L);
         option(CURLOPT_LOW_SPEED_TIME,45L);
         option(CURLOPT_MAXFILESIZE_LARGE,static_cast<curl_off_t>(limit));
-        option(CURLOPT_USERAGENT,"Ntream/0.0.30");
+        option(CURLOPT_USERAGENT,"Ntream/0.0.31");
         option(CURLOPT_WRITEFUNCTION,&receive);
         option(CURLOPT_WRITEDATA,&writer);
         option(CURLOPT_NOPROGRESS,0L);
