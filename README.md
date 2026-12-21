@@ -2,7 +2,9 @@
 
 面向 Nintendo Switch 1 的纯本地聚合搜索、夸克网盘与下载客户端。
 
-**开发状态：v0.0.26 HTML 原始文本解析修复与响应诊断；真机待验收。**
+**开发状态：v0.0.26 已构建；Gamer520 真机资源区仍为空，根因待确认。**
+
+其他 Agent 接手请先阅读 [开发交接与当前进度](docs/HANDOFF.md)。
 
 ## 下载与更新
 
@@ -22,11 +24,14 @@ v0.0.13 的已核验构建为 [main #23](https://github.com/Annihilatexv/Ntream/
 
 ## 开发文档
 
+- [开发交接与当前进度](docs/HANDOFF.md)（当前基线、真机故障证据、后续排查顺序）
+- [资源二维码诊断记录](docs/QR_DIAGNOSTICS.md)
+
 - [开发计划书](docs/DEVELOPMENT_PLAN.md)
 - [搜索原型与真机验证](docs/SEARCH.md)
 - [游戏源接入开发规范](docs/SOURCE_INTEGRATION.md)（新增网站、栏目、原生筛选、解析、测试）
 - [新游戏源接入记录模板](docs/SOURCE_TEMPLATE.md)
-- [网页访问与夸克链接回传](docs/BROWSING.md)
+- [历史网页组件方案（已废止）](docs/BROWSING.md)
 
 ## 平台
 
