@@ -1,3 +1,4 @@
+#include "filename_layout.hpp"
 #include "ui.hpp"
 #include <algorithm>
 
@@ -44,9 +45,28 @@ void SearchUi::rect(int x, int y, int width, int height, std::uint32_t color) {
             pixels[row * stride + col] = color;
 }
 void SearchUi::text(int x, int y, const std::string& value, int size, std::uint32_t color, int maxWidth, bool alignRight) {
-    if (!pixels || fonts.empty() || y+size+8<clipTop || y>=clipBottom) return;
+    layoutText(x,y,value,size,color,maxWidth,alignRight,false,0);
+}
+
+void SearchUi::filename(int x, int y, std::string_view value, int size, std::uint32_t color, int width) {
+    const auto measure=[&](std::string_view part) {
+        return layoutText(0,0,part,size,0,0,false,true,0);
+    };
+    text(x,y,ntream::shortenFilename(value,width,measure),size,color,width);
+}
+
+bool SearchUi::scrollingFilename(int x, int y, std::string_view value, int size,
+                                 std::uint32_t color, int width, std::int64_t elapsedMs) {
+    const int overflow=layoutText(0,0,value,size,0,0,false,true,0)-width;
+    layoutText(x,y,value,size,color,width,false,false,ntream::filenameScrollOffset(overflow,elapsedMs));
+    return overflow>0;
+}
+
+int SearchUi::layoutText(int x, int y, std::string_view value, int size, std::uint32_t color,
+                         int maxWidth, bool alignRight, bool measure, int scroll) {
+    if (fonts.empty() || (!measure && (!pixels || y+size+8<clipTop || y>=clipBottom))) return 0;
     for (auto face : fonts) FT_Set_Pixel_Sizes(face, 0, size);
-    const int right = std::min(1280, x + maxWidth);
+    const int right = measure ? 1000000 : std::min(1280, x + maxWidth);
     auto layout = [&](int pen, bool draw) {
         for (std::size_t i = 0; i < value.size();) {
             auto first = static_cast<unsigned char>(value[i++]);
@@ -93,8 +113,9 @@ void SearchUi::text(int x, int y, const std::string& value, int size, std::uint3
         }
         return pen;
     };
-    const int pen = alignRight ? right - (layout(x, false) - x) : x;
-    layout(pen, true);
+    if (measure) return layout(x, false)-x;
+    const int pen = alignRight ? right - (layout(x, false) - x) : x-scroll;
+    return layout(pen, true)-pen;
 }
 
 void SearchUi::coverImage(int x, int y, const Cover& cover) {

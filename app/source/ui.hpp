@@ -5,6 +5,7 @@
 #include FT_FREETYPE_H
 #include <cstdint>
 #include <string>
+#include <string_view>
 #include <vector>
 
 class SearchUi {
@@ -20,7 +21,12 @@ public:
     void rect(int x, int y, int width, int height, std::uint32_t color);
     void text(int x, int y, const std::string& value, int size = 22,
               std::uint32_t color = RGBA8_MAXALPHA(230, 235, 245), int maxWidth = 1200, bool alignRight = false);
+    void filename(int x, int y, std::string_view value, int size, std::uint32_t color, int width);
+    bool scrollingFilename(int x, int y, std::string_view value, int size,
+                           std::uint32_t color, int width, std::int64_t elapsedMs);
 private:
+    int layoutText(int x, int y, std::string_view value, int size, std::uint32_t color,
+                   int width, bool alignRight, bool measure, int scroll);
     Framebuffer framebuffer{};
     FT_Library library = nullptr;
     std::vector<FT_Face> fonts;

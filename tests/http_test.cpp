@@ -1,3 +1,4 @@
+#include "../app/source/filename_layout.hpp"
 #include "../app/source/nro_install.hpp"
 #include <thread>
 #include <chrono>
@@ -39,6 +40,17 @@ int main(int argc, char** argv) {
     check(ntream::formatDownloadBytes(1024ULL*1024*1024)=="1.0 GiB", "GiB boundary");
     check(ntream::formatDownloadEta(59)=="00:59" && ntream::formatDownloadEta(3599)=="59:59" &&
           ntream::formatDownloadEta(3661)=="01:01:01", "download ETA formatting");
+    const auto columns=[](std::string_view value) {
+        int width=0;
+        for (unsigned char ch : value) if ((ch&0xc0)!=0x80) ++width;
+        return width;
+    };
+    check(ntream::shortenFilename("短.nro",6,columns)=="短.nro", "short filename unchanged");
+    check(ntream::shortenFilename("下载测试文件第十二个版本.nro",10,columns)=="下载测试文….nro",
+          "middle ellipsis keeps UTF-8 prefix and file extension");
+    check(ntream::filenameScrollOffset(90,1200)==0 && ntream::filenameScrollOffset(90,2200)==45 &&
+          ntream::filenameScrollOffset(90,3300)==90 && ntream::filenameScrollOffset(90,4400)==0,
+          "filename scroll pauses at each end");
     const std::string dir=argv[3];
     ntream::DownloadProgress transfer;
     auto exists=[&](const std::string& name){struct stat s{};return stat((dir+"/"+name).c_str(),&s)==0;};

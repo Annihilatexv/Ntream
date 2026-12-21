@@ -5,6 +5,7 @@
 #include <ntream/cloud_auth.hpp>
 #include <qrcodegen/qrcodegen.hpp>
 #include <algorithm>
+#include <chrono>
 #include <fstream>
 #include <memory>
 #include <utility>
@@ -41,8 +42,10 @@ class CloudBrowser {
     enum class Menu { None, File, Batch, Details, Install };
     Menu menu=Menu::None;
     std::size_t menuIndex=0;
+    std::chrono::steady_clock::time_point detailsOpened{};
+    bool detailNameScrolling=false;
     void closeMenu(){menu=Menu::None;menuIndex=0;}
-    void openMenu(Menu mode){menu=mode;menuIndex=0;}
+    void openMenu(Menu mode){menu=mode;menuIndex=0;detailsOpened=std::chrono::steady_clock::now();detailNameScrolling=false;}
     static void erase(std::string& s) {
         for(std::size_t i=0;i<s.size();++i)static_cast<volatile char*>(&s[0])[i]=0;
         s.clear();
@@ -141,6 +144,7 @@ class CloudBrowser {
     }
 public:
     bool modalOpen() const {return menu!=Menu::None;}
+    bool nameAnimationActive() const {return menu==Menu::Details && detailNameScrolling;}
     void dismissMenu(){closeMenu();}
     std::uint64_t accountGeneration() const { return generation; }
     std::string sessionFor(std::uint64_t epoch) const { return connected&&epoch==generation?session:std::string{}; }
@@ -303,7 +307,11 @@ public:
         const bool valid=selected<entries.size();
         const std::string name=menu==Menu::Batch?std::to_string(marked.size())+" 个已选文件":valid?entries[selected].name:"";
         ui.text(490,148,menu==Menu::Details?"文件属性":menu==Menu::Batch?"批量操作":"文件操作",28,white,566);
-        ui.text(490,192,name,20,muted,566);
+        if (menu==Menu::Details) {
+            const auto elapsed=std::chrono::duration_cast<std::chrono::milliseconds>(
+                std::chrono::steady_clock::now()-detailsOpened).count();
+            detailNameScrolling=ui.scrollingFilename(490,192,name,20,muted,566,elapsed);
+        } else ui.filename(490,192,name,20,muted,566);
         if(menu==Menu::Install&&valid){
             ui.text(490,252,"下载完成后复制到 SD:/switch/",22,white,566);
             ui.text(490,300,"安装后从 Homebrew Menu 启动",20,muted,566);
@@ -360,7 +368,7 @@ public:
                     ui.rect(297,y+17,24,22,i==selected?focus:panel);
                     if(marked.count(e.id))ui.rect(301,y+21,16,14,accent);
                 }
-                ui.text(346,y+12,e.name,20,marked.count(e.id)?accent:white,675);
+                ui.filename(346,y+12,e.name,20,marked.count(e.id)?accent:white,675);
                 ui.text(1030,y+12,e.directory?"文件夹  >":sizeText(e.bytes),19,muted,200);
             }
             if(entries.empty())ui.text(300,280,job?"正在加载…":loaded?"当前目录为空":

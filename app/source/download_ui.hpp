@@ -53,7 +53,8 @@ class DownloadCenter {
     std::vector<DownloadAction> actions;
     bool confirmRemoval = false;
     std::string removalName;
-    Clock::time_point lastPaint{};
+    Clock::time_point lastPaint{}, detailOpened{};
+    bool nameScrolling=false;
     static constexpr const char* historyPath = "sdmc:/switch/Ntream/download-history.json";
     static constexpr const char* historyBackup = "sdmc:/switch/Ntream/download-history.bak";
     static constexpr const char* historyTemp = "sdmc:/switch/Ntream/download-history.tmp";
@@ -323,7 +324,11 @@ class DownloadCenter {
             task.sampledAt = Clock::now();
             task.sampledBytes = task.progress.received.load();
             notice = pause ? "已暂停，可以在任务菜单中继续" : "正在继续下载";
-        } else taskDetails = true;
+        } else {
+            detailOpened=Clock::now();
+            nameScrolling=false;
+            taskDetails=true;
+        }
     }
     void requestRemoval() {
         if (taskSelected >= tasks.size()) return;
@@ -432,7 +437,10 @@ public:
                 running->sampledBytes=received;
             }
         }
-        if (running && visible && Clock::now()-lastPaint>=std::chrono::milliseconds(250)) changed=true;
+        const auto sincePaint=Clock::now()-lastPaint;
+        if (visible && running && sincePaint>=std::chrono::milliseconds(250)) changed=true;
+        if (visible && ((taskDetails && nameScrolling) || (cloudPage && cloud.nameAnimationActive())) &&
+            sincePaint>=std::chrono::milliseconds(40)) changed=true;
         return changed;
     }
     void stop() {
@@ -548,7 +556,7 @@ public:
         ui.begin();
         ui.rect(0,0,246,720,RGBA8_MAXALPHA(20,28,44));
         ui.text(28,26,"Ntream",34,white,210);
-        ui.text(30,72,"v0.0.52 / 文件管理",18,muted,210);
+        ui.text(30,72,"v0.0.53 / 文件管理",18,muted,210);
         const char* labels[]={"游戏源","聚合搜索","我的网盘","下载管理"};
         for (int i=0;i<4;++i) {
             const bool active=i==(cloudPage?2:3);
@@ -569,7 +577,7 @@ public:
             ui.rect(274,y,970,51,i==taskSelected?focus:panel);
             const auto received=t.progress.received.load(), total=t.progress.total.load();
             const bool completed=t.state==State::Complete;
-            ui.text(286,y+(completed?12:3),(t.fromCloud?"[夸克] ":"")+t.name,20,white,674);
+            ui.filename(286,y+(completed?12:3),(t.fromCloud?"[夸克] ":"")+t.name,20,white,674);
             if (completed) {
                 ui.text(966,y+11,ntream::formatDownloadBytes(total?total:received),21,white,262,true);
                 continue;
@@ -598,7 +606,8 @@ public:
             ui.rect(400,130,770,470,RGBA8_MAXALPHA(12,20,33));
             ui.rect(420,150,730,430,panel);
             ui.text(444,168,"下载详情",30,white,680);
-            ui.text(444,222,t.name,22,white,680);
+            const auto elapsed=std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now()-detailOpened).count();
+            nameScrolling=ui.scrollingFilename(444,222,t.name,22,white,680,elapsed);
             ui.text(444,270,std::string("状态：")+(t.progress.pause.load() && t.state==State::Running ? "已暂停" : t.authorizing.load()?"获取授权":stateText(t.state)),20,accent,680);
             ui.text(444,310,"进度："+ntream::formatDownloadBytes(t.progress.received.load())+" / "+ntream::formatDownloadBytes(t.progress.total.load()),20,muted,680);
             ui.text(444,350,"保存位置：SD:/downloads/",20,muted,680);
@@ -618,7 +627,7 @@ public:
             ui.rect(menuLeft-2,top-2,menuWidth+4,menuHeight()+4,focus);
             ui.rect(menuLeft,top,menuWidth,menuHeight(),panel);
             ui.text(menuLeft+12,top+8,"下载任务操作",20,white,menuWidth-24);
-            ui.text(menuLeft+12,top+34,tasks[taskSelected]->name,16,muted,menuWidth-24);
+            ui.filename(menuLeft+12,top+34,tasks[taskSelected]->name,16,muted,menuWidth-24);
             const auto danger=RGBA8_MAXALPHA(250,145,123);
             for (std::size_t i=0;i<actions.size();++i) {
                 const int y=top+61+static_cast<int>(i)*menuRowHeight;
@@ -638,7 +647,7 @@ public:
         if (confirmInstall) {
             ui.rect(410,200,720,355,panel);
             ui.text(440,226,"安装 NRO？",30,white,660);
-            ui.text(440,292,tasks[taskSelected]->name,21,white,660);
+            ui.filename(440,292,tasks[taskSelected]->name,21,white,660);
             ui.text(440,354,"复制到 SD:/switch/，从 Homebrew Menu 启动",19,muted,660);
             ui.rect(440,476,310,56,focus);
             ui.text(458,490,"B 返回",22,accent,280);
@@ -651,7 +660,7 @@ public:
                 removalTask->state == State::Running);
             ui.rect(410,200,720,355,panel);
             ui.text(440,226,cancel?"取消下载？":"删除所选项目？",30,danger,660);
-            ui.text(440,292,removalName,21,white,660);
+            ui.filename(440,292,removalName,21,white,660);
             ui.text(440,354,cancel?"停止任务并清理本次下载的数据。":
                 "将删除对应的 SD 卡文件，此操作无法撤销。",19,muted,660);
             ui.rect(440,476,310,56,focus);
