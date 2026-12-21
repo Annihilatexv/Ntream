@@ -128,6 +128,7 @@ static DownloadResult transferFile(const std::string& url,const std::string& dir
             option(CURLOPT_REDIR_PROTOCOLS,static_cast<long>(CURLPROTO_HTTPS));
 #endif
             option(CURLOPT_MAXREDIRS,5L);
+            option(CURLOPT_REFERER,"https://pan.quark.cn/");
             option(CURLOPT_COOKIEFILE,"");
             std::size_t start=0;
             while(start<session->size()){
@@ -144,7 +145,7 @@ static DownloadResult transferFile(const std::string& url,const std::string& dir
         option(CURLOPT_LOW_SPEED_LIMIT,1L);
         option(CURLOPT_LOW_SPEED_TIME,45L);
         option(CURLOPT_MAXFILESIZE_LARGE,static_cast<curl_off_t>(limit));
-        option(CURLOPT_USERAGENT,"Ntream/0.0.33");
+        option(CURLOPT_USERAGENT,"Ntream/0.0.34");
         option(CURLOPT_WRITEFUNCTION,&receive);
         option(CURLOPT_WRITEDATA,&writer);
         option(CURLOPT_NOPROGRESS,0L);

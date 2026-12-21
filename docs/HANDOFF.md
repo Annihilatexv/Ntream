@@ -206,3 +206,8 @@ NACP 作者字段为 Hahappify（cloud-shop 为小写）。这些线索仅证明
 A/触屏文件夹直接进入，B 返回父目录恢复页码和选中项；普通文件仍打开菜单；成功入队自动进入任务中心定位新任务，B 返回原目录；任务 A 查看详情、- 新建直链，文件图标和勾选框改进，SD:/downloads/ 不变。构建及真机结果另记。
 
 最终 [Actions #58](https://github.com/Annihilatexv/Ntream/actions/runs/50764710402) 对代码提交 `ee9ca305a222c981ce6b6ff93aee32239f301888` 的 host-tests、Switch build、NRO 校验及上传均 success。产物 Ntream-v0.0.33，artifact ID 17422141705，ZIP 1769651 字节，核验时未过期。23018 诊断合成测试通过；未独立下载 ZIP 或运行 Switch。目录交互及任务跳转待真机验收，实际网盘下载仍未通过用户验证，23018 限制未解除。
+
+
+## 17. v0.0.34 文件传输 403 排查
+
+用户反馈小文件显示 HTTP 403。当前提示与传输阶段一致，授权通常已取得，但未证实具体拒绝原因。对照 MIT 参考项目的下载请求，增加固定的公开夸克页面 Referer，保持 TLS 校验和 Cookie 原有域限制，不在跨域重定向中手工附加 Cookie。新增本地 HTTPS 对照测试；实际夸克下载、23018 问题及真机效果仍待验收。授权 URL、Cookie 及账号信息不写日志。构建结果以本次 main Actions 为准。

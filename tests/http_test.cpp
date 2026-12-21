@@ -57,6 +57,10 @@ int main(int argc, char** argv) {
           !ntream::validDownloadName("CON.txt")&&!ntream::validDownloadName(std::string("\xc0\xaf",2)),"UTF-8 and FAT-safe filenames");
     check(ntream::downloadAuthorizedHttps(base+"redirect",dir,"测试 文件.txt",transfer,scoped,contents.size(),ca).ok()&&
           exists("测试 文件.txt"),"authorized HTTPS redirect, no foreign-domain cookie and exact size");
+    check(ntream::downloadAuthorizedHttps(base+"requires-referer",dir,"referer.bin",transfer,scoped,contents.size(),ca).ok(),
+          "authorized download supplies site referer");
+    check(!ntream::downloadHttps(base+"requires-referer",dir,"no-referer.bin",transfer,ca).ok(),
+          "plain download does not send site referer");
     check(!ntream::downloadAuthorizedHttps(base,dir,"short.bin",transfer,scoped,contents.size()+1,ca).ok()&&
           !exists("short.bin")&&!exists("short.bin.ntream.part"),"reject short cloud transfer");
     check(!ntream::downloadAuthorizedHttps(base,dir,"long.bin",transfer,scoped,contents.size()-1,ca).ok()&&

@@ -13,6 +13,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if self.headers.get('Cookie'):
             self.send_error(403)
             return
+        if self.path == '/requires-referer' and self.headers.get('Referer') != 'https://pan.quark.cn/':
+            self.send_error(403)
+            return
         code = 302 if self.path in ('/redirect', '/downgrade') else 404 if self.path == '/missing' else 200
         self.send_response(code)
         if code == 302:
