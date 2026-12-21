@@ -31,7 +31,7 @@ bool validDownloadUrl(const std::string& url) {
 }
 namespace {
 struct Writer {
-    FILE* file;
+    int fd;
     DownloadProgress& progress;
     std::uint64_t limit;
     std::uint64_t written = 0;
@@ -43,11 +43,17 @@ size_t receive(char* data, size_t size, size_t count, void* opaque) {
     if (size && count > std::numeric_limits<size_t>::max()/size) return 0;
     const auto bytes = size*count;
     if (bytes > w.limit-w.written) { w.tooLarge = true; return 0; }
-    const auto n = std::fwrite(data,1,bytes,w.file);
-    w.written += n;
-    w.progress.received.store(w.written,std::memory_order_relaxed);
-    if (n != bytes) w.ioFailed = true;
-    return n;
+    size_t offset=0;
+    while (offset<bytes) {
+        if (w.progress.cancel.load(std::memory_order_relaxed)) return 0;
+        const auto n = write(w.fd,data+offset,bytes-offset);
+        if (n<0 && errno==EINTR) continue;
+        if (n<=0) {w.ioFailed=true;return 0;}
+        offset+=static_cast<size_t>(n);
+        w.written+=static_cast<std::uint64_t>(n);
+        w.progress.received.store(w.written,std::memory_order_relaxed);
+    }
+    return bytes;
 }
 int transferProgress(void* opaque, curl_off_t total, curl_off_t, curl_off_t, curl_off_t) {
     auto& w = *static_cast<Writer*>(opaque);
@@ -74,9 +80,7 @@ DownloadResult downloadHttps(const std::string& url,const std::string& directory
     if (!absent(target)) return {"Destination exists or is inaccessible"};
     const int fd = open(partial.c_str(),O_WRONLY|O_CREAT|O_EXCL,0600);
     if (fd < 0) return {"Cannot create temporary file; check SD or stale .ntream.part"};
-    FILE* file = fdopen(fd,"wb");
-    if (!file) { close(fd); std::remove(partial.c_str()); return {"Cannot open temporary file"}; }
-    Writer writer{file,progress,limit};
+    Writer writer{fd,progress,limit};
     CURL* curl = curl_easy_init();
     CURLcode code = CURLE_FAILED_INIT;
     long status = 0;
@@ -111,7 +115,7 @@ DownloadResult downloadHttps(const std::string& url,const std::string& directory
         curl_easy_getinfo(curl,CURLINFO_RESPONSE_CODE,&status);
         curl_easy_cleanup(curl);
     }
-    if (std::fclose(file) != 0) writer.ioFailed = true;
+    if (close(fd) != 0) writer.ioFailed = true;
     std::string error;
     if (progress.cancel.load()) error = "Download cancelled";
     else if (writer.tooLarge || code == CURLE_FILESIZE_EXCEEDED) error = "File exceeds FAT32-compatible limit";
