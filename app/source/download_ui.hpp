@@ -11,16 +11,20 @@
 #include <string>
 #include <set>
 #include <cerrno>
+#include <array>
+#include <cstdio>
+#include <nlohmann/json.hpp>
 #include <ntream/cloud.hpp>
 
 class DownloadCenter {
     using Clock = std::chrono::steady_clock;
-    enum class State { Waiting, Running, Complete, Failed, Cancelled };
+    enum class State { Waiting, Running, Complete, Failed, Cancelled, Interrupted };
     struct Task {
         std::string url, name, error, session;
         ntream::CloudEntry cloudFile;
         std::uint64_t accountEpoch=0;
         bool fromCloud=false;
+        bool historyOnly=false;
         std::atomic<bool> authorizing{false};
         ntream::DownloadProgress progress;
         ntream::DownloadResult result;
@@ -40,6 +44,90 @@ class DownloadCenter {
     Task* running = nullptr;
     Thread worker{};
     Clock::time_point lastPaint{};
+    static constexpr const char* historyPath = "sdmc:/switch/Ntream/download-history.json";
+    static constexpr const char* historyBackup = "sdmc:/switch/Ntream/download-history.bak";
+    static constexpr const char* historyTemp = "sdmc:/switch/Ntream/download-history.tmp";
+    bool historyError = false;
+    bool historyLoadedFromBackup = false;
+
+    bool readHistory(const char* path) {
+        auto* file = std::fopen(path, "rb");
+        if (!file) return false;
+        std::array<char, 16385> data{};
+        const auto size = std::fread(data.data(), 1, data.size(), file);
+        const bool readOk = !std::ferror(file);
+        std::fclose(file);
+        if (!readOk || size == data.size()) return false;
+        try {
+            const auto doc = nlohmann::json::parse(data.data(), data.data()+size, nullptr, false);
+            if (!doc.is_object() || !doc.contains("schema") || doc["schema"] != 1 ||
+                !doc.contains("tasks") || !doc["tasks"].is_array() || doc["tasks"].size() > 32) return false;
+            std::vector<std::unique_ptr<Task>> restored;
+            for (const auto& item : doc["tasks"]) {
+                if (!item.is_object()) return false;
+                auto name = item.value("name", std::string{});
+                const auto status = item.value("state", std::string{});
+                if (!ntream::validDownloadName(name) || !item.contains("received") ||
+                    !item.contains("total") || !item["received"].is_number_unsigned() ||
+                    !item["total"].is_number_unsigned()) return false;
+                const auto received = item["received"].get<std::uint64_t>();
+                const auto total = item["total"].get<std::uint64_t>();
+                if (received > ntream::MaxDownloadBytes || total > ntream::MaxDownloadBytes) return false;
+                auto task = std::make_unique<Task>();
+                task->name = std::move(name);
+                task->fromCloud = item.value("quark", false);
+                task->historyOnly = true;
+                task->progress.received.store(received);
+                task->progress.total.store(total);
+                if (status == "complete") task->state = State::Complete;
+                else if (status == "failed") task->state = State::Failed;
+                else if (status == "cancelled") task->state = State::Cancelled;
+                else if (status == "interrupted") task->state = State::Interrupted;
+                else return false;
+                restored.push_back(std::move(task));
+            }
+            tasks = std::move(restored);
+            return true;
+        } catch (...) {
+            return false;
+        }
+    }
+    bool writeHistory() {
+        try {
+            auto rows = nlohmann::json::array();
+            for (const auto& task : tasks) {
+                const char* status = task->state == State::Complete ? "complete" :
+                    task->state == State::Failed ? "failed" :
+                    task->state == State::Cancelled ? "cancelled" : "interrupted";
+                rows.push_back({{"name", task->name}, {"state", status}, {"quark", task->fromCloud},
+                    {"received", task->progress.received.load()}, {"total", task->progress.total.load()}});
+            }
+            const auto data = nlohmann::json{{"schema", 1}, {"tasks", std::move(rows)}}.dump();
+            if (data.size() > 16384) return false;
+            auto* file = std::fopen(historyTemp, "wb");
+            if (!file) return false;
+            const bool written = std::fwrite(data.data(), 1, data.size(), file) == data.size();
+            const bool closed = std::fclose(file) == 0;
+            if (!written || !closed) return false;
+            if (historyLoadedFromBackup) {
+                if (std::remove(historyPath) != 0 && errno != ENOENT) return false;
+            } else {
+                struct stat existing{};
+                if (stat(historyPath, &existing) == 0) {
+                    if (std::remove(historyBackup) != 0 && errno != ENOENT) return false;
+                    if (std::rename(historyPath, historyBackup) != 0) return false;
+                    historyLoadedFromBackup = true;
+                } else if (errno != ENOENT) return false;
+            }
+            if (std::rename(historyTemp, historyPath) != 0) return false;
+            historyLoadedFromBackup = false;
+            return true;
+        } catch (...) {
+            return false;
+        }
+    }
+    void saveHistory() { historyError = !writeHistory(); }
+
     static void run(void* opaque) {
         auto& t = *static_cast<Task*>(opaque);
         try {
@@ -68,6 +156,7 @@ class DownloadCenter {
             case State::Running: return "下载中";
             case State::Complete: return "已完成";
             case State::Failed: return "失败";
+            case State::Interrupted: return "已中断";
             default: return "已取消";
         }
     }
@@ -122,6 +211,7 @@ class DownloadCenter {
         t->url=std::move(url);t->name=std::move(name);
         tasks.push_back(std::move(t));
         taskPage=true;taskSelected=tasks.size()-1;notice="已加入队列";
+        saveHistory();
     }
     static std::string foldName(std::string value) {
         for(char& c:value)if(c>='A'&&c<='Z')c=static_cast<char>(c+32);
@@ -151,6 +241,7 @@ class DownloadCenter {
         taskSelected=first;cloudPage=false;taskPage=true;returnToCloud=true;taskDetails=false;
         notice="已加入 "+std::to_string(files.size())+" 个下载任务";
         message=notice;
+        saveHistory();
         return true;
     }
     void cancelOrRemove() {
@@ -161,19 +252,28 @@ class DownloadCenter {
         else {
             tasks.erase(tasks.begin()+taskSelected);
             if (taskSelected>=tasks.size()) taskSelected=tasks.empty()?0:tasks.size()-1;
+            notice="已清除记录，下载文件保留";
         }
+        saveHistory();
     }
     void retry() {
         if (tasks.empty()) return;
         auto& t=*tasks[taskSelected];
+        if (t.historyOnly) {
+            if (t.state != State::Complete)
+                notice=t.fromCloud?"请从我的网盘重新添加下载":"请按 - 重新输入下载地址";
+            return;
+        }
         if (t.state!=State::Failed && t.state!=State::Cancelled) return;
         if(t.fromCloud&&t.accountEpoch!=cloud.accountGeneration()){notice="账号会话已切换，请从网盘重新添加文件";return;}
         t.progress.cancel.store(false);t.progress.received.store(0);t.progress.total.store(t.fromCloud?t.cloudFile.bytes:0);
         t.done.store(false);t.error.clear();t.state=State::Waiting;notice="已重新排队（从头下载）";
+        saveHistory();
     }
 public:
     explicit DownloadCenter(bool networkReady):ready(networkReady) {
         mkdir("sdmc:/switch",0777);mkdir("sdmc:/switch/Ntream",0777);mkdir(root,0777);
+        if (!readHistory(historyPath)) historyLoadedFromBackup = readHistory(historyBackup);
     }
     bool open() const { return visible; }
     void show(bool tasksTab) { visible=true;taskPage=tasksTab;cloudPage=!tasksTab;returnToCloud=false;taskDetails=false;notice.clear();if(cloudPage&&ready)cloud.show(); }
@@ -188,6 +288,7 @@ public:
                 running->result.error=="Download cancelled"?State::Cancelled:State::Failed;
             if (running->state==State::Complete) running->url.clear();
             running=nullptr;
+            saveHistory();
             if (visible && !taskPage && !cloudPage) refresh();
             changed=true;
         }
@@ -195,7 +296,7 @@ public:
             for (auto& t:tasks) if (t->state==State::Waiting) {
                 if(t->fromCloud){
                     t->session=cloud.sessionFor(t->accountEpoch);
-                    if(t->session.empty()){t->state=State::Failed;t->error="网盘会话已失效，请重新添加";changed=true;break;}
+                    if(t->session.empty()){t->state=State::Failed;t->error="网盘会话已失效，请重新添加";saveHistory();changed=true;break;}
                     t->authorizing.store(true);
                 }
                 t->done.store(false);t->started=Clock::now();
@@ -205,7 +306,7 @@ public:
                 }
                 if (!running) {t->state=State::Failed;t->error="无法启动下载任务";t->authorizing.store(false);
                     for(std::size_t i=0;i<t->session.size();++i)static_cast<volatile char*>(&t->session[0])[i]=0;
-                    t->session.clear();}
+                    t->session.clear();saveHistory();}
                 changed=true;break;
             }
         }
@@ -215,7 +316,10 @@ public:
     void stop() {
         if (running) {
             running->progress.cancel.store(true);
-            threadWaitForExit(&worker);threadClose(&worker);running=nullptr;
+            threadWaitForExit(&worker);threadClose(&worker);
+            running->state = running->result.ok() ? State::Complete : State::Interrupted;
+            running=nullptr;
+            saveHistory();
         }
         cloud.stop();
     }
@@ -304,7 +408,7 @@ public:
         ui.begin();
         ui.rect(0,0,246,720,RGBA8_MAXALPHA(20,28,44));
         ui.text(28,26,"Ntream",34,white,210);
-        ui.text(30,72,"v0.0.43 / 文件管理",18,muted,210);
+        ui.text(30,72,"v0.0.44 / 文件管理",18,muted,210);
         const char* labels[]={"游戏源","聚合搜索","我的网盘","下载任务","本地文件"};
         for (int i=0;i<5;++i) {
             const bool active=i==(cloudPage?2:taskPage?3:4);
@@ -314,9 +418,11 @@ public:
         ui.text(28,606,"+ 退出",18,muted,210);
         if(cloudPage){cloud.draw(ui);ui.end();return;}
         ui.text(280,26,taskPage?"下载任务":"本地文件",32,white,940);
-        ui.text(280,76,taskPage?"应用内后台下载 / 单任务队列":"SD 卡下载目录",20,muted,940);
+        ui.text(280,76,taskPage?"任务进度与下载历史":"SD 卡下载目录",20,muted,940);
         ui.rect(274,116,970,44,panel);
-        ui.text(286,124,taskPage?"任务 "+std::to_string(tasks.size())+"/32":folder,19,white,690);
+        const auto completed = std::count_if(tasks.begin(), tasks.end(),
+            [](const auto& task) { return task->state == State::Complete; });
+        ui.text(286,124,taskPage?"已完成 "+std::to_string(completed)+"    全部 "+std::to_string(tasks.size())+"/32":folder,19,white,690);
         ui.rect(985,116,259,44,focus);
         ui.text(998,124,"- 新建 HTTPS 下载",20,accent,240);
         if (taskPage) {
@@ -334,7 +440,10 @@ public:
                     status+="  "+bytes(rate)+"/s";
                     if(rate&&total>received)status+="  剩 "+std::to_string((total-received)/rate)+"s";
                 }
-                ui.text(748,y+2,status,17,muted,480);
+                const auto statusColor = t.state == State::Complete ? RGBA8_MAXALPHA(115,220,177) :
+                    t.state == State::Failed || t.state == State::Interrupted ? RGBA8_MAXALPHA(245,174,113) :
+                    t.state == State::Running ? accent : muted;
+                ui.text(748,y+2,status,17,statusColor,480);
                 const auto percent=t.state==State::Complete?100:total?static_cast<int>(std::min(100.0,100.0*received/total)):0;
                 ui.rect(286,y+30,432,5,RGBA8_MAXALPHA(64,76,95));
                 if(percent)ui.rect(286,y+30,432*percent/100,5,accent);
@@ -352,7 +461,7 @@ public:
             }
             if(entries.empty())ui.text(300,285,"本地下载目录为空",23,muted,920);
         }
-        ui.text(280,650,notice,16,muted,950);
+        ui.text(280,650,taskPage && historyError ? "下载历史保存失败，请检查 SD 卡" : notice,16,muted,950);
         ui.text(280,684,taskPage?"B 返回   L/R 切换   A 详情   Y 重试   X 取消/清除   - 新建":
             "B 返回   L/R 切换   A 进入目录   Y 刷新   X 排序   - 下载",17,muted,950);
         if(taskPage&&taskDetails&&taskSelected<tasks.size()){
@@ -364,6 +473,8 @@ public:
             ui.text(444,270,std::string("状态：")+(t.authorizing.load()?"获取授权":stateText(t.state)),20,accent,680);
             ui.text(444,310,"进度："+bytes(t.progress.received.load())+" / "+bytes(t.progress.total.load()),20,muted,680);
             ui.text(444,350,"保存位置：SD:/downloads/",20,muted,680);
+            if(t.historyOnly && t.state != State::Complete)
+                ui.text(444,392,t.fromCloud?"历史记录 · 请从我的网盘重新添加":"历史记录 · 请按 - 重新输入下载地址",18,muted,680);
             if(!t.error.empty()){
                 ui.text(444,392,t.error,19,RGBA8_MAXALPHA(245,174,113),680);
                 if(t.error.find("23018")!=std::string::npos)
