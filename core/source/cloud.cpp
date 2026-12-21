@@ -1,0 +1,167 @@
+#include <ntream/cloud.hpp>
+#include <nlohmann/json.hpp>
+#include <curl/curl.h>
+#include <algorithm>
+#include <limits>
+#include <set>
+
+namespace ntream {
+namespace {
+using Json = nlohmann::json;
+constexpr std::size_t responseLimit = 2 * 1024 * 1024;
+CloudPage failed(const char* error, bool auth = false) {
+    CloudPage page; page.error = error; page.authRejected = auth; return page;
+}
+bool asciiId(char c) {
+    return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+           (c >= '0' && c <= '9') || c == '_' || c == '-';
+}
+bool number(const Json& value, std::uint64_t& out) {
+    if (value.is_number_unsigned()) { out = value.get<std::uint64_t>(); return true; }
+    if (!value.is_number_integer()) return false;
+    const auto n = value.get<std::int64_t>();
+    if (n < 0) return false;
+    out = static_cast<std::uint64_t>(n); return true;
+}
+bool stringField(const Json& value, const char* key, std::string& out) {
+    const auto it = value.find(key);
+    if (it == value.end() || !it->is_string()) return false;
+    out = it->get<std::string>(); return true;
+}
+bool validName(const std::string& name) {
+    if (name.empty() || name.size() > 512 || name == "." || name == "..") return false;
+    for (unsigned char c : name) if (c < 32 || c == 127) return false;
+    return true;
+}
+struct Buffer { std::string data; bool exceeded = false; };
+std::size_t receive(char* p, std::size_t size, std::size_t count, void* opaque) {
+    auto& b = *static_cast<Buffer*>(opaque);
+    if (size && count > std::numeric_limits<std::size_t>::max()/size) return 0;
+    const auto bytes = size*count;
+    if (bytes > responseLimit-b.data.size()) { b.exceeded = true; return 0; }
+    try { b.data.append(p,bytes); } catch (...) { return 0; }
+    return bytes;
+}
+int progress(void* p, curl_off_t, curl_off_t, curl_off_t, curl_off_t) {
+    return static_cast<const std::atomic<bool>*>(p)->load(std::memory_order_relaxed) ? 1 : 0;
+}
+}
+bool validCloudCookie(const std::string& cookie) {
+    if (cookie.empty() || cookie.size() > 8192) return false;
+    for (unsigned char c : cookie) if (c < 32 || c > 126) return false;
+    std::size_t begin = 0;
+    unsigned pairs = 0;
+    while (begin < cookie.size()) {
+        const auto end = cookie.find(';', begin);
+        const auto stop = end == std::string::npos ? cookie.size() : end;
+        while (begin < stop && cookie[begin]==' ') ++begin;
+        if (begin == stop) return false;
+        const auto eq = cookie.find('=',begin);
+        if (eq == std::string::npos || eq >= stop || eq == begin) return false;
+        for (auto i=begin; i<eq; ++i) {
+            const auto c = cookie[i];
+            if (!asciiId(c) && c!='.' && c!='~' && c!='%' && c!='+') return false;
+        }
+        ++pairs;
+        if (end == std::string::npos) break;
+        begin = end+1;
+    }
+    return pairs > 0;
+}
+bool validCloudId(const std::string& id) {
+    return !id.empty() && id.size() <= 128 && std::all_of(id.begin(),id.end(),asciiId);
+}
+// Endpoint/field layout observed in switch-cloud-quark (Piz, MIT, pinned commit
+// 992ca330c2d99729abedbfeef9f672c40e8d14fa). No browser impersonation or TLS downgrade.
+std::string quarkListUrl(const std::string& id, unsigned page) {
+    if (!validCloudId(id) || !page || page > CloudMaxPage) return {};
+    return "https://drive-pc.quark.cn/1/clouddrive/file/sort?pr=ucpro&fr=pc&uc_param_str=&pdir_fid="+id+
+        "&_page="+std::to_string(page)+"&_size="+std::to_string(CloudPageSize)+
+        "&_fetch_total=1&_fetch_sub_dirs=0&_sort=file_type%3Aasc%2Cfile_name%3Aasc";
+}
+CloudPage parseQuarkPage(const std::string& body, unsigned page) {
+    if (!page || page > CloudMaxPage || body.size() > responseLimit) return failed("Invalid directory response");
+    try {
+        const auto doc = Json::parse(body,nullptr,false);
+        if (!doc.is_object()) return failed("Invalid directory JSON");
+        const auto status = doc.find("status"), code = doc.find("code");
+        std::uint64_t s=0,c=0;
+        if (status==doc.end() || code==doc.end() || !number(*status,s) || !number(*code,c))
+            return failed("Unrecognized service response");
+        if (s==401 || s==403 || c==401 || c==403) return failed("Account authorization rejected",true);
+        if (s!=200 || c!=0) return failed("Service refused directory request");
+        const auto data=doc.find("data");
+        if (data==doc.end() || !data->is_object()) return failed("Directory data missing");
+        const auto list=data->find("list");
+        if (list==data->end() || !list->is_array() || list->size()>CloudPageSize)
+            return failed("Invalid directory list");
+        CloudPage out;
+        std::set<std::string> ids;
+        for (const auto& item:*list) {
+            CloudEntry e;
+            if (!item.is_object() || !stringField(item,"fid",e.id) || !validCloudId(e.id) ||
+                (!stringField(item,"file_name",e.name) && !stringField(item,"name",e.name)) ||
+                !validName(e.name) || !ids.insert(e.id).second)
+                return failed("Invalid directory entry");
+            const auto dir=item.find("dir");
+            if (dir!=item.end() && dir->is_boolean()) e.directory=dir->get<bool>();
+            else {
+                std::uint64_t n=0;
+                if (dir!=item.end() && number(*dir,n) && n<=1) e.directory=n==1;
+                else {
+                    std::string category;
+                    if (!stringField(item,"obj_category",category) && !stringField(item,"file_type",category))
+                        return failed("Unknown file type");
+                    if (category=="folder") e.directory=true;
+                    else if (category!="file") return failed("Unknown file type");
+                }
+            }
+            auto size=item.find("size");
+            if (size==item.end()) size=item.find("file_size");
+            if (size!=item.end() && !number(*size,e.bytes)) return failed("Invalid file size");
+            if (size==item.end() && !e.directory) return failed("File size missing");
+            out.entries.push_back(std::move(e));
+        }
+        out.hasNext = list->size()==CloudPageSize;
+        const auto total=data->find("total");
+        std::uint64_t count=0;
+        if (total!=data->end() && number(*total,count) && count>0)
+            out.hasNext = !list->empty() && static_cast<std::uint64_t>(page)*CloudPageSize<count;
+        if (page==CloudMaxPage) out.hasNext=false;
+        return out;
+    } catch (...) { return failed("Invalid directory response"); }
+}
+CloudPage listQuarkFolder(const std::string& cookie, const std::string& id, unsigned page,
+                          const std::atomic<bool>* cancel) {
+    const auto url=quarkListUrl(id,page);
+    if (url.empty() || !validCloudCookie(cookie)) return failed("Invalid session or directory");
+    if (cancel && cancel->load()) return failed("Request cancelled");
+    CURL* h=curl_easy_init();
+    if (!h) return failed("HTTP allocation failed");
+    Buffer b;
+    CURLcode setup=CURLE_OK;
+    auto option=[&](CURLoption k,auto v){if(setup==CURLE_OK) setup=curl_easy_setopt(h,k,v);};
+    option(CURLOPT_URL,url.c_str());
+#if LIBCURL_VERSION_NUM >= 0x075500
+    option(CURLOPT_PROTOCOLS_STR,"https");
+#else
+    option(CURLOPT_PROTOCOLS,static_cast<long>(CURLPROTO_HTTPS));
+#endif
+    option(CURLOPT_COOKIE,cookie.c_str());
+    option(CURLOPT_SSL_VERIFYPEER,1L);option(CURLOPT_SSL_VERIFYHOST,2L);
+    option(CURLOPT_FOLLOWLOCATION,0L);option(CURLOPT_CONNECTTIMEOUT,10L);option(CURLOPT_TIMEOUT,20L);
+    option(CURLOPT_NOSIGNAL,1L);option(CURLOPT_ACCEPT_ENCODING,"");
+    option(CURLOPT_USERAGENT,"Ntream/0.0.28");
+    option(CURLOPT_WRITEFUNCTION,&receive);option(CURLOPT_WRITEDATA,&b);
+    if(cancel){option(CURLOPT_NOPROGRESS,0L);option(CURLOPT_XFERINFOFUNCTION,&progress);
+        option(CURLOPT_XFERINFODATA,const_cast<std::atomic<bool>*>(cancel));}
+    const auto result=setup==CURLE_OK?curl_easy_perform(h):setup;
+    long status=0;curl_easy_getinfo(h,CURLINFO_RESPONSE_CODE,&status);
+    curl_easy_cleanup(h);
+    if (cancel && cancel->load()) return failed("Request cancelled");
+    if (result!=CURLE_OK) return failed(b.exceeded?"Directory response too large":"HTTPS directory request failed");
+    if (status==401 || status==403) return failed("Account authorization rejected",true);
+    if (status!=200) return failed("Directory HTTP request rejected");
+    return parseQuarkPage(b.data,page);
+}
+}

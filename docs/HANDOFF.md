@@ -158,3 +158,7 @@ NACP 作者字段为 Hahappify（cloud-shop 为小写）。这些线索仅证明
 ## 9. 用户新增网盘、下载与安装目标（2026-12-21）
 
 用户指定 [switch-cloud-quark](https://github.com/Piz-liu/switch-cloud-quark/tree/main) 并重新提供三个 NRO 样本，开发优先级调整为网盘浏览、下载、合法安装。参考仓库 MIT 许可，含认证、分页目录及下载源码；尚未核实真实账户接口。三个样本本次均已静态读取，未运行、未复制。新增安装范围仅限有权安装的内容，不能绕过系统校验或授权。详细证据、架构、候选里程碑及验收见 [CLOUD_INSTALL_PLAN.md](CLOUD_INSTALL_PLAN.md)。v0.0.27 仍为当前软件基线，本次只有文档变更。
+
+## 10. v0.0.28 远程目录基础（2026-12-21）
+
+新增 core/include/ntream/cloud.hpp、core/source/cloud.cpp 与 app/source/cloud_ui.hpp；独立远程网盘页和本地文件页，沿用任务中心。X 显式从 SD:/switch/Ntream/quark-cookie.txt 导入本人账号单行 Cookie（最大8192字节，应用不自动保存或删除文件）；- 清除内存会话。后台请求固定夸克 HTTPS 目录端点，启用 TLS 校验、拒绝重定向、限制响应，连接状态仅在成功解析服务端状态及列表后显示；根目录、子目录、刷新、分页与取消，失败不伪造列表。参考 MIT 源码的目录协议，保留许可证，未测试真实接口；服务拒绝时停止，不降低校验。tests/run_cloud.py 为合成目录、状态码、文件类型、非法会话/ID、取消等回归；Actions 结果另记录。扫码认证仍需核实真实接口，未开启；网盘文件下载、转存、安装、断点续传仍待实现。原有下载与搜索保持不变。真机测试先用自有账号目录与普通文件，不向聊天或仓库提供会话。

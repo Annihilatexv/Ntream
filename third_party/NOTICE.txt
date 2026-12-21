@@ -16,3 +16,6 @@ Static WebP decoding uses libwebp 1.6.0, Copyright Google Inc., BSD-3-Clause.
 See LIBWEBP.COPYING and LIBWEBP.PATENTS in the build artifact.
 
 quirc v1.2 (542848dd6b9b0eaa9587bbf25b9bc67bd8a71fca), Copyright 2010-2012 Daniel Beer, ISC License. See quirc/LICENSE.
+
+Quark directory protocol reference: switch-cloud-quark, Copyright (c) 2026 Piz, MIT.
+See SWITCH_CLOUD_QUARK.LICENSE. Ntream implements its own bounded read-only client.

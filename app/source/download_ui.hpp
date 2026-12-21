@@ -1,5 +1,6 @@
 #pragma once
 #include "ui.hpp"
+#include "cloud_ui.hpp"
 #include <ntream/download.hpp>
 #include <algorithm>
 #include <chrono>
@@ -27,6 +28,8 @@ class DownloadCenter {
     std::string folder = root, notice;
     std::size_t taskSelected = 0, fileSelected = 0;
     bool visible = false, taskPage = false, sortSize = false, ready = false;
+    CloudBrowser cloud;
+    bool cloudPage = true;
     Task* running = nullptr;
     Thread worker{};
     Clock::time_point lastPaint{};
@@ -125,10 +128,10 @@ public:
         mkdir("sdmc:/switch",0777);mkdir("sdmc:/switch/Ntream",0777);mkdir(root,0777);
     }
     bool open() const { return visible; }
-    void show(bool tasksTab) { visible=true;taskPage=tasksTab;notice.clear();if(!tasksTab)refresh(); }
+    void show(bool tasksTab) { visible=true;taskPage=tasksTab;cloudPage=!tasksTab;notice.clear(); }
     // Always call, even while showing the game browser.
     bool tick() {
-        bool changed=false;
+        bool changed=cloud.tick();
         if (running && running->done.load(std::memory_order_acquire)) {
             threadWaitForExit(&worker);threadClose(&worker);
             running->error=running->result.error;
@@ -136,7 +139,7 @@ public:
                 running->result.error=="Download cancelled"?State::Cancelled:State::Failed;
             if (running->state==State::Complete) running->url.clear();
             running=nullptr;
-            if (visible && !taskPage) refresh();
+            if (visible && !taskPage && !cloudPage) refresh();
             changed=true;
         }
         if (!running && ready) {
@@ -154,12 +157,29 @@ public:
         return changed;
     }
     void stop() {
+        cloud.stop();
         if (running) {
             running->progress.cancel.store(true);
             threadWaitForExit(&worker);threadClose(&worker);running=nullptr;
         }
     }
     void input(u64 buttons,bool touched,int x,int y) {
+        if (buttons & HidNpadButton_StickR) {visible=false;return;}
+        auto selectTab=[&](int tab){
+            cloudPage=tab==0;taskPage=tab==1;
+            if(tab==2)refresh();
+        };
+        if(touched && x<246){
+            if(y>=140 && y<258){visible=false;return;}
+            if(y>=272 && y<324){selectTab(0);return;}
+            if(y>=338 && y<390){selectTab(1);return;}
+            if(y>=404 && y<456){selectTab(2);return;}
+        }
+        if(buttons & (HidNpadButton_L|HidNpadButton_R)){
+            int tab=cloudPage?0:taskPage?1:2;
+            selectTab((tab+((buttons&HidNpadButton_L)?2:1))%3);return;
+        }
+        if(cloudPage){if(!cloud.input(buttons,touched,x,y))visible=false;return;}
         if (touched) {
             if (x<246) {
                 if (y>=140 && y<258) { visible=false;return; }
@@ -211,16 +231,17 @@ public:
         ui.begin();
         ui.rect(0,0,246,720,RGBA8_MAXALPHA(20,28,44));
         ui.text(28,26,"Ntream",34,white,210);
-        ui.text(30,72,"v0.0.27 / 文件管理",18,muted,210);
-        const char* labels[]={"游戏源","聚合搜索","我的网盘","下载任务"};
-        for (int i=0;i<4;++i) {
-            const bool active=i==(taskPage?3:2);
+        ui.text(30,72,"v0.0.28 / 文件管理",18,muted,210);
+        const char* labels[]={"游戏源","聚合搜索","我的网盘","下载任务","本地文件"};
+        for (int i=0;i<5;++i) {
+            const bool active=i==(cloudPage?2:taskPage?3:4);
             if(active)ui.rect(18,140+i*66,210,52,focus);
             ui.text(36,150+i*66,labels[i],24,active?accent:muted,190);
         }
         ui.text(28,606,"+ 退出",18,muted,210);
-        ui.text(280,26,taskPage?"下载任务":"我的网盘",32,white,940);
-        ui.text(280,76,taskPage?"应用内后台下载 / 单任务队列":"夸克网盘：未连接（授权接口待核实）",20,muted,940);
+        if(cloudPage){cloud.draw(ui);ui.end();return;}
+        ui.text(280,26,taskPage?"下载任务":"本地文件",32,white,940);
+        ui.text(280,76,taskPage?"应用内后台下载 / 单任务队列":"SD 卡下载目录",20,muted,940);
         ui.rect(274,116,970,44,panel);
         ui.text(286,124,taskPage?"任务 "+std::to_string(tasks.size())+"/32":folder,19,white,690);
         ui.rect(985,116,259,44,focus);
@@ -246,7 +267,7 @@ public:
             }
             if(tasks.empty())ui.text(300,285,"暂无任务。按 - 或 A 添加有权下载的 HTTPS 文件。",23,muted,920);
         } else {
-            ui.text(286,164,"本地已下载文件（不是远程网盘列表）",16,muted,720);
+            ui.text(286,164,"本地已下载文件",16,muted,720);
             const auto base=fileSelected/8*8;
             for(std::size_t i=base;i<std::min(base+8,entries.size());++i) {
                 const auto& e=entries[i];const int y=184+static_cast<int>(i-base)*55;

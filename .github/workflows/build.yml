@@ -14,6 +14,8 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y libcurl4-openssl-dev libwebp-dev pkg-config openssl python3-qrcode python3-pil
       - name: Test HTTPS core
         run: python3 tests/run_http.py
+      - name: Test cloud directory contracts
+        run: python3 tests/run_cloud.py
       - name: Test game discovery and source parsers
         run: python3 tests/run_search.py
       - name: Test thumbnail cache
@@ -85,13 +87,14 @@ jobs:
           sha256sum Ntream.nro > checksums.sha256
       - uses: actions/upload-artifact@v4
         with:
-          name: Ntream-v0.0.27
+          name: Ntream-v0.0.28
           path: |
             Ntream.nro
             checksums.sha256
             third_party/nlohmann/LICENSE.MIT
             third_party/README.md
             third_party/NOTICE.txt
+            third_party/SWITCH_CLOUD_QUARK.LICENSE
             third_party/LIBWEBP.COPYING
             third_party/LIBWEBP.PATENTS
             third_party/quirc/LICENSE

@@ -1,0 +1,27 @@
+#pragma once
+#include <atomic>
+#include <cstdint>
+#include <string>
+#include <vector>
+
+namespace ntream {
+constexpr unsigned CloudPageSize = 100;
+constexpr unsigned CloudMaxPage = 50;
+struct CloudEntry {
+    std::string id, name;
+    std::uint64_t bytes = 0;
+    bool directory = false;
+};
+struct CloudPage {
+    std::vector<CloudEntry> entries;
+    std::string error;
+    bool hasNext = false, authRejected = false;
+    bool ok() const { return error.empty(); }
+};
+bool validCloudCookie(const std::string& cookie);
+bool validCloudId(const std::string& id);
+std::string quarkListUrl(const std::string& id, unsigned page);
+CloudPage parseQuarkPage(const std::string& body, unsigned page);
+CloudPage listQuarkFolder(const std::string& cookie, const std::string& id, unsigned page,
+                          const std::atomic<bool>* cancel = nullptr);
+}
