@@ -34,7 +34,8 @@ class DownloadCenter {
         ntream::DownloadResult result;
         std::atomic<bool> done{false};
         State state = State::Waiting;
-        Clock::time_point started{};
+        Clock::time_point sampledAt{};
+        std::uint64_t sampledBytes = 0, currentRate = 0;
     };
     struct Entry { std::string name; std::uint64_t bytes; bool directory; };
     static constexpr const char* root = "sdmc:/downloads";
@@ -47,7 +48,7 @@ class DownloadCenter {
     bool cloudPage = true, returnToCloud = false, taskDetails = false;
     Task* running = nullptr;
     Task* removalTask = nullptr;
-    enum class DownloadAction { Details, Retry, Remove };
+    enum class DownloadAction { Details, Retry, Pause, Remove };
     bool actionMenu = false;
     std::size_t selectedAction = 0;
     std::vector<DownloadAction> actions;
@@ -159,13 +160,13 @@ class DownloadCenter {
         t.done.store(true,std::memory_order_release);
     }
     static std::string transferStatus(const Task& task, std::uint64_t received, std::uint64_t total) {
-        if (task.authorizing.load()) return "正在获取下载地址";
-        const double elapsed = std::chrono::duration<double>(Clock::now()-task.started).count();
-        const auto rate = elapsed >= 1.0 ? static_cast<std::uint64_t>(received / elapsed) : 0;
+        if (task.authorizing.load()) return "获取下载地址";
+        if (task.progress.pause.load()) return "已暂停";
+        const auto rate = task.currentRate;
         const auto speed = rate ? ntream::formatDownloadBytes(rate)+"/s" : "—";
         const auto eta = rate && total > received ?
             ntream::formatDownloadEta((total-received+rate-1)/rate) : total && received>=total ? "00:00" : "--:--";
-        return "平均 "+speed+"    剩余 "+eta;
+        return speed+"  ·  剩 "+eta;
     }
     static const char* stateText(State state) {
         switch (state) {
@@ -246,6 +247,8 @@ class DownloadCenter {
         actions = {DownloadAction::Details};
         if (taskPage) {
             const auto& task = *tasks[taskSelected];
+            if (task.state == State::Running && !task.authorizing.load() && !task.cancelRequested)
+                actions.push_back(DownloadAction::Pause);
             if (!task.historyOnly && (task.state == State::Failed || task.state == State::Cancelled))
                 actions.push_back(DownloadAction::Retry);
         }
@@ -260,7 +263,16 @@ class DownloadCenter {
         }
         actionMenu = false;
         if (actions[selectedAction] == DownloadAction::Retry) retry();
-        else taskDetails = true;
+        else if (actions[selectedAction] == DownloadAction::Pause) {
+            auto& task = *tasks[taskSelected];
+            if (task.state != State::Running || task.authorizing.load() || task.cancelRequested) return;
+            const bool pause = !task.progress.pause.load();
+            task.progress.pause.store(pause);
+            task.currentRate = 0;
+            task.sampledAt = Clock::now();
+            task.sampledBytes = task.progress.received.load();
+            notice = pause ? "已暂停，可以在任务菜单中继续" : "正在继续下载";
+        } else taskDetails = true;
     }
     void requestRemoval() {
         if (taskPage && taskSelected < tasks.size()) {
@@ -322,6 +334,7 @@ class DownloadCenter {
         if (t.state!=State::Failed && t.state!=State::Cancelled) return;
         if(t.fromCloud&&t.accountEpoch!=cloud.accountGeneration()){notice="账号会话已切换，请从网盘重新添加文件";return;}
         t.cancelRequested=false;
+        t.progress.pause.store(false);
         t.progress.cancel.store(false);t.progress.received.store(0);t.progress.total.store(t.fromCloud?t.cloudFile.bytes:0);
         t.done.store(false);t.error.clear();t.state=State::Waiting;notice="已重新排队（从头下载）";
         saveHistory();
@@ -361,7 +374,7 @@ public:
                     if(t->session.empty()){t->state=State::Failed;t->error="网盘会话已失效，请重新添加";saveHistory();changed=true;break;}
                     t->authorizing.store(true);
                 }
-                t->done.store(false);t->started=Clock::now();
+                t->done.store(false);t->sampledAt=Clock::now();t->sampledBytes=0;t->currentRate=0;
                 if (R_SUCCEEDED(threadCreate(&worker,run,t.get(),nullptr,256*1024,0x2c,-2))) {
                     if (R_SUCCEEDED(threadStart(&worker))) {running=t.get();t->state=State::Running;}
                     else threadClose(&worker);
@@ -370,6 +383,17 @@ public:
                     for(std::size_t i=0;i<t->session.size();++i)static_cast<volatile char*>(&t->session[0])[i]=0;
                     t->session.clear();saveHistory();}
                 changed=true;break;
+            }
+        }
+        if (running) {
+            const auto now=Clock::now();
+            const auto received=running->progress.received.load();
+            const double elapsed=std::chrono::duration<double>(now-running->sampledAt).count();
+            if (running->progress.pause.load() || received < running->sampledBytes || elapsed >= 0.8) {
+                running->currentRate=(!running->progress.pause.load() && received>=running->sampledBytes && elapsed>0) ?
+                    static_cast<std::uint64_t>((received-running->sampledBytes)/elapsed) : 0;
+                running->sampledAt=now;
+                running->sampledBytes=received;
             }
         }
         if (running && visible && Clock::now()-lastPaint>=std::chrono::milliseconds(250)) changed=true;
@@ -400,12 +424,12 @@ public:
             if (buttons & HidNpadButton_B) {actionMenu=false;return;}
             if ((buttons & HidNpadButton_Up) && selectedAction>0) --selectedAction;
             if ((buttons & HidNpadButton_Down) && selectedAction+1<actions.size()) ++selectedAction;
-            if (touched && x>=436 && x<1118 && y>=322) {
-                const auto row=static_cast<std::size_t>((y-322)/55);
-                if (row<actions.size() && (y-322)%55<48) {
+            if (touched && x>=515 && x<1015 && y>=306) {
+                const auto row=static_cast<std::size_t>((y-306)/43);
+                if (row<actions.size() && (y-306)%43<38) {
                     selectedAction=row;
                     selectAction();
-                } else if (y>=510 && y<554) actionMenu=false;
+                } else if (y>=440 && y<480) actionMenu=false;
             } else if (buttons & HidNpadButton_A) selectAction();
             return;
         }
@@ -494,7 +518,7 @@ public:
         ui.begin();
         ui.rect(0,0,246,720,RGBA8_MAXALPHA(20,28,44));
         ui.text(28,26,"Ntream",34,white,210);
-        ui.text(30,72,"v0.0.48 / 文件管理",18,muted,210);
+        ui.text(30,72,"v0.0.49 / 文件管理",18,muted,210);
         const char* labels[]={"游戏源","聚合搜索","我的网盘","下载任务","下载管理"};
         for (int i=0;i<5;++i) {
             const bool active=i==(cloudPage?2:taskPage?3:4);
@@ -520,16 +544,18 @@ public:
                 ui.rect(274,y,970,51,i==taskSelected?focus:panel);
                 ui.text(286,y+2,(t.fromCloud?"[夸克] ":"")+t.name,20,white,450);
                 const auto received=t.progress.received.load(), total=t.progress.total.load();
-                auto status=std::string(t.authorizing.load()?"获取授权":stateText(t.state))+"  "+ntream::formatDownloadBytes(received);
+                auto status=std::string(t.progress.pause.load() && t.state==State::Running ? "已暂停" : t.authorizing.load()?"获取授权":stateText(t.state))+"  "+ntream::formatDownloadBytes(received);
                 if (total) status+=" / "+ntream::formatDownloadBytes(total);
                 const auto statusColor = t.state == State::Complete ? RGBA8_MAXALPHA(115,220,177) :
                     t.state == State::Failed || t.state == State::Interrupted ? RGBA8_MAXALPHA(245,174,113) :
                     t.state == State::Running ? accent : muted;
-                ui.text(748,y+2,status,17,statusColor,480);
+                if (t.state==State::Running && !t.authorizing.load() && !t.progress.pause.load())
+                    status+="  ·  "+transferStatus(t,received,total);
+                ui.text(714,y+8,status,16,statusColor,516);
                 const auto percent=t.state==State::Complete?100:total?static_cast<int>(std::min(100.0,100.0*received/total)):0;
-                ui.rect(286,y+30,432,5,RGBA8_MAXALPHA(64,76,95));
-                if(percent)ui.rect(286,y+30,432*percent/100,5,accent);
-                ui.text(748,y+26,t.state==State::Running ? transferStatus(t,received,total) : t.error,16,muted,480);
+                ui.rect(286,y+30,404,5,RGBA8_MAXALPHA(64,76,95));
+                if(percent)ui.rect(286,y+30,404*percent/100,5,accent);
+                if (!t.error.empty()) ui.text(714,y+28,t.error,15,muted,516);
             }
             if(tasks.empty())ui.text(300,285,"暂无任务。请从「我的网盘」选择要下载的文件。",23,muted,920);
         } else {
@@ -552,11 +578,11 @@ public:
             ui.rect(420,150,730,430,panel);
             ui.text(444,168,"下载详情",30,white,680);
             ui.text(444,222,t.name,22,white,680);
-            ui.text(444,270,std::string("状态：")+(t.authorizing.load()?"获取授权":stateText(t.state)),20,accent,680);
+            ui.text(444,270,std::string("状态：")+(t.progress.pause.load() && t.state==State::Running ? "已暂停" : t.authorizing.load()?"获取授权":stateText(t.state)),20,accent,680);
             ui.text(444,310,"进度："+ntream::formatDownloadBytes(t.progress.received.load())+" / "+ntream::formatDownloadBytes(t.progress.total.load()),20,muted,680);
             ui.text(444,350,"保存位置：SD:/downloads/",20,muted,680);
             if(t.state == State::Running)
-                ui.text(444,392,transferStatus(t,t.progress.received.load(),t.progress.total.load()),19,muted,680);
+                ui.text(444,392,"当前速度  "+transferStatus(t,t.progress.received.load(),t.progress.total.load()),19,muted,680);
             if(t.historyOnly && t.state != State::Complete)
                 ui.text(444,392,t.fromCloud?"历史记录 · 请从我的网盘重新添加":"历史记录 · 旧版直链记录，仅可查看或删除",18,muted,680);
             if(!t.error.empty()){
@@ -578,22 +604,23 @@ public:
             ui.text(466,521,"A / B 返回",22,accent,640);
         }
         if (actionMenu && !confirmRemoval) {
-            ui.rect(410,200,720,370,panel);
-            ui.text(436,222,taskPage?"下载任务操作":"文件操作",28,white,680);
-            ui.text(436,274,taskPage?tasks[taskSelected]->name:entries[fileSelected].name,20,muted,680);
+            ui.rect(497,217,536,265,panel);
+            ui.text(515,230,taskPage?"下载任务操作":"文件操作",22,white,500);
+            ui.text(515,269,taskPage?tasks[taskSelected]->name:entries[fileSelected].name,17,muted,500);
             const auto danger=RGBA8_MAXALPHA(250,145,123);
             for (std::size_t i=0;i<actions.size();++i) {
-                const int y=322+static_cast<int>(i)*55;
+                const int y=306+static_cast<int>(i)*43;
                 const auto action=actions[i];
-                if (i==selectedAction) ui.rect(436,y,682,48,focus);
+                if (i==selectedAction) ui.rect(515,y,500,38,focus);
                 const bool cancel=taskPage && (tasks[taskSelected]->state==State::Waiting ||
                     tasks[taskSelected]->state==State::Running);
                 const char* label=action==DownloadAction::Details?"查看详情":
-                    action==DownloadAction::Retry?"重新下载":
+                    action==DownloadAction::Retry?"重试下载":
+                    action==DownloadAction::Pause?(tasks[taskSelected]->progress.pause.load()?"继续下载":"暂停下载"):
                     cancel?"取消下载":taskPage?"删除任务及本地文件":"删除本地文件";
-                ui.text(452,y+9,label,22,action==DownloadAction::Remove?danger:white,650);
+                ui.text(528,y+7,label,19,action==DownloadAction::Remove?danger:white,475);
             }
-            ui.text(436,520,"↑ / ↓ 选择    A 确定    B 返回",18,muted,680);
+            ui.text(515,446,"A 确定    B 返回",16,muted,500);
         }
         if (confirmRemoval) {
             const auto danger = RGBA8_MAXALPHA(250,145,123);

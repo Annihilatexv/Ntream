@@ -163,7 +163,7 @@ CloudPage listQuarkFolder(const std::string& session, const std::string& id, uns
     option(CURLOPT_SSL_VERIFYPEER,1L);option(CURLOPT_SSL_VERIFYHOST,2L);
     option(CURLOPT_FOLLOWLOCATION,0L);option(CURLOPT_CONNECTTIMEOUT,10L);option(CURLOPT_TIMEOUT,20L);
     option(CURLOPT_NOSIGNAL,1L);option(CURLOPT_ACCEPT_ENCODING,"");
-    option(CURLOPT_USERAGENT,"Ntream/0.0.48");
+    option(CURLOPT_USERAGENT,"Ntream/0.0.49");
     option(CURLOPT_WRITEFUNCTION,&receive);option(CURLOPT_WRITEDATA,&b);
     if(cancel){option(CURLOPT_NOPROGRESS,0L);option(CURLOPT_XFERINFOFUNCTION,&progress);
         option(CURLOPT_XFERINFODATA,const_cast<std::atomic<bool>*>(cancel));}
@@ -297,7 +297,7 @@ CloudDownloadGrant requestQuarkDownload(const std::string& session,const CloudEn
     // Match the authorization request in Piz-liu/switch-cloud-quark (MIT).
     constexpr const char* kQuarkDriveUserAgent =
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
-        "(KHTML, like Gecko) quark-cloud-drive/2.5.20 Chrome/100.0.4896.160 "
+        "(KHTML, like Gecko) quark-cloud-drive/2.5.20 Chrome/100.0.4996.160 "
         "Electron/18.3.5.4-b478491100 Safari/537.36 Channel/pckk_other_ch";
     option(CURLOPT_USERAGENT,kQuarkDriveUserAgent);
     option(CURLOPT_WRITEFUNCTION,&receive);option(CURLOPT_WRITEDATA,&b);

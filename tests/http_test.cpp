@@ -1,3 +1,5 @@
+#include <thread>
+#include <chrono>
 #include "../app/source/download_format.hpp"
 #include <ntream/http.hpp>
 #include <ntream/download.hpp>
@@ -113,6 +115,20 @@ int main(int argc, char** argv) {
         std::ifstream occupied(dir+"/Ntream-transfer-0.ntream.part", std::ios::binary);
         const std::string payload((std::istreambuf_iterator<char>(occupied)),{});
         check(payload == stale, "preserve occupied temporary slot");
+    }
+    for (const std::string endpoint : {"range", "requires-referer"}) {
+        ntream::DownloadProgress pausable;
+        pausable.pause.store(true);
+        ntream::DownloadResult pausedResult;
+        const auto expected = endpoint == "range" ? rangeFixture.size() : contents.size();
+        std::thread worker([&] {
+            pausedResult = ntream::downloadAuthorizedHttps(base+endpoint,dir,"paused-"+endpoint+".bin",pausable,scoped,expected,ca);
+        });
+        std::this_thread::sleep_for(std::chrono::milliseconds(250));
+        check(pausable.received.load()==0, "paused download does not write bytes");
+        pausable.pause.store(false);
+        worker.join();
+        check(pausedResult.ok() && pausable.received.load()==expected, "paused download continues");
     }
     transfer.cancel.store(true);
     check(!ntream::downloadHttps(base,dir,"cancelled.bin",transfer,ca).ok() &&

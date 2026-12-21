@@ -9,7 +9,7 @@ namespace ntream {
 constexpr std::uint64_t MaxDownloadBytes = 0xffffffffULL;
 struct DownloadProgress {
     std::atomic<std::uint64_t> received{0}, total{0};
-    std::atomic<bool> cancel{false};
+    std::atomic<bool> cancel{false}, pause{false};
 };
 struct DownloadResult {
     std::string error;
