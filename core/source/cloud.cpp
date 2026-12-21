@@ -163,7 +163,7 @@ CloudPage listQuarkFolder(const std::string& session, const std::string& id, uns
     option(CURLOPT_SSL_VERIFYPEER,1L);option(CURLOPT_SSL_VERIFYHOST,2L);
     option(CURLOPT_FOLLOWLOCATION,0L);option(CURLOPT_CONNECTTIMEOUT,10L);option(CURLOPT_TIMEOUT,20L);
     option(CURLOPT_NOSIGNAL,1L);option(CURLOPT_ACCEPT_ENCODING,"");
-    option(CURLOPT_USERAGENT,"Ntream/0.0.42");
+    option(CURLOPT_USERAGENT,"Ntream/0.0.43");
     option(CURLOPT_WRITEFUNCTION,&receive);option(CURLOPT_WRITEDATA,&b);
     if(cancel){option(CURLOPT_NOPROGRESS,0L);option(CURLOPT_XFERINFOFUNCTION,&progress);
         option(CURLOPT_XFERINFODATA,const_cast<std::atomic<bool>*>(cancel));}

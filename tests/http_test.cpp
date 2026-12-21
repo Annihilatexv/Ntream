@@ -79,6 +79,20 @@ int main(int argc, char** argv) {
         const std::string payload((std::istreambuf_iterator<char>(file)),{});
         check(payload == rangeFixture && !exists(name+".ntream.part"), "range payload and cleanup");
     }
+    const std::string stale = "old partial";
+    for (const std::string name : {"stale.bin", "stale-failure.bin"}) {
+        std::ofstream oldPart(dir+"/"+name+".ntream.part",std::ios::binary);
+        oldPart << stale;
+    }
+    check(ntream::downloadHttps(base,dir,"stale.bin",transfer,ca).ok() &&
+          exists("stale.bin") && !exists("stale.bin.1.ntream.part"), "stale partial does not block download");
+    check(!ntream::downloadHttps(base+"missing",dir,"stale-failure.bin",transfer,ca).ok() &&
+          !exists("stale-failure.bin") && !exists("stale-failure.bin.1.ntream.part"), "cleanup only new partial");
+    for (const std::string name : {"stale.bin", "stale-failure.bin"}) {
+        std::ifstream oldPart(dir+"/"+name+".ntream.part",std::ios::binary);
+        const std::string payload((std::istreambuf_iterator<char>(oldPart)),{});
+        check(payload == stale, "preserve original partial");
+    }
     transfer.cancel.store(true);
     check(!ntream::downloadHttps(base,dir,"cancelled.bin",transfer,ca).ok() &&
           !exists("cancelled.bin") && !exists("cancelled.bin.ntream.part"),"download cancellation");

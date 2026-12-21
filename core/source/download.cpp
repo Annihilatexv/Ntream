@@ -306,10 +306,21 @@ static DownloadResult transferFile(const std::string& url,const std::string& dir
         limit == 0 || limit > MaxDownloadBytes) return {"Invalid HTTPS download or filename"};
     if(session&&(!validQuarkSession(*session)||expected>limit))return {"Invalid authorized session or file exceeds FAT32 limit"};
     const auto target = directory + "/" + name;
-    const auto partial = target + ".ntream.part";
     if (!absent(target)) return {"Destination exists or is inaccessible"};
-    const int fd = open(partial.c_str(),O_WRONLY|O_CREAT|O_EXCL,0600);
-    if (fd < 0) return {"Cannot create temporary file; check SD or stale .ntream.part"};
+    std::string partial;
+    int fd = -1;
+    for (int attempt = 0; attempt < 32; ++attempt) {
+        partial = target + (attempt ? "." + std::to_string(attempt) : "") + ".ntream.part";
+        fd = open(partial.c_str(), O_WRONLY | O_CREAT | O_EXCL, 0600);
+        if (fd >= 0) break;
+        const int openError = errno;
+        if (openError == EEXIST) continue;
+        if (openError == ENOSPC) return {"SD card has no space for the temporary file"};
+        if (openError == EROFS || openError == EACCES)
+            return {"Download directory is read-only or inaccessible"};
+        return {"Cannot create temporary file (SD error " + std::to_string(openError) + ")"};
+    }
+    if (fd < 0) return {"Too many temporary files for this download"};
     Writer writer{fd,progress,session?expected:limit};
     writer.expectedKnown=session!=nullptr;
     CURL* curl = curl_easy_init();
@@ -367,7 +378,7 @@ static DownloadResult transferFile(const std::string& url,const std::string& dir
         const auto host = std::string_view(url).substr(8, hostEnd - 8);
         const auto isQuark = host == "quark.cn" ||
             (host.size() > 9 && host.substr(host.size() - 9) == ".quark.cn");
-        option(CURLOPT_USERAGENT,session && isQuark ? kQuarkDriveUserAgent : "Ntream/0.0.42");
+        option(CURLOPT_USERAGENT,session && isQuark ? kQuarkDriveUserAgent : "Ntream/0.0.43");
         option(CURLOPT_HEADERFUNCTION,&recordResponse);
         option(CURLOPT_HEADERDATA,&writer);
         option(CURLOPT_WRITEFUNCTION,&receive);
@@ -416,7 +427,7 @@ static DownloadResult transferFile(const std::string& url,const std::string& dir
 #ifdef NTREAM_SWITCH
     if (session && !progress.cancel.load() && (error.empty() || tryRange)) {
         if (auto* log = std::fopen("sdmc:/switch/Ntream/download-speed.log", "w")) {
-            std::fprintf(log, "Ntream 0.0.42\nMode: %s\nCompleted: %d\nRanges: %d\n",
+            std::fprintf(log, "Ntream 0.0.43\nMode: %s\nCompleted: %d\nRanges: %d\n",
                 ranged ? (speeds.lanes == 4 ? "four ranges" : "two ranges") :
                     tryRange ? "single fallback" : "single",
                 error.empty() ? 1 : 0, speeds.lanes);
@@ -436,7 +447,7 @@ static DownloadResult transferFile(const std::string& url,const std::string& dir
 #ifdef NTREAM_SWITCH
             // Keep only the latest failed transfer. Never write request headers or URLs.
             if (auto* log = std::fopen("sdmc:/switch/Ntream/download-diagnostic.log", "w")) {
-                std::fprintf(log, "Ntream 0.0.42%s\nResponse statuses:", summary.c_str());
+                std::fprintf(log, "Ntream 0.0.43%s\nResponse statuses:", summary.c_str());
                 for (std::size_t i = 0; i < writer.responseCount; ++i)
                     std::fprintf(log, " %ld", writer.responses[i]);
                 std::fprintf(log, "\nExpected bytes: %llu\nWritten bytes: %llu\n",
