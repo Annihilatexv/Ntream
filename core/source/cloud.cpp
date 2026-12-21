@@ -296,7 +296,9 @@ CloudDownloadGrant requestQuarkDownload(const std::string& session,const CloudEn
     option(CURLOPT_NOSIGNAL,1L);option(CURLOPT_ACCEPT_ENCODING,"");
     // Match the authorization request in Piz-liu/switch-cloud-quark (MIT).
     constexpr const char* kQuarkDriveUserAgent =
-        "Mozilla/5.0 (Windows NT 10.0;
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+        "(KHTML, like Gecko) quark-cloud-drive/2.5.20 Chrome/100.0.4896.160 "
+        "Electron/18.3.5.4-b478491100 Safari/537.36 Channel/pckk_other_ch";
     option(CURLOPT_USERAGENT,kQuarkDriveUserAgent);
     option(CURLOPT_WRITEFUNCTION,&receive);option(CURLOPT_WRITEDATA,&b);
     if(cancel){option(CURLOPT_NOPROGRESS,0L);option(CURLOPT_XFERINFOFUNCTION,&progress);
