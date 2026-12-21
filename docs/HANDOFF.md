@@ -188,3 +188,5 @@ NACP 作者字段为 Hahappify（cloud-shop 为小写）。这些线索仅证明
 ## 14. v0.0.31 默认下载目录（2026-12-21）
 
 用户指定默认下载目录必须是 SD:/downloads/。DownloadCenter 的共享 root 改为 sdmc:/downloads，网盘下载、直链下载、临时文件、目标同名检查、本地文件列表均沿用该 root。启动尝试创建目录，旧路径下文件不自动迁移或删除；账号会话及配置仍在原位置。此版只调整目录与版本号，不改变下载协议、续传、并发、安装等功能。原定 v0.0.31 续传里程碑顺延。真实网盘下载仍待验收；构建结果另记。
+
+最终 [Actions #54](https://github.com/Annihilatexv/Ntream/actions/runs/50757562210) 对代码提交 `700e0a64b09a67b69fac8a7feda1d14ca066e50f` 的 host-tests、Switch build、NRO 校验及上传均 success。产物 Ntream-v0.0.31，artifact ID 17417959505，ZIP 1759227 字节，核验时未过期。未独立下载 ZIP，真实网盘下载及新目录仍待真机验收。

@@ -2,7 +2,7 @@
 
 面向 Nintendo Switch 1 的纯本地聚合搜索、夸克网盘与下载客户端。
 
-**开发状态：v0.0.31 将默认下载目录调整为 SD:/downloads/；v0.0.29 扫码与目录浏览已由用户真机确认，网盘下载及新路径待真机验收。**
+**开发状态：v0.0.31 将默认下载目录调整为 SD:/downloads/；v0.0.29 扫码与目录浏览已由用户真机确认，[Actions #54](https://github.com/Annihilatexv/Ntream/actions/runs/50757562210) 主机测试及 Switch 构建通过，网盘下载及新路径待真机验收。**
 
 其他 Agent 接手请先阅读 [开发交接与当前进度](docs/HANDOFF.md)。
 
