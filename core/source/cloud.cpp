@@ -1,4 +1,5 @@
 #include <ntream/cloud.hpp>
+#include <ntream/cloud_auth.hpp>
 #include <nlohmann/json.hpp>
 #include <sys/select.h>
 #include <curl/curl.h>
@@ -132,10 +133,10 @@ CloudPage parseQuarkPage(const std::string& body, unsigned page) {
         return out;
     } catch (...) { return failed("Invalid directory response"); }
 }
-CloudPage listQuarkFolder(const std::string& cookie, const std::string& id, unsigned page,
+CloudPage listQuarkFolder(const std::string& session, const std::string& id, unsigned page,
                           const std::atomic<bool>* cancel) {
     const auto url=quarkListUrl(id,page);
-    if (url.empty() || !validCloudCookie(cookie)) return failed("Invalid session or directory");
+    if (url.empty() || !validQuarkSession(session)) return failed("Invalid session or directory");
     if (cancel && cancel->load()) return failed("Request cancelled");
     CURL* h=curl_easy_init();
     if (!h) return failed("HTTP allocation failed");
@@ -148,11 +149,18 @@ CloudPage listQuarkFolder(const std::string& cookie, const std::string& id, unsi
 #else
     option(CURLOPT_PROTOCOLS,static_cast<long>(CURLPROTO_HTTPS));
 #endif
-    option(CURLOPT_COOKIE,cookie.c_str());
+    option(CURLOPT_COOKIEFILE,"");
+    std::size_t start=0;
+    while(start<session.size()){
+        const auto end=session.find('\n',start);
+        const auto line=session.substr(start,end-start);
+        option(CURLOPT_COOKIELIST,line.c_str());
+        start=end+1;
+    }
     option(CURLOPT_SSL_VERIFYPEER,1L);option(CURLOPT_SSL_VERIFYHOST,2L);
     option(CURLOPT_FOLLOWLOCATION,0L);option(CURLOPT_CONNECTTIMEOUT,10L);option(CURLOPT_TIMEOUT,20L);
     option(CURLOPT_NOSIGNAL,1L);option(CURLOPT_ACCEPT_ENCODING,"");
-    option(CURLOPT_USERAGENT,"Ntream/0.0.28");
+    option(CURLOPT_USERAGENT,"Ntream/0.0.29");
     option(CURLOPT_WRITEFUNCTION,&receive);option(CURLOPT_WRITEDATA,&b);
     if(cancel){option(CURLOPT_NOPROGRESS,0L);option(CURLOPT_XFERINFOFUNCTION,&progress);
         option(CURLOPT_XFERINFODATA,const_cast<std::atomic<bool>*>(cancel));}

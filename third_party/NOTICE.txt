@@ -19,3 +19,7 @@ quirc v1.2 (542848dd6b9b0eaa9587bbf25b9bc67bd8a71fca), Copyright 2010-2012 Danie
 
 Quark directory protocol reference: switch-cloud-quark, Copyright (c) 2026 Piz, MIT.
 See SWITCH_CLOUD_QUARK.LICENSE. Ntream implements its own bounded read-only client.
+
+QR generation: Project Nayuki, QR Code generator library (C++), MIT License.
+Source copied with original notices from switch-cloud-quark commit 992ca330c2d99729abedbfeef9f672c40e8d14fa; see qrcodegen/LICENSE.
+Quark native QR protocol is referenced from the same upstream Piz project; authentication and cookie scoping are independently implemented.

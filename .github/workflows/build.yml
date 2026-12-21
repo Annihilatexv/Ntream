@@ -87,7 +87,7 @@ jobs:
           sha256sum Ntream.nro > checksums.sha256
       - uses: actions/upload-artifact@v4
         with:
-          name: Ntream-v0.0.28
+          name: Ntream-v0.0.29
           path: |
             Ntream.nro
             checksums.sha256
@@ -95,6 +95,7 @@ jobs:
             third_party/README.md
             third_party/NOTICE.txt
             third_party/SWITCH_CLOUD_QUARK.LICENSE
+            third_party/qrcodegen/LICENSE
             third_party/LIBWEBP.COPYING
             third_party/LIBWEBP.PATENTS
             third_party/quirc/LICENSE

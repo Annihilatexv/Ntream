@@ -1,4 +1,6 @@
 #include <ntream/cloud.hpp>
+#include <ntream/cloud_auth.hpp>
+#include <qrcodegen/qrcodegen.hpp>
 #include <cassert>
 #include <iostream>
 int main() {
@@ -23,8 +25,29 @@ int main() {
     assert(!parseQuarkPage(R"({"status":200,"code":0,"data":{"list":[{"fid":"bad&x","file_name":"demo","dir":true}]}})",1).ok());
     assert(!parseQuarkPage(R"({"status":200,"code":0,"data":{"list":[{"fid":"f","file_name":"demo","dir":false,"size":-1}]}})",1).ok());
     assert(!parseQuarkPage(R"({"status":200,"code":0,"data":{"list":[{"fid":"f","file_name":"demo","dir":true},{"fid":"f","file_name":"demo","dir":true}]}})",1).ok());
+    const std::string record="#HttpOnly_.quark.cn\tTRUE\t/\tTRUE\t0\tfixture\tdemo";
+    assert(validQuarkSession(record+"\n"));
+    assert(!validQuarkSession(record));
+    assert(!validQuarkSession("fixture=demo"));
+    assert(!validQuarkSession("pan.quark.cn\tFALSE\t/\tTRUE\t0\tfixture\tdemo\n"));
+    assert(!validQuarkSession(".evilquark.cn\tTRUE\t/\tTRUE\t0\tfixture\tdemo\n"));
+    assert(!validQuarkSession("quark.cn\tFALSE\t/\tTRUE\t0\tfixture\tdemo\n"));
+    assert(filterQuarkSession({record,record,"pan.quark.cn\tFALSE\t/\tTRUE\t0\tfixture\tdemo"})==record+"\n");
+    assert(parseQrToken(R"({"status":2000000,"data":{"members":{"token":"fixture-qr"}}})")=="fixture-qr");
+    assert(parseQrToken(R"({"status":2000000,"data":{"members":{"token":"bad\nvalue"}}})").empty());
+    assert(parseQrToken(R"({"status":50004001})").empty());
+    std::string ticket;
+    assert(parseQrPoll(R"({"status":50004001})",ticket)==QrPoll::Waiting&&ticket.empty());
+    assert(parseQrPoll(R"({"status":50004002})",ticket)==QrPoll::Rejected);
+    assert(parseQrPoll(R"({"status":2000000,"data":{"members":{"service_ticket":"fixture-ticket"}}})",ticket)==QrPoll::Confirmed&&ticket=="fixture-ticket");
+    assert(parseQrPoll(R"({"status":2000000})",ticket)==QrPoll::Invalid&&ticket.empty());
+    assert(parseQrPoll("{}",ticket)==QrPoll::Invalid);
+    assert(quarkQrUrl("a&b").find("token=a%26b&")!=std::string::npos);
+    const auto qr=qrcodegen::QrCode::encodeText(quarkQrUrl("fixture-qr").c_str(),qrcodegen::QrCode::Ecc::MEDIUM);
+    assert(qr.getSize()>21&&qr.getModule(0,0));
     std::atomic<bool> cancel{true};
-    assert(!listQuarkFolder("fixture=example","0",1,&cancel).ok());
+    assert(!quarkQrLogin(cancel,[](const std::string&){assert(false);}).ok());
+    assert(!listQuarkFolder(record+"\n","0",1,&cancel).ok());
     assert(!listQuarkFolder("bad\ncookie","0",1).ok());
     std::cout<<"PASS cloud session validation and synthetic directory responses\n";
 }

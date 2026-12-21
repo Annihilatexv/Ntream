@@ -22,6 +22,6 @@ bool validCloudCookie(const std::string& cookie);
 bool validCloudId(const std::string& id);
 std::string quarkListUrl(const std::string& id, unsigned page);
 CloudPage parseQuarkPage(const std::string& body, unsigned page);
-CloudPage listQuarkFolder(const std::string& cookie, const std::string& id, unsigned page,
+CloudPage listQuarkFolder(const std::string& session, const std::string& id, unsigned page,
                           const std::atomic<bool>* cancel = nullptr);
 }

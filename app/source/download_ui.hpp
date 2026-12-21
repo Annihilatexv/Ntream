@@ -128,7 +128,7 @@ public:
         mkdir("sdmc:/switch",0777);mkdir("sdmc:/switch/Ntream",0777);mkdir(root,0777);
     }
     bool open() const { return visible; }
-    void show(bool tasksTab) { visible=true;taskPage=tasksTab;cloudPage=!tasksTab;notice.clear(); }
+    void show(bool tasksTab) { visible=true;taskPage=tasksTab;cloudPage=!tasksTab;notice.clear();if(cloudPage&&ready)cloud.show(); }
     // Always call, even while showing the game browser.
     bool tick() {
         bool changed=cloud.tick();
@@ -167,6 +167,7 @@ public:
         if (buttons & HidNpadButton_StickR) {visible=false;return;}
         auto selectTab=[&](int tab){
             cloudPage=tab==0;taskPage=tab==1;
+            if(cloudPage&&ready)cloud.show();
             if(tab==2)refresh();
         };
         if(touched && x<246){
@@ -231,7 +232,7 @@ public:
         ui.begin();
         ui.rect(0,0,246,720,RGBA8_MAXALPHA(20,28,44));
         ui.text(28,26,"Ntream",34,white,210);
-        ui.text(30,72,"v0.0.28 / 文件管理",18,muted,210);
+        ui.text(30,72,"v0.0.29 / 文件管理",18,muted,210);
         const char* labels[]={"游戏源","聚合搜索","我的网盘","下载任务","本地文件"};
         for (int i=0;i<5;++i) {
             const bool active=i==(cloudPage?2:taskPage?3:4);
