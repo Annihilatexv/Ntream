@@ -430,13 +430,13 @@ static DownloadResult transferFile(const std::string& url,const std::string& dir
         // Match the transfer request in Piz-liu/switch-cloud-quark (MIT).
         constexpr const char* kQuarkDriveUserAgent =
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
-        "(KHTML, like Gecko) quark-cloud-drive/2.5.20 Chrome/100.0.5196.160 "
+        "(KHTML, like Gecko) quark-cloud-drive/2.5.20 Chrome/100.0.5296.160 "
         "Electron/18.3.5.4-b478491100 Safari/537.36 Channel/pckk_other_ch";
         const auto hostEnd = url.find_first_of("/:?", 8);
         const auto host = std::string_view(url).substr(8, hostEnd - 8);
         const auto isQuark = host == "quark.cn" ||
             (host.size() > 9 && host.substr(host.size() - 9) == ".quark.cn");
-        option(CURLOPT_USERAGENT,session && isQuark ? kQuarkDriveUserAgent : "Ntream/0.0.51");
+        option(CURLOPT_USERAGENT,session && isQuark ? kQuarkDriveUserAgent : "Ntream/0.0.52");
         option(CURLOPT_HEADERFUNCTION,&recordResponse);
         option(CURLOPT_HEADERDATA,&writer);
         option(CURLOPT_WRITEFUNCTION,&receive);
@@ -485,7 +485,7 @@ static DownloadResult transferFile(const std::string& url,const std::string& dir
 #ifdef NTREAM_SWITCH
     if (session && !progress.cancel.load() && (error.empty() || tryRange)) {
         if (auto* log = std::fopen("sdmc:/switch/Ntream/download-speed.log", "w")) {
-            std::fprintf(log, "Ntream 0.0.51\nMode: %s\nCompleted: %d\nRanges: %d\n",
+            std::fprintf(log, "Ntream 0.0.52\nMode: %s\nCompleted: %d\nRanges: %d\n",
                 ranged ? (speeds.lanes == 4 ? "four ranges" : "two ranges") :
                     tryRange ? "single fallback" : "single",
                 error.empty() ? 1 : 0, speeds.lanes);
@@ -506,7 +506,7 @@ static DownloadResult transferFile(const std::string& url,const std::string& dir
 #ifdef NTREAM_SWITCH
             // Keep only the latest failed transfer. Never write request headers or URLs.
             if (auto* log = std::fopen("sdmc:/switch/Ntream/download-diagnostic.log", "w")) {
-                std::fprintf(log, "Ntream 0.0.51%s\nResponse statuses:", summary.c_str());
+                std::fprintf(log, "Ntream 0.0.52%s\nResponse statuses:", summary.c_str());
                 for (std::size_t i = 0; i < writer.responseCount; ++i)
                     std::fprintf(log, " %ld", writer.responses[i]);
                 std::fprintf(log, "\nExpected bytes: %llu\nWritten bytes: %llu\n",
