@@ -163,7 +163,7 @@ CloudPage listQuarkFolder(const std::string& session, const std::string& id, uns
     option(CURLOPT_SSL_VERIFYPEER,1L);option(CURLOPT_SSL_VERIFYHOST,2L);
     option(CURLOPT_FOLLOWLOCATION,0L);option(CURLOPT_CONNECTTIMEOUT,10L);option(CURLOPT_TIMEOUT,20L);
     option(CURLOPT_NOSIGNAL,1L);option(CURLOPT_ACCEPT_ENCODING,"");
-    option(CURLOPT_USERAGENT,"Ntream/0.0.37");
+    option(CURLOPT_USERAGENT,"Ntream/0.0.38");
     option(CURLOPT_WRITEFUNCTION,&receive);option(CURLOPT_WRITEDATA,&b);
     if(cancel){option(CURLOPT_NOPROGRESS,0L);option(CURLOPT_XFERINFOFUNCTION,&progress);
         option(CURLOPT_XFERINFODATA,const_cast<std::atomic<bool>*>(cancel));}
@@ -294,7 +294,10 @@ CloudDownloadGrant requestQuarkDownload(const std::string& session,const CloudEn
     option(CURLOPT_SSL_VERIFYPEER,1L);option(CURLOPT_SSL_VERIFYHOST,2L);
     option(CURLOPT_FOLLOWLOCATION,0L);option(CURLOPT_CONNECTTIMEOUT,10L);option(CURLOPT_TIMEOUT,20L);
     option(CURLOPT_NOSIGNAL,1L);option(CURLOPT_ACCEPT_ENCODING,"");
-    option(CURLOPT_USERAGENT,"Ntream/0.0.37");
+    // Match the authorization request in Piz-liu/switch-cloud-quark (MIT).
+    constexpr const char* kQuarkDriveUserAgent =
+        "Mozilla/5.0 (Windows NT 10.0;
+    option(CURLOPT_USERAGENT,kQuarkDriveUserAgent);
     option(CURLOPT_WRITEFUNCTION,&receive);option(CURLOPT_WRITEDATA,&b);
     if(cancel){option(CURLOPT_NOPROGRESS,0L);option(CURLOPT_XFERINFOFUNCTION,&progress);
         option(CURLOPT_XFERINFODATA,const_cast<std::atomic<bool>*>(cancel));}
