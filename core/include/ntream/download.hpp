@@ -17,6 +17,10 @@ struct DownloadResult {
 };
 bool validDownloadName(const std::string& name);
 bool validDownloadUrl(const std::string& url);
+// Cloud URLs come from authorized provider responses, with original cookie scopes.
+DownloadResult downloadAuthorizedHttps(const std::string& url,const std::string& directory,
+    const std::string& name,DownloadProgress& progress,const std::string& session,
+    std::uint64_t expectedBytes,const std::string& caFile = {});
 // directory must be an existing, application-controlled local directory.
 // Only a completed HTTP 200 transfer is published. No redirect or overwrite.
 // caFile is for explicit trusted CA configuration, e.g. offline TLS tests.

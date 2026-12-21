@@ -18,6 +18,13 @@ struct CloudPage {
     bool hasNext = false, authRejected = false;
     bool ok() const { return error.empty(); }
 };
+struct CloudDownloadGrant {
+    std::string url,error;
+    bool ok() const { return error.empty() && !url.empty(); }
+};
+CloudDownloadGrant parseQuarkDownload(const std::string& body,const std::string& id,std::uint64_t expectedBytes);
+CloudDownloadGrant requestQuarkDownload(const std::string& session,const CloudEntry& entry,
+                                        const std::atomic<bool>* cancel=nullptr);
 bool validCloudCookie(const std::string& cookie);
 bool validCloudId(const std::string& id);
 std::string quarkListUrl(const std::string& id, unsigned page);

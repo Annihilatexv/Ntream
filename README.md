@@ -2,7 +2,7 @@
 
 面向 Nintendo Switch 1 的纯本地聚合搜索、夸克网盘与下载客户端。
 
-**开发状态：v0.0.29 新增原生夸克扫码登录及会话自动保存，[Actions #50](https://github.com/Annihilatexv/Ntream/actions/runs/50755115574) 主机测试、Switch 构建和无账号二维码挑战探测通过，真实账号和真机验收待完成。**
+**开发状态：用户已确认 v0.0.29 扫码登录及目录浏览真机正常；v0.0.30 新增网盘文件下载、多选及任务队列联动，构建和下载验收见交接记录。**
 
 其他 Agent 接手请先阅读 [开发交接与当前进度](docs/HANDOFF.md)。
 
@@ -24,7 +24,7 @@ v0.0.13 的已核验构建为 [main #23](https://github.com/Annihilatexv/Ntream/
 
 ## 致谢 / Acknowledgements
 
-- [Piz-liu/switch-cloud-quark](https://github.com/Piz-liu/switch-cloud-quark) — 感谢 Piz 开源 Nintendo Switch 夸克网盘客户端，为 Ntream 的夸克目录协议、分页及扫码登录方案提供参考。参考版本：[992ca33](https://github.com/Piz-liu/switch-cloud-quark/tree/992ca330c2d99729abedbfeef9f672c40e8d14fa)，MIT License，Copyright (c) 2026 Piz。原许可证见 [SWITCH_CLOUD_QUARK.LICENSE](third_party/SWITCH_CLOUD_QUARK.LICENSE)。Ntream 的原生界面、任务调度和安全网络层为独立实现，并非该项目的 fork。
+- [Piz-liu/switch-cloud-quark](https://github.com/Piz-liu/switch-cloud-quark) — 感谢 Piz 开源 Nintendo Switch 夸克网盘客户端，为 Ntream 的夸克目录协议、分页、扫码登录及文件下载授权方案提供参考。参考版本：[992ca33](https://github.com/Piz-liu/switch-cloud-quark/tree/992ca330c2d99729abedbfeef9f672c40e8d14fa)，MIT License，Copyright (c) 2026 Piz。原许可证见 [SWITCH_CLOUD_QUARK.LICENSE](third_party/SWITCH_CLOUD_QUARK.LICENSE)。Ntream 的原生界面、任务调度和安全网络层为独立实现，并非该项目的 fork。
 - 感谢 [quirc](https://github.com/dlbeer/quirc)、[nlohmann/json](https://github.com/nlohmann/json)、[libwebp](https://github.com/webmproject/libwebp)、FreeType 和 devkitPro/libnx 等开源项目；许可证及版权见 [third_party/NOTICE.txt](third_party/NOTICE.txt)。
 
 - [Project Nayuki / QR Code generator](https://www.nayuki.io/page/qr-code-generator-library) — 原生登录二维码生成库，MIT License，保留源文件版权及 [许可证](third_party/qrcodegen/LICENSE)。
@@ -121,3 +121,7 @@ Gamer520 点击卡片进入原生详情，顶部复用封面，随后为截图�
 ## v0.0.29 原生扫码登录
 
 首次进入「我的网盘」自动尝试恢复并验证应用保存的会话，无会话时请求夸克原生登录二维码。手机夸克 App 扫描并确认后自动验证真实根目录；仅验证成功后保存会话。X 重新扫码，B 取消，- 退出并删除本地会话。无需准备任何 Cookie 文件，旧手工导入文件不再读取。会话保存在 SD:/switch/Ntream/quark-session.dat（FAT32 上不加密，勿共享该文件或 SD 卡）；仅保留服务端原始适用网盘域 Cookie 记录，不扩大域范围，HTTPS 证书验证开启，不跟随重定向。扫码服务来自已注明的开源协议参考，当前未完成真实账号验证；失败时显示错误、不假定成功、不回退手工导入。网盘下载授权及安装仍待开发。
+
+## v0.0.30 网盘文件下载
+
+用户已确认 v0.0.29 的扫码登录、目录浏览在真机正常。本版在「我的网盘」中 A 进入文件夹或下载选中文件，X 标记/取消当前页文件，A 或触屏顶部「下载所选」批量加入队列；触屏文件行左侧可勾选。R 切换到下载任务，显示获取授权、下载字节数、速度、预计剩余时间和失败原因。X 取消/清除，Y 从头重试。文件保存至 SD:/switch/Ntream/downloads，支持合法 UTF-8 文件名，不覆盖同名文件；队列最多32项，串行后台下载。每个任务运行时重新申请账号授权，TLS 验证、HTTPS 重定向限制及原始 Cookie 域隔离，核对实际字节数与目录记录一致后发布临时文件。退出/更换账号停止旧会话任务。单文件上限4 GiB-1；超过上限、目录下载、续传、分片、跨重启任务恢复、安装暂不支持。真实下载授权及真机传输仍需使用本人普通测试文件验收。

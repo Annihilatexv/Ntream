@@ -9,12 +9,19 @@
 #include <memory>
 #include <vector>
 #include <string>
+#include <set>
+#include <cerrno>
+#include <ntream/cloud.hpp>
 
 class DownloadCenter {
     using Clock = std::chrono::steady_clock;
     enum class State { Waiting, Running, Complete, Failed, Cancelled };
     struct Task {
-        std::string url, name, error;
+        std::string url, name, error, session;
+        ntream::CloudEntry cloudFile;
+        std::uint64_t accountEpoch=0;
+        bool fromCloud=false;
+        std::atomic<bool> authorizing{false};
         ntream::DownloadProgress progress;
         ntream::DownloadResult result;
         std::atomic<bool> done{false};
@@ -35,8 +42,17 @@ class DownloadCenter {
     Clock::time_point lastPaint{};
     static void run(void* opaque) {
         auto& t = *static_cast<Task*>(opaque);
-        try { t.result = ntream::downloadHttps(t.url,root,t.name,t.progress); }
-        catch (...) { t.result.error = "Download worker failed"; }
+        try {
+            if(t.fromCloud){
+                t.progress.total.store(t.cloudFile.bytes);
+                auto grant=ntream::requestQuarkDownload(t.session,t.cloudFile,&t.progress.cancel);
+                t.authorizing.store(false);
+                if(!grant.ok())t.result.error=grant.error;
+                else t.result=ntream::downloadAuthorizedHttps(grant.url,root,t.name,t.progress,t.session,t.cloudFile.bytes);
+            }else t.result=ntream::downloadHttps(t.url,root,t.name,t.progress);
+        }catch(...){t.result.error="Download worker failed";}
+        for(std::size_t i=0;i<t.session.size();++i)static_cast<volatile char*>(&t.session[0])[i]=0;
+        t.session.clear();t.authorizing.store(false);
         t.done.store(true,std::memory_order_release);
     }
     static std::string bytes(std::uint64_t n) {
@@ -98,13 +114,42 @@ class DownloadCenter {
         auto url=keyboard("Authorized direct HTTPS file URL",2048);
         if (url.empty()) return;
         if (!ntream::validDownloadUrl(url)) { notice="仅支持 HTTPS 直链，不支持分享页或带用户信息的 URL"; return; }
-        auto name=keyboard("Filename including extension (ASCII)",128);
+        auto name=keyboard("Filename including extension",128);
         if (name.empty()) return;
-        if (!ntream::validDownloadName(name)) { notice="文件名无效，仅支持英文、数字、空格、点、下划线和连字符"; return; }
+        if (!ntream::validDownloadName(name)) { notice="文件名不符合 SD 卡规则"; return; }
         auto t=std::make_unique<Task>();
         t->url=std::move(url);t->name=std::move(name);
         tasks.push_back(std::move(t));
         taskPage=true;taskSelected=tasks.size()-1;notice="已加入队列";
+    }
+    static std::string foldName(std::string value) {
+        for(char& c:value)if(c>='A'&&c<='Z')c=static_cast<char>(c+32);
+        return value;
+    }
+    bool enqueueCloud(const std::vector<ntream::CloudEntry>& files,std::uint64_t epoch,std::string& message) {
+        if(!ready||files.empty()||epoch!=cloud.accountGeneration()){message="网盘未连接";return false;}
+        if(files.size()>32-tasks.size()){message="任务上限 32，请先清理已结束任务";return false;}
+        std::set<std::string> names;
+        for(const auto& t:tasks)if(t->state==State::Waiting||t->state==State::Running)names.insert(foldName(t->name));
+        for(const auto& e:files){
+            if(e.directory||!ntream::validCloudId(e.id)||!ntream::validDownloadName(e.name)){
+                message="所选文件名不符合 SD 卡规则或不是文件";return false;
+            }
+            if(e.bytes>ntream::MaxDownloadBytes){message="所选文件超过 4 GiB-1；本版暂不支持分片";return false;}
+            if(!names.insert(foldName(e.name)).second){message="存在同名下载任务，请取消重复选择";return false;}
+            struct stat st{};
+            if(stat((std::string(root)+"/"+e.name).c_str(),&st)==0||errno!=ENOENT){
+                message="目标文件已存在或无法访问，不会覆盖";return false;
+            }
+        }
+        const auto first=tasks.size();
+        for(const auto& e:files){
+            auto t=std::make_unique<Task>();t->fromCloud=true;t->cloudFile=e;t->name=e.name;
+            t->accountEpoch=epoch;t->progress.total.store(e.bytes);tasks.push_back(std::move(t));
+        }
+        taskSelected=first;
+        message="已加入 "+std::to_string(files.size())+" 个下载任务，按 R 查看";
+        return true;
     }
     void cancelOrRemove() {
         if (tasks.empty()) return;
@@ -120,7 +165,8 @@ class DownloadCenter {
         if (tasks.empty()) return;
         auto& t=*tasks[taskSelected];
         if (t.state!=State::Failed && t.state!=State::Cancelled) return;
-        t.progress.cancel.store(false);t.progress.received.store(0);t.progress.total.store(0);
+        if(t.fromCloud&&t.accountEpoch!=cloud.accountGeneration()){notice="账号会话已切换，请从网盘重新添加文件";return;}
+        t.progress.cancel.store(false);t.progress.received.store(0);t.progress.total.store(t.fromCloud?t.cloudFile.bytes:0);
         t.done.store(false);t.error.clear();t.state=State::Waiting;notice="已重新排队（从头下载）";
     }
 public:
@@ -132,6 +178,7 @@ public:
     // Always call, even while showing the game browser.
     bool tick() {
         bool changed=cloud.tick();
+        if(running&&running->fromCloud&&running->accountEpoch!=cloud.accountGeneration())running->progress.cancel.store(true);
         if (running && running->done.load(std::memory_order_acquire)) {
             threadWaitForExit(&worker);threadClose(&worker);
             running->error=running->result.error;
@@ -144,12 +191,19 @@ public:
         }
         if (!running && ready) {
             for (auto& t:tasks) if (t->state==State::Waiting) {
+                if(t->fromCloud){
+                    t->session=cloud.sessionFor(t->accountEpoch);
+                    if(t->session.empty()){t->state=State::Failed;t->error="网盘会话已失效，请重新添加";changed=true;break;}
+                    t->authorizing.store(true);
+                }
                 t->done.store(false);t->started=Clock::now();
                 if (R_SUCCEEDED(threadCreate(&worker,run,t.get(),nullptr,256*1024,0x2c,-2))) {
                     if (R_SUCCEEDED(threadStart(&worker))) {running=t.get();t->state=State::Running;}
                     else threadClose(&worker);
                 }
-                if (!running) {t->state=State::Failed;t->error="无法启动下载任务";}
+                if (!running) {t->state=State::Failed;t->error="无法启动下载任务";t->authorizing.store(false);
+                    for(std::size_t i=0;i<t->session.size();++i)static_cast<volatile char*>(&t->session[0])[i]=0;
+                    t->session.clear();}
                 changed=true;break;
             }
         }
@@ -157,11 +211,11 @@ public:
         return changed;
     }
     void stop() {
-        cloud.stop();
         if (running) {
             running->progress.cancel.store(true);
             threadWaitForExit(&worker);threadClose(&worker);running=nullptr;
         }
+        cloud.stop();
     }
     void input(u64 buttons,bool touched,int x,int y) {
         if (buttons & HidNpadButton_StickR) {visible=false;return;}
@@ -180,7 +234,12 @@ public:
             int tab=cloudPage?0:taskPage?1:2;
             selectTab((tab+((buttons&HidNpadButton_L)?2:1))%3);return;
         }
-        if(cloudPage){if(!cloud.input(buttons,touched,x,y))visible=false;return;}
+        if(cloudPage){
+            if(!cloud.input(buttons,touched,x,y,[&](const auto& files,auto epoch,auto& message){
+                return enqueueCloud(files,epoch,message);
+            }))visible=false;
+            return;
+        }
         if (touched) {
             if (x<246) {
                 if (y>=140 && y<258) { visible=false;return; }
@@ -232,7 +291,7 @@ public:
         ui.begin();
         ui.rect(0,0,246,720,RGBA8_MAXALPHA(20,28,44));
         ui.text(28,26,"Ntream",34,white,210);
-        ui.text(30,72,"v0.0.29 / 文件管理",18,muted,210);
+        ui.text(30,72,"v0.0.30 / 文件管理",18,muted,210);
         const char* labels[]={"游戏源","聚合搜索","我的网盘","下载任务","本地文件"};
         for (int i=0;i<5;++i) {
             const bool active=i==(cloudPage?2:taskPage?3:4);
@@ -252,13 +311,15 @@ public:
             for(std::size_t i=base;i<std::min(base+8,tasks.size());++i) {
                 const auto& t=*tasks[i];const int y=184+static_cast<int>(i-base)*55;
                 ui.rect(274,y,970,51,i==taskSelected?focus:panel);
-                ui.text(286,y+2,t.name,20,white,450);
+                ui.text(286,y+2,(t.fromCloud?"[夸克] ":"")+t.name,20,white,450);
                 const auto received=t.progress.received.load(), total=t.progress.total.load();
-                auto status=std::string(stateText(t.state))+"  "+bytes(received);
+                auto status=std::string(t.authorizing.load()?"获取授权":stateText(t.state))+"  "+bytes(received);
                 if (total) status+=" / "+bytes(total);
                 if (t.state==State::Running) {
                     auto elapsed=std::max<long long>(1,std::chrono::duration_cast<std::chrono::seconds>(Clock::now()-t.started).count());
-                    status+="  "+bytes(received/static_cast<std::uint64_t>(elapsed))+"/s";
+                    const auto rate=received/static_cast<std::uint64_t>(elapsed);
+                    status+="  "+bytes(rate)+"/s";
+                    if(rate&&total>received)status+="  剩 "+std::to_string((total-received)/rate)+"s";
                 }
                 ui.text(748,y+2,status,17,muted,480);
                 const auto percent=t.state==State::Complete?100:total?static_cast<int>(std::min(100.0,100.0*received/total)):0;
@@ -266,7 +327,7 @@ public:
                 if(percent)ui.rect(286,y+30,432*percent/100,5,accent);
                 ui.text(748,y+28,t.error,15,muted,480);
             }
-            if(tasks.empty())ui.text(300,285,"暂无任务。按 - 或 A 添加有权下载的 HTTPS 文件。",23,muted,920);
+            if(tasks.empty())ui.text(300,285,"暂无任务。从我的网盘选择文件，或按 - 添加 HTTPS 直链。",23,muted,920);
         } else {
             ui.text(286,164,"本地已下载文件",16,muted,720);
             const auto base=fileSelected/8*8;

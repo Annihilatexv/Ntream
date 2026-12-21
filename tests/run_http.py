@@ -10,10 +10,13 @@ import threading
 root = Path(__file__).resolve().parents[1]
 class Handler(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
-        code = 302 if self.path == '/redirect' else 404 if self.path == '/missing' else 200
+        if self.headers.get('Cookie'):
+            self.send_error(403)
+            return
+        code = 302 if self.path in ('/redirect', '/downgrade') else 404 if self.path == '/missing' else 200
         self.send_response(code)
         if code == 302:
-            self.send_header('Location', '/')
+            self.send_header('Location', 'http://localhost/' if self.path == '/downgrade' else '/')
         self.send_header('Content-Type', 'application/json; charset=UTF-8' if self.path=='/json' else 'application/x-fixture; private=test' if self.path=='/other' else 'Text/HTML; charset=UTF-8')
         self.send_header('Content-Length', str(len(b'Ntream fixture')))
         self.end_headers()
@@ -29,7 +32,7 @@ with tempfile.TemporaryDirectory() as temporary:
                     '-subj', '/CN=localhost', '-addext', 'subjectAltName=DNS:localhost'],
                    check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     subprocess.run(['c++', '-std=c++17', '-Wall', '-Wextra', '-Werror',
-                    '-I' + str(root / 'core/include'), str(root / 'core/source/http.cpp'), str(root / 'core/source/download.cpp'),
+                    '-I' + str(root / 'core/include'), '-I' + str(root / 'third_party'), str(root / 'core/source/http.cpp'), str(root / 'core/source/download.cpp'), str(root / 'core/source/cloud_auth.cpp'), '-pthread',
                     str(root / 'tests/http_test.cpp'), '-o', str(binary)] +
                    subprocess.check_output(['pkg-config', '--cflags', '--libs', 'libcurl'], text=True).split(), check=True)
     server = http.server.HTTPServer(('127.0.0.1', 0), Handler)

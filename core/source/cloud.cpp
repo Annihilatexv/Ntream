@@ -1,5 +1,8 @@
 #include <ntream/cloud.hpp>
 #include <ntream/cloud_auth.hpp>
+#include <ntream/download.hpp>
+#include <ctime>
+#include <memory>
 #include <nlohmann/json.hpp>
 #include <sys/select.h>
 #include <curl/curl.h>
@@ -160,7 +163,7 @@ CloudPage listQuarkFolder(const std::string& session, const std::string& id, uns
     option(CURLOPT_SSL_VERIFYPEER,1L);option(CURLOPT_SSL_VERIFYHOST,2L);
     option(CURLOPT_FOLLOWLOCATION,0L);option(CURLOPT_CONNECTTIMEOUT,10L);option(CURLOPT_TIMEOUT,20L);
     option(CURLOPT_NOSIGNAL,1L);option(CURLOPT_ACCEPT_ENCODING,"");
-    option(CURLOPT_USERAGENT,"Ntream/0.0.29");
+    option(CURLOPT_USERAGENT,"Ntream/0.0.30");
     option(CURLOPT_WRITEFUNCTION,&receive);option(CURLOPT_WRITEDATA,&b);
     if(cancel){option(CURLOPT_NOPROGRESS,0L);option(CURLOPT_XFERINFOFUNCTION,&progress);
         option(CURLOPT_XFERINFODATA,const_cast<std::atomic<bool>*>(cancel));}
@@ -173,4 +176,84 @@ CloudPage listQuarkFolder(const std::string& session, const std::string& id, uns
     if (status!=200) return failed("Directory HTTP request rejected");
     return parseQuarkPage(b.data,page);
 }
+CloudDownloadGrant parseQuarkDownload(const std::string& body,const std::string& id,std::uint64_t expectedBytes) {
+    if(!validCloudId(id)||body.size()>responseLimit)return {{},"Invalid download authorization response"};
+    try {
+        const auto doc=Json::parse(body,nullptr,false);
+        if(!doc.is_object())return {{},"Invalid download authorization JSON"};
+        const auto status=doc.find("status"),code=doc.find("code");
+        std::uint64_t s=0,c=0;
+        if(status==doc.end()||code==doc.end()||!number(*status,s)||!number(*code,c))
+            return {{},"Unrecognized download authorization response"};
+        if(s!=200||c!=0)return {{},"Download authorization refused (status "+std::to_string(s)+", code "+std::to_string(c)+")"};
+        const auto data=doc.find("data");
+        if(data==doc.end())return {{},"Download authorization missing"};
+        const Json* item=&*data;
+        if(data->is_array()){
+            if(data->size()!=1)return {{},"Ambiguous download authorization"};
+            item=&(*data)[0];
+        }
+        if(!item->is_object())return {{},"Invalid download authorization item"};
+        auto fid=item->find("fid");
+        if(fid!=item->end()&&(!fid->is_string()||fid->get<std::string>()!=id))
+            return {{},"Download authorization file differs"};
+        auto size=item->find("size");
+        if(size!=item->end()){
+            std::uint64_t n=0;
+            if(!number(*size,n)||n!=expectedBytes)return {{},"Cloud file size changed; refresh and add again"};
+        }
+        std::string url;
+        if(!stringField(*item,"download_url",url)||!validDownloadUrl(url))
+            return {{},"No valid HTTPS download address"};
+        return {std::move(url),{}};
+    }catch(...){return {{},"Invalid download authorization response"};}
+}
+CloudDownloadGrant requestQuarkDownload(const std::string& session,const CloudEntry& entry,
+                                        const std::atomic<bool>* cancel) {
+    if(!validQuarkSession(session)||entry.directory||!validCloudId(entry.id)||entry.bytes>MaxDownloadBytes)
+        return {{},"Invalid download session or file"};
+    if(cancel&&cancel->load())return {{},"Download cancelled"};
+    // Single-file authorization protocol from Piz's MIT reference, pinned 992ca33.
+    const std::string url="https://drive.quark.cn/1/clouddrive/file/download?entry=ft&fr=pc&pr=ucpro&uc_param_str=&__t="+
+        std::to_string(static_cast<long long>(std::time(nullptr))*1000LL);
+    const std::string body="{\"fids\":[\""+entry.id+"\"]}";
+    std::unique_ptr<CURL,decltype(&curl_easy_cleanup)> h(curl_easy_init(),curl_easy_cleanup);
+    if(!h)return {{},"HTTP allocation failed"};
+    curl_slist* headers=curl_slist_append(nullptr,"Content-Type: application/json;charset=UTF-8");
+    if(!headers)return {{},"HTTP allocation failed"};
+    auto* extended=curl_slist_append(headers,"Accept: application/json");
+    if(!extended){curl_slist_free_all(headers);return {{},"HTTP allocation failed"};}
+    std::unique_ptr<curl_slist,decltype(&curl_slist_free_all)> guard(extended,curl_slist_free_all);
+    Buffer b;CURLcode setup=CURLE_OK;
+    auto option=[&](CURLoption k,auto v){if(setup==CURLE_OK)setup=curl_easy_setopt(h.get(),k,v);};
+    option(CURLOPT_URL,url.c_str());
+#if LIBCURL_VERSION_NUM >= 0x075500
+    option(CURLOPT_PROTOCOLS_STR,"https");
+#else
+    option(CURLOPT_PROTOCOLS,static_cast<long>(CURLPROTO_HTTPS));
+#endif
+    option(CURLOPT_HTTPHEADER,guard.get());
+    option(CURLOPT_POST,1L);option(CURLOPT_POSTFIELDS,body.c_str());option(CURLOPT_POSTFIELDSIZE,static_cast<long>(body.size()));
+    option(CURLOPT_COOKIEFILE,"");
+    std::size_t start=0;
+    while(start<session.size()){
+        const auto end=session.find('\n',start);
+        const auto line=session.substr(start,end-start);
+        option(CURLOPT_COOKIELIST,line.c_str());start=end+1;
+    }
+    option(CURLOPT_SSL_VERIFYPEER,1L);option(CURLOPT_SSL_VERIFYHOST,2L);
+    option(CURLOPT_FOLLOWLOCATION,0L);option(CURLOPT_CONNECTTIMEOUT,10L);option(CURLOPT_TIMEOUT,20L);
+    option(CURLOPT_NOSIGNAL,1L);option(CURLOPT_ACCEPT_ENCODING,"");
+    option(CURLOPT_USERAGENT,"Ntream/0.0.30");
+    option(CURLOPT_WRITEFUNCTION,&receive);option(CURLOPT_WRITEDATA,&b);
+    if(cancel){option(CURLOPT_NOPROGRESS,0L);option(CURLOPT_XFERINFOFUNCTION,&progress);
+        option(CURLOPT_XFERINFODATA,const_cast<std::atomic<bool>*>(cancel));}
+    const auto rc=setup==CURLE_OK?curl_easy_perform(h.get()):setup;
+    long status=0;curl_easy_getinfo(h.get(),CURLINFO_RESPONSE_CODE,&status);
+    if(cancel&&cancel->load())return {{},"Download cancelled"};
+    if(rc!=CURLE_OK)return {{},b.exceeded?"Download authorization response too large":"HTTPS download authorization failed"};
+    if(status!=200)return {{},"Download authorization HTTP "+std::to_string(status)};
+    return parseQuarkDownload(b.data,entry.id,entry.bytes);
+}
+
 }

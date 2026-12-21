@@ -34,11 +34,11 @@ $(BUILD)/qrcodegen.o: third_party/qrcodegen/qrcodegen.cpp third_party/qrcodegen/
 	mkdir -p $(BUILD)
 	$(CXX) $(CXXFLAGS) -c $< -o $@
 
-$(BUILD)/cloud.o: core/source/cloud.cpp core/include/ntream/cloud_auth.hpp core/include/ntream/cloud.hpp third_party/nlohmann/json.hpp
+$(BUILD)/cloud.o: core/source/cloud.cpp core/include/ntream/cloud_auth.hpp core/include/ntream/cloud.hpp core/include/ntream/download.hpp third_party/nlohmann/json.hpp
 	mkdir -p $(BUILD)
 	$(CXX) $(CXXFLAGS) -c $< -o $@
 
-$(BUILD)/download.o: core/source/download.cpp core/include/ntream/download.hpp
+$(BUILD)/download.o: core/source/download.cpp core/include/ntream/download.hpp core/include/ntream/cloud_auth.hpp
 	mkdir -p $(BUILD)
 	$(CXX) $(CXXFLAGS) -c $< -o $@
 
@@ -79,7 +79,7 @@ $(TARGET).elf: $(BUILD)/cloud_auth.o $(BUILD)/qrcodegen.o $(BUILD)/cloud.o $(BUI
 	$(CXX) $(LDFLAGS) $^ -lcurl -lwebp $(FREETYPE_LIBS) -lz -lm -lnx -o $@
 
 $(TARGET).nacp: Makefile
-	nacptool --create "Ntream" "Ntream contributors" "0.0.29" $@
+	nacptool --create "Ntream" "Ntream contributors" "0.0.30" $@
 
 $(TARGET).nro: $(TARGET).elf $(TARGET).nacp $(wildcard resources/*)
 	elf2nro $(TARGET).elf $@ --nacp=$(TARGET).nacp --romfsdir=resources

@@ -1,4 +1,5 @@
 #include <ntream/download.hpp>
+#include <ntream/cloud_auth.hpp>
 #include <sys/select.h>
 #include <curl/curl.h>
 #include <sys/stat.h>
@@ -11,23 +12,44 @@
 
 namespace ntream {
 bool validDownloadName(const std::string& name) {
-    if (name.empty() || name.size() > 128 || name.front() == '.' || name.front() == ' ' ||
-        name.back() == '.' || name.back() == ' ') return false;
-    for (unsigned char c : name)
-        if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
-              (c >= '0' && c <= '9') || c == '.' || c == '_' || c == '-' || c == ' ')) return false;
-    std::string lower = name;
-    for (char& c : lower) if (c >= 'A' && c <= 'Z') c = static_cast<char>(c + 32);
-    constexpr const char* suffix = ".ntream.part";
-    return lower.size() < 12 || lower.compare(lower.size()-12,12,suffix) != 0;
+    if(name.empty()||name.size()>220||name.front()=='.'||name.front()==' '||name.back()=='.'||name.back()==' ')return false;
+    for(std::size_t i=0;i<name.size();){
+        const auto c=static_cast<unsigned char>(name[i++]);
+        if(c<128){
+            if(c<32||c==127||std::string("<>:\"/\\|?*").find(static_cast<char>(c))!=std::string::npos)return false;
+            continue;
+        }
+        unsigned n=0;std::uint32_t cp=0,min=0;
+        if(c>=0xc2&&c<=0xdf){n=1;cp=c&31;min=0x80;}
+        else if(c>=0xe0&&c<=0xef){n=2;cp=c&15;min=0x800;}
+        else if(c>=0xf0&&c<=0xf4){n=3;cp=c&7;min=0x10000;}
+        else return false;
+        if(n>name.size()-i)return false;
+        for(unsigned j=0;j<n;++j){
+            const auto d=static_cast<unsigned char>(name[i++]);if((d&0xc0)!=0x80)return false;
+            cp=(cp<<6)|(d&63);
+        }
+        if(cp<min||cp>0x10ffff||(cp>=0xd800&&cp<=0xdfff)||(cp>=0x80&&cp<=0x9f)||
+           (cp>=0x202a&&cp<=0x202e)||(cp>=0x2066&&cp<=0x2069))return false;
+    }
+    std::string lower=name;
+    for(char& c:lower)if(c>='A'&&c<='Z')c=static_cast<char>(c+32);
+    if(lower.size()>=12&&lower.compare(lower.size()-12,12,".ntream.part")==0)return false;
+    const auto stem=lower.substr(0,lower.find('.'));
+    if(stem=="con"||stem=="prn"||stem=="aux"||stem=="nul"||
+       (stem.size()==4&&(stem.compare(0,3,"com")==0||stem.compare(0,3,"lpt")==0)&&stem[3]>='1'&&stem[3]<='9'))return false;
+    return true;
 }
 bool validDownloadUrl(const std::string& url) {
-    if (url.size() <= 8 || url.size() > 2048 || url.compare(0,8,"https://") != 0 ||
+    if (url.size() <= 8 || url.size() > 8192 || url.compare(0,8,"https://") != 0 ||
         url.find('#') != std::string::npos || url.find('\\') != std::string::npos) return false;
     for (unsigned char c : url) if (c <= 32 || c >= 127) return false;
     auto end = url.find_first_of("/?",8);
     if (end == std::string::npos) end = url.size();
-    return end > 8 && url.substr(8,end-8).find('@') == std::string::npos;
+    if(end<=8)return false;
+    for(unsigned char c:url.substr(8,end-8))
+        if(!((c>='a'&&c<='z')||(c>='A'&&c<='Z')||(c>='0'&&c<='9')||c=='.'||c=='-'||c==':'||c=='['||c==']'))return false;
+    return true;
 }
 namespace {
 struct Writer {
@@ -35,7 +57,7 @@ struct Writer {
     DownloadProgress& progress;
     std::uint64_t limit;
     std::uint64_t written = 0;
-    bool tooLarge = false, ioFailed = false;
+    bool tooLarge = false, ioFailed = false, expectedKnown = false;
 };
 size_t receive(char* data, size_t size, size_t count, void* opaque) {
     auto& w = *static_cast<Writer*>(opaque);
@@ -57,7 +79,7 @@ size_t receive(char* data, size_t size, size_t count, void* opaque) {
 }
 int transferProgress(void* opaque, curl_off_t total, curl_off_t, curl_off_t, curl_off_t) {
     auto& w = *static_cast<Writer*>(opaque);
-    if (total > 0) {
+    if (!w.expectedKnown && total > 0) {
         w.progress.total.store(static_cast<std::uint64_t>(total),std::memory_order_relaxed);
         if (static_cast<std::uint64_t>(total) > w.limit) { w.tooLarge = true; return 1; }
     }
@@ -68,19 +90,22 @@ bool absent(const std::string& path) {
     return stat(path.c_str(),&s) != 0 && errno == ENOENT;
 }
 }
-DownloadResult downloadHttps(const std::string& url,const std::string& directory,
-    const std::string& name,DownloadProgress& progress,const std::string& caFile,std::uint64_t limit) {
-    progress.received.store(0); progress.total.store(0);
+static DownloadResult transferFile(const std::string& url,const std::string& directory,
+    const std::string& name,DownloadProgress& progress,const std::string& caFile,std::uint64_t limit,
+    const std::string* session,std::uint64_t expected) {
+    progress.received.store(0); progress.total.store(session?expected:0);
     if (progress.cancel.load()) return {"Download cancelled"};
     if (!validDownloadUrl(url) || !validDownloadName(name) || directory.empty() ||
         directory.find('\0') != std::string::npos || caFile.find('\0') != std::string::npos ||
         limit == 0 || limit > MaxDownloadBytes) return {"Invalid HTTPS download or filename"};
+    if(session&&(!validQuarkSession(*session)||expected>limit))return {"Invalid authorized session or file exceeds FAT32 limit"};
     const auto target = directory + "/" + name;
     const auto partial = target + ".ntream.part";
     if (!absent(target)) return {"Destination exists or is inaccessible"};
     const int fd = open(partial.c_str(),O_WRONLY|O_CREAT|O_EXCL,0600);
     if (fd < 0) return {"Cannot create temporary file; check SD or stale .ntream.part"};
-    Writer writer{fd,progress,limit};
+    Writer writer{fd,progress,session?expected:limit};
+    writer.expectedKnown=session!=nullptr;
     CURL* curl = curl_easy_init();
     CURLcode code = CURLE_FAILED_INIT;
     long status = 0;
@@ -95,7 +120,22 @@ DownloadResult downloadHttps(const std::string& url,const std::string& directory
 #else
         option(CURLOPT_PROTOCOLS,static_cast<long>(CURLPROTO_HTTPS));
 #endif
-        option(CURLOPT_FOLLOWLOCATION,0L);
+        option(CURLOPT_FOLLOWLOCATION,session?1L:0L);
+        if(session){
+#if LIBCURL_VERSION_NUM >= 0x075500
+            option(CURLOPT_REDIR_PROTOCOLS_STR,"https");
+#else
+            option(CURLOPT_REDIR_PROTOCOLS,static_cast<long>(CURLPROTO_HTTPS));
+#endif
+            option(CURLOPT_MAXREDIRS,5L);
+            option(CURLOPT_COOKIEFILE,"");
+            std::size_t start=0;
+            while(start<session->size()){
+                const auto end=session->find('\n',start);
+                const auto line=session->substr(start,end-start);
+                option(CURLOPT_COOKIELIST,line.c_str());start=end+1;
+            }
+        }
         option(CURLOPT_SSL_VERIFYPEER,1L);
         option(CURLOPT_SSL_VERIFYHOST,2L);
         option(CURLOPT_FAILONERROR,1L);
@@ -104,7 +144,7 @@ DownloadResult downloadHttps(const std::string& url,const std::string& directory
         option(CURLOPT_LOW_SPEED_LIMIT,1L);
         option(CURLOPT_LOW_SPEED_TIME,45L);
         option(CURLOPT_MAXFILESIZE_LARGE,static_cast<curl_off_t>(limit));
-        option(CURLOPT_USERAGENT,"Ntream/0.0.29");
+        option(CURLOPT_USERAGENT,"Ntream/0.0.30");
         option(CURLOPT_WRITEFUNCTION,&receive);
         option(CURLOPT_WRITEDATA,&writer);
         option(CURLOPT_NOPROGRESS,0L);
@@ -118,15 +158,27 @@ DownloadResult downloadHttps(const std::string& url,const std::string& directory
     if (close(fd) != 0) writer.ioFailed = true;
     std::string error;
     if (progress.cancel.load()) error = "Download cancelled";
-    else if (writer.tooLarge || code == CURLE_FILESIZE_EXCEEDED) error = "File exceeds FAT32-compatible limit";
+    else if (writer.tooLarge) error = session?"Download exceeds expected file size":"File exceeds FAT32-compatible limit";
+    else if (code == CURLE_FILESIZE_EXCEEDED) error = "File exceeds FAT32-compatible limit";
     else if (writer.ioFailed) error = "SD write failed";
     else if (status != 0 && status != 200) error = "HTTP " + std::to_string(status);
     else if (code != CURLE_OK) error = curl_easy_strerror(code);
     else if (status != 200) error = "Unexpected HTTP response";
+    else if (session && writer.written!=expected) error = "Downloaded size differs from cloud file";
     else if (progress.total.load() && progress.total.load() != writer.written) error = "Incomplete response";
     else if (!absent(target) || std::rename(partial.c_str(),target.c_str()) != 0) error = "Cannot publish file";
     if (!error.empty()) { std::remove(partial.c_str()); return {error}; }
     progress.total.store(writer.written);
     return {};
 }
+DownloadResult downloadHttps(const std::string& url,const std::string& directory,
+    const std::string& name,DownloadProgress& progress,const std::string& caFile,std::uint64_t limit) {
+    return transferFile(url,directory,name,progress,caFile,limit,nullptr,0);
+}
+DownloadResult downloadAuthorizedHttps(const std::string& url,const std::string& directory,
+    const std::string& name,DownloadProgress& progress,const std::string& session,
+    std::uint64_t expectedBytes,const std::string& caFile) {
+    return transferFile(url,directory,name,progress,caFile,MaxDownloadBytes,&session,expectedBytes);
+}
+
 }

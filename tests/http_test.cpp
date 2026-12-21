@@ -52,6 +52,19 @@ int main(int argc, char** argv) {
           !exists("limited.bin") && !exists("limited.bin.ntream.part"),"download byte cap");
     check(!ntream::downloadHttps(base,dir,"untrusted.bin",transfer).ok() &&
           !exists("untrusted.bin"),"download TLS verification");
+    const std::string scoped=".quark.cn\tTRUE\t/\tTRUE\t0\tfixture\tdemo\n";
+    check(ntream::validDownloadName("测试 文件.txt")&&!ntream::validDownloadName("bad?.txt")&&
+          !ntream::validDownloadName("CON.txt")&&!ntream::validDownloadName(std::string("\xc0\xaf",2)),"UTF-8 and FAT-safe filenames");
+    check(ntream::downloadAuthorizedHttps(base+"redirect",dir,"测试 文件.txt",transfer,scoped,contents.size(),ca).ok()&&
+          exists("测试 文件.txt"),"authorized HTTPS redirect, no foreign-domain cookie and exact size");
+    check(!ntream::downloadAuthorizedHttps(base,dir,"short.bin",transfer,scoped,contents.size()+1,ca).ok()&&
+          !exists("short.bin")&&!exists("short.bin.ntream.part"),"reject short cloud transfer");
+    check(!ntream::downloadAuthorizedHttps(base,dir,"long.bin",transfer,scoped,contents.size()-1,ca).ok()&&
+          !exists("long.bin")&&!exists("long.bin.ntream.part"),"reject oversized cloud transfer");
+    check(!ntream::downloadAuthorizedHttps(base+"downgrade",dir,"downgrade.bin",transfer,scoped,contents.size(),ca).ok()&&
+          !exists("downgrade.bin"),"reject HTTP redirect");
+    check(!ntream::downloadAuthorizedHttps(base,dir,"unsafe.bin",transfer,"fixture=demo",contents.size(),ca).ok()&&
+          !exists("unsafe.bin"),"reject unscoped credentials");
     transfer.cancel.store(true);
     check(!ntream::downloadHttps(base,dir,"cancelled.bin",transfer,ca).ok() &&
           !exists("cancelled.bin") && !exists("cancelled.bin.ntream.part"),"download cancellation");

@@ -178,3 +178,7 @@ NACP 作者字段为 Hahappify（cloud-shop 为小写）。这些线索仅证明
 初次 Actions #49（c5c6b24）build 与 host-tests 通过。正式交付前改用 libnx randomGet/svcSleepThread 生成请求 ID 及轮询休眠，避免依赖 Switch 上的通用随机设备与线程休眠实现；增加一次性 QR challenge 探测：仅获取未授权二维码挑战，立即取消，绝不轮询账号、不输出 URL 或凭据。探测失败独立记录，不冒充离线回归或真机结论。最终构建结果另记。
 
 最终 [Actions #50](https://github.com/Annihilatexv/Ntream/actions/runs/50755115574) 对代码提交 `1718aa7f261113a3ea520ca919557dca0107084c` 的 host-tests、Switch build、NRO 校验及上传均 success。产物 Ntream-v0.0.29，artifact ID 17417289266，ZIP 1749475 字节，核验时未过期。host-tests 日志明确输出 “QR endpoint probe: service challenge received; cancelled before phone authorization”，证明 CI 环境能通过保持 TLS 校验的 Ntream 实现获得真实二维码挑战；没有扫码、轮询账号、获取登录会话或读取真实目录，Switch 网络、手机确认、登录保存和恢复仍需真机验收。未独立下载 ZIP。下一步以用户真机反馈定位认证/目录问题，再接网盘授权文件下载。
+
+## 13. v0.0.30 网盘文件下载（2026-12-21）
+
+用户本轮明确反馈 v0.0.29 登录与目录浏览真机正常；未逐项反馈重启恢复、取消等，不能自动标记全部通过。此次不改登录流程和游戏源。新增 Quark 单文件下载授权请求与严格响应解析，参考上游 MIT 源码的端点和 fids 结构，拒绝服务错误、非法 URL、文件ID/大小不匹配；仅在任务开始时申请授权，不保存短效 URL，不修改登录 Cookie 域。传输复用原有流式临时文件机制，支持合法 UTF-8 文件名、HTTPS 限定重定向、libcurl 原始域 Cookie、目录记录精确字节数验证、不覆盖；切换账号取消旧会话活动任务，旧任务不能用新账号重试。我的网盘 A 下载/进目录、X 本页多选、触屏文件左侧勾选、顶部下载所选、R 切任务。批量队列最多32项，串行，取消/从头重试，应用内后台，文件保存 SD:/switch/Ntream/downloads。单文件最多4 GiB-1，超限/目录/同名冲突明确拒绝；不含续传、分片、持久化、安装。新增合成授权响应和本地 TLS 下载、重定向、Cookie 域隔离、中文名、长度不符测试；真实账号下载接口未实测，需用户自有普通文件真机验证。构建结果另记。

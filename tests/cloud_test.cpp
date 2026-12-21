@@ -45,7 +45,15 @@ int main() {
     assert(quarkQrUrl("a&b").find("token=a%26b&")!=std::string::npos);
     const auto qr=qrcodegen::QrCode::encodeText(quarkQrUrl("fixture-qr").c_str(),qrcodegen::QrCode::Ecc::MEDIUM);
     assert(qr.getSize()>21&&qr.getModule(0,0));
+    assert(parseQuarkDownload(R"({"status":200,"code":0,"data":[{"fid":"f","size":17,"download_url":"https://example.invalid/fixture"}]})","f",17).ok());
+    assert(!parseQuarkDownload(R"({"status":200,"code":0,"data":[{"fid":"other","download_url":"https://example.invalid/fixture"}]})","f",17).ok());
+    assert(!parseQuarkDownload(R"({"status":200,"code":0,"data":[{"fid":"f","size":18,"download_url":"https://example.invalid/fixture"}]})","f",17).ok());
+    assert(!parseQuarkDownload(R"({"status":200,"code":0,"data":[{"download_url":"http://example.invalid/fixture"}]})","f",17).ok());
+    assert(!parseQuarkDownload(R"({"status":200,"code":0,"data":[{"download_url":"https://example.invalid/a"},{"download_url":"https://example.invalid/b"}]})","f",17).ok());
+    assert(!parseQuarkDownload(R"({"status":403,"code":2,"data":[{"download_url":"https://example.invalid/fixture"}]})","f",17).ok());
+    assert(parseQuarkDownload(R"({"status":200,"code":0,"data":{"download_url":"https://example.invalid/fixture"}})","f",17).ok());
     std::atomic<bool> cancel{true};
+    assert(!requestQuarkDownload(record+"\n",CloudEntry{"f","sample.txt",17,false},&cancel).ok());
     assert(!quarkQrLogin(cancel,[](const std::string&){assert(false);}).ok());
     assert(!listQuarkFolder(record+"\n","0",1,&cancel).ok());
     assert(!listQuarkFolder("bad\ncookie","0",1).ok());

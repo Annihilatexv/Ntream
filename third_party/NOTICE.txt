@@ -23,3 +23,5 @@ See SWITCH_CLOUD_QUARK.LICENSE. Ntream implements its own bounded read-only clie
 QR generation: Project Nayuki, QR Code generator library (C++), MIT License.
 Source copied with original notices from switch-cloud-quark commit 992ca330c2d99729abedbfeef9f672c40e8d14fa; see qrcodegen/LICENSE.
 Quark native QR protocol is referenced from the same upstream Piz project; authentication and cookie scoping are independently implemented.
+
+Quark file-download authorization endpoint and request/response layout reference: Piz, switch-cloud-quark, MIT, pinned 992ca33. Transfer engine and validation are Ntream implementations.
