@@ -163,7 +163,7 @@ CloudPage listQuarkFolder(const std::string& session, const std::string& id, uns
     option(CURLOPT_SSL_VERIFYPEER,1L);option(CURLOPT_SSL_VERIFYHOST,2L);
     option(CURLOPT_FOLLOWLOCATION,0L);option(CURLOPT_CONNECTTIMEOUT,10L);option(CURLOPT_TIMEOUT,20L);
     option(CURLOPT_NOSIGNAL,1L);option(CURLOPT_ACCEPT_ENCODING,"");
-    option(CURLOPT_USERAGENT,"Ntream/0.0.31");
+    option(CURLOPT_USERAGENT,"Ntream/0.0.32");
     option(CURLOPT_WRITEFUNCTION,&receive);option(CURLOPT_WRITEDATA,&b);
     if(cancel){option(CURLOPT_NOPROGRESS,0L);option(CURLOPT_XFERINFOFUNCTION,&progress);
         option(CURLOPT_XFERINFODATA,const_cast<std::atomic<bool>*>(cancel));}
@@ -175,6 +175,22 @@ CloudPage listQuarkFolder(const std::string& session, const std::string& id, uns
     if (status==401 || status==403) return failed("Account authorization rejected",true);
     if (status!=200) return failed("Directory HTTP request rejected");
     return parseQuarkPage(b.data,page);
+}
+std::string quarkDownloadHttpError(long http,const std::string& body) {
+    std::string out="授权 HTTP "+std::to_string(http);
+    if(body.size()>responseLimit)return out+" / 响应超限";
+    try {
+        const auto doc=Json::parse(body,nullptr,false);
+        if(!doc.is_object())return out+" / 非 JSON";
+        for(const char* key:{"status","code"}){
+            const auto it=doc.find(key);
+            if(it!=doc.end()&&it->is_number_integer()){
+                const std::string n=it->dump();
+                if(n.size()<=12)out+=" / "+std::string(key)+" "+n;
+            }
+        }
+    }catch(...){}
+    return out;
 }
 CloudDownloadGrant parseQuarkDownload(const std::string& body,const std::string& id,std::uint64_t expectedBytes) {
     if(!validCloudId(id)||body.size()>responseLimit)return {{},"Invalid download authorization response"};
@@ -221,9 +237,16 @@ CloudDownloadGrant requestQuarkDownload(const std::string& session,const CloudEn
     if(!h)return {{},"HTTP allocation failed"};
     curl_slist* headers=curl_slist_append(nullptr,"Content-Type: application/json;charset=UTF-8");
     if(!headers)return {{},"HTTP allocation failed"};
-    auto* extended=curl_slist_append(headers,"Accept: application/json");
-    if(!extended){curl_slist_free_all(headers);return {{},"HTTP allocation failed"};}
-    std::unique_ptr<curl_slist,decltype(&curl_slist_free_all)> guard(extended,curl_slist_free_all);
+    // Match the documented web API request context in the pinned reference,
+    // retaining Ntream's own UA and the original cookie domains.
+    for(const char* header:{"Accept: application/json, text/plain, */*",
+        "Accept-Language: zh-CN,zh;q=0.9,en;q=0.8",
+        "Origin: https://pan.quark.cn","Referer: https://pan.quark.cn/"}){
+        auto* next=curl_slist_append(headers,header);
+        if(!next){curl_slist_free_all(headers);return {{},"HTTP allocation failed"};}
+        headers=next;
+    }
+    std::unique_ptr<curl_slist,decltype(&curl_slist_free_all)> guard(headers,curl_slist_free_all);
     Buffer b;CURLcode setup=CURLE_OK;
     auto option=[&](CURLoption k,auto v){if(setup==CURLE_OK)setup=curl_easy_setopt(h.get(),k,v);};
     option(CURLOPT_URL,url.c_str());
@@ -244,7 +267,7 @@ CloudDownloadGrant requestQuarkDownload(const std::string& session,const CloudEn
     option(CURLOPT_SSL_VERIFYPEER,1L);option(CURLOPT_SSL_VERIFYHOST,2L);
     option(CURLOPT_FOLLOWLOCATION,0L);option(CURLOPT_CONNECTTIMEOUT,10L);option(CURLOPT_TIMEOUT,20L);
     option(CURLOPT_NOSIGNAL,1L);option(CURLOPT_ACCEPT_ENCODING,"");
-    option(CURLOPT_USERAGENT,"Ntream/0.0.31");
+    option(CURLOPT_USERAGENT,"Ntream/0.0.32");
     option(CURLOPT_WRITEFUNCTION,&receive);option(CURLOPT_WRITEDATA,&b);
     if(cancel){option(CURLOPT_NOPROGRESS,0L);option(CURLOPT_XFERINFOFUNCTION,&progress);
         option(CURLOPT_XFERINFODATA,const_cast<std::atomic<bool>*>(cancel));}
@@ -252,7 +275,7 @@ CloudDownloadGrant requestQuarkDownload(const std::string& session,const CloudEn
     long status=0;curl_easy_getinfo(h.get(),CURLINFO_RESPONSE_CODE,&status);
     if(cancel&&cancel->load())return {{},"Download cancelled"};
     if(rc!=CURLE_OK)return {{},b.exceeded?"Download authorization response too large":"HTTPS download authorization failed"};
-    if(status!=200)return {{},"Download authorization HTTP "+std::to_string(status)};
+    if(status!=200)return {{},quarkDownloadHttpError(status,b.data)};
     return parseQuarkDownload(b.data,entry.id,entry.bytes);
 }
 

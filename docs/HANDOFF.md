@@ -190,3 +190,9 @@ NACP 作者字段为 Hahappify（cloud-shop 为小写）。这些线索仅证明
 用户指定默认下载目录必须是 SD:/downloads/。DownloadCenter 的共享 root 改为 sdmc:/downloads，网盘下载、直链下载、临时文件、目标同名检查、本地文件列表均沿用该 root。启动尝试创建目录，旧路径下文件不自动迁移或删除；账号会话及配置仍在原位置。此版只调整目录与版本号，不改变下载协议、续传、并发、安装等功能。原定 v0.0.31 续传里程碑顺延。真实网盘下载仍待验收；构建结果另记。
 
 最终 [Actions #54](https://github.com/Annihilatexv/Ntream/actions/runs/50757562210) 对代码提交 `700e0a64b09a67b69fac8a7feda1d14ca066e50f` 的 host-tests、Switch build、NRO 校验及上传均 success。产物 Ntream-v0.0.31，artifact ID 17417959505，ZIP 1759227 字节，核验时未过期。未独立下载 ZIP，真实网盘下载及新目录仍待真机验收。
+
+## 15. v0.0.32 原生操作菜单与授权 400 排查（2026-12-21）
+
+用户反馈 A 直接下载过于简陋、实际下载提示 Download authorization HTTP 400。说明失败发生于文件授权 POST 阶段，未确认根因。比对 pinned Piz 参考源码，现有 endpoint、fids JSON 与参考相同；参考另有 Origin/Referer/Accept-Language/Accept 和不同 UA、Cookie 域提升。补齐正常请求上下文头、允许保留真实 drive.quark.cn Cookie 原始域/路径，保留 Ntream UA、TLS、禁止授权请求重定向、不复制上游扩大 Cookie 域行为。非 200 安全诊断仅 HTTP、数字 status/code、响应分类，不显示原始 body/message/URL；测试覆盖恶意域与诊断脱敏。尚未使用真实账户验证 400 是否修复。
+
+原生文件/目录操作菜单，A 或触屏名称打开，A 确认、B 返回，支持下载、属性、勾选/取消、批量下载、清除选择、打开文件夹；顶部进入批量菜单，不直接执行。未核实远程修改接口不启用。模态输入隔离避免触屏穿透或切页。保留 SD:/downloads、登录及任务中心。后续请用户用有权访问的普通小文件复测；若失败，提供界面显示 HTTP/status/code（不要提供 Cookie 或 URL），确认具体服务拒绝原因再修改。构建结果另记。

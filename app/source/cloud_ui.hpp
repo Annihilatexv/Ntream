@@ -37,6 +37,11 @@ class CloudBrowser {
     std::size_t selected=0;
     std::uint64_t generation=1;
     std::set<std::string> marked;
+    enum class Menu { None, File, Batch, Details };
+    Menu menu=Menu::None;
+    std::size_t menuIndex=0;
+    void closeMenu(){menu=Menu::None;menuIndex=0;}
+    void openMenu(Menu mode){menu=mode;menuIndex=0;}
     static void erase(std::string& s) {
         for(std::size_t i=0;i<s.size();++i)static_cast<volatile char*>(&s[0])[i]=0;
         s.clear();
@@ -91,11 +96,11 @@ class CloudBrowser {
         }catch(...){j.error="网盘后台任务失败";}
         j.done.store(true,std::memory_order_release);
     }
-    void reset(){marked.clear();path={{"0","根目录"}};page=1;entries.clear();selected=0;loaded=false;hasNext=false;}
+    void reset(){closeMenu();marked.clear();path={{"0","根目录"}};page=1;entries.clear();selected=0;loaded=false;hasNext=false;}
     void start(bool login) {
         if(job)return;
         if(!login&&session.empty()){notice="请先扫码登录";return;}
-        entries.clear();marked.clear();selected=0;loaded=false;hasNext=false;
+        closeMenu();entries.clear();marked.clear();selected=0;loaded=false;hasNext=false;
         auto next=std::make_unique<Job>();
         next->login=login;
         if(!login)next->session=session;
@@ -124,6 +129,8 @@ class CloudBrowser {
         return std::to_string(n)+" B";
     }
 public:
+    bool modalOpen() const {return menu!=Menu::None;}
+    void dismissMenu(){closeMenu();}
     std::uint64_t accountGeneration() const { return generation; }
     std::string sessionFor(std::uint64_t epoch) const { return connected&&epoch==generation?session:std::string{}; }
     void show() {
@@ -160,14 +167,84 @@ public:
         erase(session);
     }
     using Enqueue=std::function<bool(const std::vector<ntream::CloudEntry>&,std::uint64_t,std::string&)>;
-    bool input(u64 buttons,bool touched,int x,int y,const Enqueue& enqueue) {
-        bool submit=false;
+    void toggleMark(){
+        if(selected>=entries.size()||entries[selected].directory)return;
+        const auto& id=entries[selected].id;
+        if(!marked.erase(id)){
+            if(marked.size()>=32){notice="最多选择 32 个文件";return;}
+            marked.insert(id);
+        }
+        notice="已选择 "+std::to_string(marked.size())+" 个文件";
+    }
+    std::vector<ntream::CloudEntry> batch() const {
+        std::vector<ntream::CloudEntry> chosen;
+        for(const auto& item:entries)if(!item.directory&&marked.count(item.id))chosen.push_back(item);
+        return chosen;
+    }
+    std::vector<std::string> menuLabels() const {
+        if(menu==Menu::Batch)return {"下载所选文件","清除选择","取消"};
+        if(menu==Menu::File&&selected<entries.size()){
+            if(entries[selected].directory)return {"打开文件夹","查看属性","取消"};
+            std::vector<std::string> out={"下载","查看属性",marked.count(entries[selected].id)?"取消勾选":"勾选此文件"};
+            if(!marked.empty())out.push_back("批量操作");
+            out.push_back("取消");return out;
+        }
+        return {};
+    }
+    bool menuInput(u64 buttons,bool touched,int x,int y,const Enqueue& enqueue){
+        if(buttons&HidNpadButton_B){if(menu==Menu::Details)openMenu(Menu::File);else closeMenu();return true;}
+        if(menu==Menu::Details){
+            if((buttons&HidNpadButton_A)||(touched&&x>=470&&x<1080&&y>=490&&y<550))openMenu(Menu::File);
+            return true;
+        }
+        const auto labels=menuLabels();
+        if(labels.empty()){closeMenu();return true;}
         if(touched){
-            if(y>=116&&y<160&&x>=985){if(connected&&loaded&&!job)submit=true;else buttons|=HidNpadButton_X;}
-            else if(y>=184&&y<624&&loaded){
+            if(x<470||x>=1080||y<132||y>=606){closeMenu();return true;}
+            if(y>=248&&y<248+static_cast<int>(labels.size())*58){
+                menuIndex=static_cast<std::size_t>((y-248)/58);buttons|=HidNpadButton_A;
+            }
+        }
+        if((buttons&HidNpadButton_Up)&&menuIndex>0)--menuIndex;
+        if((buttons&HidNpadButton_Down)&&menuIndex+1<labels.size())++menuIndex;
+        if(!(buttons&HidNpadButton_A))return true;
+        const auto action=labels[menuIndex];
+        if(action=="取消"){closeMenu();return true;}
+        if(action=="查看属性"){openMenu(Menu::Details);return true;}
+        if(action=="勾选此文件"||action=="取消勾选"){toggleMark();closeMenu();return true;}
+        if(action=="批量操作"){openMenu(Menu::Batch);return true;}
+        if(action=="清除选择"){marked.clear();notice="已清除选择";closeMenu();return true;}
+        if(action=="打开文件夹"&&selected<entries.size()&&entries[selected].directory){
+            if(path.size()<32){const auto e=entries[selected];path.push_back({e.id,e.name});page=1;request();}
+            else{notice="目录层级已达上限";closeMenu();}
+            return true;
+        }
+        if(action=="下载"||action=="下载所选文件"){
+            const auto chosen=action=="下载所选文件"?batch():std::vector<ntream::CloudEntry>{entries[selected]};
+            if(enqueue(chosen,generation,notice)){
+                for(const auto& item:chosen)marked.erase(item.id);
+            }
+            closeMenu();return true;
+        }
+        closeMenu();return true;
+    }
+    bool input(u64 buttons,bool touched,int x,int y,const Enqueue& enqueue) {
+        if(menu!=Menu::None)return menuInput(buttons,touched,x,y,enqueue);
+        if(touched){
+            if(y>=116&&y<160&&x>=985){
+                if(connected&&loaded&&!job){
+                    if(!marked.empty())openMenu(Menu::Batch);
+                    else if(selected<entries.size())openMenu(Menu::File);
+                    return true;
+                }
+                buttons|=HidNpadButton_X;
+            }else if(y>=184&&y<624&&loaded){
                 auto i=selected/8*8+static_cast<std::size_t>((y-184)/55);
-                if(i<entries.size()){selected=i;if(entries[i].directory&&marked.empty())buttons|=HidNpadButton_A;
-                    else if(!entries[i].directory&&x<345)buttons|=HidNpadButton_X;}
+                if(i<entries.size()){
+                    selected=i;
+                    if(!entries[i].directory&&x<345)buttons|=HidNpadButton_X;
+                    else buttons|=HidNpadButton_A;
+                }
             }else if(y>=674){
                 if(x<470)buttons|=HidNpadButton_B;
                 else if(x<670)buttons|=HidNpadButton_Y;
@@ -184,14 +261,7 @@ public:
         }
         if(buttons&HidNpadButton_X){
             if(!connected){login();return true;}
-            if(!job&&loaded&&selected<entries.size()&&!entries[selected].directory){
-                const auto& id=entries[selected].id;
-                if(!marked.erase(id)){
-                    if(marked.size()>=32){notice="最多选择 32 个文件";return true;}
-                    marked.insert(id);
-                }
-                notice="已选择 "+std::to_string(marked.size())+" 个文件；A 或顶部按钮加入下载";
-            }
+            if(!job&&loaded)toggleMark();
             return true;
         }
         if(job)return true;
@@ -200,19 +270,36 @@ public:
         if((buttons&HidNpadButton_ZR)&&hasNext){++page;request();return true;}
         if((buttons&HidNpadButton_Up)&&selected>0)--selected;
         if((buttons&HidNpadButton_Down)&&selected+1<entries.size())++selected;
-        if((submit||(buttons&HidNpadButton_A))&&loaded&&selected<entries.size()){
+        if((buttons&HidNpadButton_A)&&loaded&&selected<entries.size())openMenu(Menu::File);
+        return true;
+    }
+    void drawMenu(SearchUi& ui){
+        if(menu==Menu::None)return;
+        const auto white=RGBA8_MAXALPHA(236,241,252),muted=RGBA8_MAXALPHA(153,168,193),
+            accent=RGBA8_MAXALPHA(85,217,179),panel=RGBA8_MAXALPHA(29,40,57),focus=RGBA8_MAXALPHA(36,91,86);
+        ui.rect(448,110,654,518,RGBA8_MAXALPHA(12,20,33));
+        ui.rect(470,132,610,474,panel);
+        const bool valid=selected<entries.size();
+        const std::string name=menu==Menu::Batch?std::to_string(marked.size())+" 个已选文件":valid?entries[selected].name:"";
+        ui.text(490,148,menu==Menu::Details?"文件属性":menu==Menu::Batch?"批量操作":"文件操作",28,white,566);
+        ui.text(490,192,name,20,muted,566);
+        if(menu==Menu::Details&&valid){
             const auto& e=entries[selected];
-            if(marked.empty()&&e.directory){
-                if(!submit&&path.size()<32){path.push_back({e.id,e.name});page=1;request();}
-                else notice=submit?"请选择文件，不支持下载整个文件夹":"目录层级已达上限";
-            }else{
-                std::vector<ntream::CloudEntry> chosen;
-                if(marked.empty())chosen.push_back(e);
-                else for(const auto& item:entries)if(marked.count(item.id))chosen.push_back(item);
-                if(enqueue(chosen,generation,notice))marked.clear();
+            ui.text(490,250,e.directory?"类型：文件夹":"类型：文件",22,white,566);
+            ui.text(490,294,e.directory?"大小：未提供":"大小："+sizeText(e.bytes)+" ("+std::to_string(e.bytes)+" 字节)",20,white,566);
+            std::string breadcrumb;for(const auto& c:path){if(!breadcrumb.empty())breadcrumb+=" / ";breadcrumb+=c.name;}
+            ui.text(490,338,"位置："+breadcrumb,20,muted,566);
+            ui.text(490,384,"来源：夸克网盘",20,muted,566);
+            ui.rect(490,490,570,54,focus);ui.text(510,504,"返回操作菜单",22,accent,530);
+        }else{
+            const auto labels=menuLabels();
+            for(std::size_t i=0;i<labels.size();++i){
+                const int y=248+static_cast<int>(i)*58;
+                ui.rect(490,y,570,52,i==menuIndex?focus:RGBA8_MAXALPHA(38,49,66));
+                ui.text(510,y+12,labels[i],22,i==menuIndex?accent:white,530);
             }
         }
-        return true;
+        ui.text(490,570,"A 确认    B 返回",18,muted,566);
     }
     void draw(SearchUi& ui) {
         const auto white=RGBA8_MAXALPHA(236,241,252),muted=RGBA8_MAXALPHA(153,168,193),
@@ -223,7 +310,7 @@ public:
         std::string breadcrumb;
         for(const auto& p:path){if(!breadcrumb.empty())breadcrumb+=" / ";breadcrumb+=p.name;}
         ui.rect(274,116,970,44,panel);ui.text(286,124,breadcrumb,19,white,690);
-        ui.rect(985,116,259,44,focus);ui.text(998,124,connected&&loaded?"下载所选":"X 扫码登录",20,accent,240);
+        ui.rect(985,116,259,44,focus);ui.text(998,124,connected&&loaded?(marked.empty()?"文件操作":"批量操作"):"X 扫码登录",20,accent,240);
         if(job&&job->login&&!job->cancel.load()&&job->qrReady.load(std::memory_order_acquire)){
             const auto& qr=*job->qr;const int n=qr.getSize(),scale=std::min(8,352/(n+8));
             const int side=(n+8)*scale,x=440,y=186;
@@ -247,6 +334,7 @@ public:
                 session.empty()?"按 X 使用夸克 App 扫码登录":"尚未取得目录",24,muted,910);
         }
         ui.text(280,650,notice,16,muted,950);
-        ui.text(280,684,connected?"B 返回   A 下载/进入   X 多选   Y 刷新   ZL/ZR 翻页   - 退出":"B 返回/取消   X 扫码登录   Y 刷新   - 退出账号",17,muted,950);
+        ui.text(280,684,connected?"B 返回   A 操作菜单   X 多选   Y 刷新   ZL/ZR 翻页   - 退出":"B 返回/取消   X 扫码登录   Y 刷新   - 退出账号",17,muted,950);
+        drawMenu(ui);
     }
 };

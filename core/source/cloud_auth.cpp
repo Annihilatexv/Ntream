@@ -80,7 +80,8 @@ bool validRecord(const std::string& line) {
     std::string domain=fields[0];
     if(domain.compare(0,10,"#HttpOnly_")==0)domain.erase(0,10);
     const bool domainCookie=(domain==".quark.cn"||domain=="quark.cn")&&fields[1]=="TRUE";
-    const bool driveCookie=(domain=="drive-pc.quark.cn"||domain==".drive-pc.quark.cn")&&
+    const bool driveCookie=(domain=="drive-pc.quark.cn"||domain==".drive-pc.quark.cn"||
+                            domain=="drive.quark.cn"||domain==".drive.quark.cn")&&
         (fields[1]=="TRUE"||fields[1]=="FALSE");
     if(!domainCookie&&!driveCookie)return false;
     if(fields[2].empty()||fields[2][0]!='/'||(fields[3]!="TRUE"&&fields[3]!="FALSE"))return false;
@@ -116,7 +117,7 @@ bool get(CURL* h,const std::string& url,const std::atomic<bool>& cancel,std::str
     option(CURLOPT_SSL_VERIFYPEER,1L);option(CURLOPT_SSL_VERIFYHOST,2L);
     option(CURLOPT_FOLLOWLOCATION,0L);option(CURLOPT_NOSIGNAL,1L);
     option(CURLOPT_CONNECTTIMEOUT,10L);option(CURLOPT_TIMEOUT,20L);
-    option(CURLOPT_USERAGENT,"Ntream/0.0.31");option(CURLOPT_ACCEPT_ENCODING,"");
+    option(CURLOPT_USERAGENT,"Ntream/0.0.32");option(CURLOPT_ACCEPT_ENCODING,"");
     option(CURLOPT_WRITEFUNCTION,&receive);option(CURLOPT_WRITEDATA,&buffer);
     option(CURLOPT_NOPROGRESS,0L);option(CURLOPT_XFERINFOFUNCTION,&progress);
     option(CURLOPT_XFERINFODATA,const_cast<std::atomic<bool>*>(&cancel));

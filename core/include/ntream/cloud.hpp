@@ -22,6 +22,8 @@ struct CloudDownloadGrant {
     std::string url,error;
     bool ok() const { return error.empty() && !url.empty(); }
 };
+// Only numeric service status and code are included in diagnostics; never response text.
+std::string quarkDownloadHttpError(long http,const std::string& body);
 CloudDownloadGrant parseQuarkDownload(const std::string& body,const std::string& id,std::uint64_t expectedBytes);
 CloudDownloadGrant requestQuarkDownload(const std::string& session,const CloudEntry& entry,
                                         const std::atomic<bool>* cancel=nullptr);
