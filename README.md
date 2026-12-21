@@ -2,7 +2,7 @@
 
 面向 Nintendo Switch 1 的纯本地聚合搜索、夸克网盘与下载客户端。
 
-**开发状态：v0.0.27 增加原生文件/下载中心第一阶段，构建与真机验收待核实；Gamer520 资源区故障仍未解决。**
+**开发状态：v0.0.27 原生文件/下载中心第一阶段已通过 [Actions #42](https://github.com/Annihilatexv/Ntream/actions/runs/50750190331) 构建和 host-tests，真机验收待完成；Gamer520 资源区故障仍未解决。**
 
 其他 Agent 接手请先阅读 [开发交接与当前进度](docs/HANDOFF.md)。
 
