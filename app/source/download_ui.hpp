@@ -1,6 +1,7 @@
 #pragma once
 #include "ui.hpp"
 #include "cloud_ui.hpp"
+#include "download_format.hpp"
 #include <ntream/download.hpp>
 #include <algorithm>
 #include <chrono>
@@ -153,11 +154,14 @@ class DownloadCenter {
         t.session.clear();t.authorizing.store(false);
         t.done.store(true,std::memory_order_release);
     }
-    static std::string bytes(std::uint64_t n) {
-        if (n >= 1024ULL*1024*1024) return std::to_string(n/(1024ULL*1024))+" MiB";
-        if (n >= 1024ULL*1024) return std::to_string(n/(1024ULL*1024))+" MiB";
-        if (n >= 1024) return std::to_string(n/1024)+" KiB";
-        return std::to_string(n)+" B";
+    static std::string transferStatus(const Task& task, std::uint64_t received, std::uint64_t total) {
+        if (task.authorizing.load()) return "正在获取下载地址";
+        const double elapsed = std::chrono::duration<double>(Clock::now()-task.started).count();
+        const auto rate = elapsed >= 1.0 ? static_cast<std::uint64_t>(received / elapsed) : 0;
+        const auto speed = rate ? ntream::formatDownloadBytes(rate)+"/s" : "—";
+        const auto eta = rate && total > received ?
+            ntream::formatDownloadEta((total-received+rate-1)/rate) : total && received>=total ? "00:00" : "--:--";
+        return "平均 "+speed+"    剩余 "+eta;
     }
     static const char* stateText(State state) {
         switch (state) {
@@ -452,7 +456,7 @@ public:
         ui.begin();
         ui.rect(0,0,246,720,RGBA8_MAXALPHA(20,28,44));
         ui.text(28,26,"Ntream",34,white,210);
-        ui.text(30,72,"v0.0.46 / 文件管理",18,muted,210);
+        ui.text(30,72,"v0.0.47 / 文件管理",18,muted,210);
         const char* labels[]={"游戏源","聚合搜索","我的网盘","下载任务","下载管理"};
         for (int i=0;i<5;++i) {
             const bool active=i==(cloudPage?2:taskPage?3:4);
@@ -478,14 +482,8 @@ public:
                 ui.rect(274,y,970,51,i==taskSelected?focus:panel);
                 ui.text(286,y+2,(t.fromCloud?"[夸克] ":"")+t.name,20,white,450);
                 const auto received=t.progress.received.load(), total=t.progress.total.load();
-                auto status=std::string(t.authorizing.load()?"获取授权":stateText(t.state))+"  "+bytes(received);
-                if (total) status+=" / "+bytes(total);
-                if (t.state==State::Running) {
-                    auto elapsed=std::max<long long>(1,std::chrono::duration_cast<std::chrono::seconds>(Clock::now()-t.started).count());
-                    const auto rate=received/static_cast<std::uint64_t>(elapsed);
-                    status+="  "+bytes(rate)+"/s";
-                    if(rate&&total>received)status+="  剩 "+std::to_string((total-received)/rate)+"s";
-                }
+                auto status=std::string(t.authorizing.load()?"获取授权":stateText(t.state))+"  "+ntream::formatDownloadBytes(received);
+                if (total) status+=" / "+ntream::formatDownloadBytes(total);
                 const auto statusColor = t.state == State::Complete ? RGBA8_MAXALPHA(115,220,177) :
                     t.state == State::Failed || t.state == State::Interrupted ? RGBA8_MAXALPHA(245,174,113) :
                     t.state == State::Running ? accent : muted;
@@ -493,7 +491,7 @@ public:
                 const auto percent=t.state==State::Complete?100:total?static_cast<int>(std::min(100.0,100.0*received/total)):0;
                 ui.rect(286,y+30,432,5,RGBA8_MAXALPHA(64,76,95));
                 if(percent)ui.rect(286,y+30,432*percent/100,5,accent);
-                ui.text(748,y+28,t.error,15,muted,480);
+                ui.text(748,y+26,t.state==State::Running ? transferStatus(t,received,total) : t.error,16,muted,480);
             }
             if(tasks.empty())ui.text(300,285,"暂无任务。请从「我的网盘」选择要下载的文件。",23,muted,920);
         } else {
@@ -503,7 +501,7 @@ public:
                 const auto& e=entries[i];const int y=184+static_cast<int>(i-base)*55;
                 ui.rect(274,y,970,51,i==fileSelected?focus:panel);
                 ui.text(286,y+12,(e.directory?"[目录]  ":isPartial(e.name)?"[临时]  ":"[文件]  ")+e.name,20,white,710);
-                ui.text(1030,y+12,e.directory?"文件夹":bytes(e.bytes),19,muted,200);
+                ui.text(1030,y+12,e.directory?"文件夹":ntream::formatDownloadBytes(e.bytes),19,muted,200);
             }
             if(entries.empty())ui.text(300,285,"本地下载目录为空",23,muted,920);
         }
@@ -517,8 +515,10 @@ public:
             ui.text(444,168,"下载详情",30,white,680);
             ui.text(444,222,t.name,22,white,680);
             ui.text(444,270,std::string("状态：")+(t.authorizing.load()?"获取授权":stateText(t.state)),20,accent,680);
-            ui.text(444,310,"进度："+bytes(t.progress.received.load())+" / "+bytes(t.progress.total.load()),20,muted,680);
+            ui.text(444,310,"进度："+ntream::formatDownloadBytes(t.progress.received.load())+" / "+ntream::formatDownloadBytes(t.progress.total.load()),20,muted,680);
             ui.text(444,350,"保存位置：SD:/downloads/",20,muted,680);
+            if(t.state == State::Running)
+                ui.text(444,392,transferStatus(t,t.progress.received.load(),t.progress.total.load()),19,muted,680);
             if(t.historyOnly && t.state != State::Complete)
                 ui.text(444,392,t.fromCloud?"历史记录 · 请从我的网盘重新添加":"历史记录 · 旧版直链记录，仅可查看或删除",18,muted,680);
             if(!t.error.empty()){

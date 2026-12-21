@@ -1,3 +1,4 @@
+#include "../app/source/download_format.hpp"
 #include <ntream/http.hpp>
 #include <ntream/download.hpp>
 #include <fstream>
@@ -31,6 +32,10 @@ int main(int argc, char** argv) {
     std::atomic<bool> cancel{true};
     const auto cancelled = ntream::httpsGet(base, ca, 1024, true, &cancel);
     check(!cancelled.ok() && cancelled.error == "Request cancelled", "cancelled image request");
+    check(ntream::formatDownloadBytes(2*1024*1024+256*1024)=="2.3 MiB", "one decimal transfer speed");
+    check(ntream::formatDownloadBytes(1024ULL*1024*1024)=="1.0 GiB", "GiB boundary");
+    check(ntream::formatDownloadEta(59)=="00:59" && ntream::formatDownloadEta(3599)=="59:59" &&
+          ntream::formatDownloadEta(3661)=="01:01:01", "download ETA formatting");
     const std::string dir=argv[3];
     ntream::DownloadProgress transfer;
     auto exists=[&](const std::string& name){struct stat s{};return stat((dir+"/"+name).c_str(),&s)==0;};
