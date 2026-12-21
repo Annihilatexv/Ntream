@@ -22,6 +22,10 @@ jobs:
         run: /usr/bin/python3 tests/run_qr.py
       - name: Enforce native-only UI
         run: python3 tests/check_native_ui.py
+      - name: Observe public HTML response (v0.0.26 investigation only)
+        if: github.event_name == 'push' && contains(github.event.head_commit.message, 'in v0.0.26')
+        continue-on-error: true
+        run: python3 tests/run_public_probe.py
   build:
     runs-on: ubuntu-latest
     container: devkitpro/devkita64:latest
@@ -81,7 +85,7 @@ jobs:
           sha256sum Ntream.nro > checksums.sha256
       - uses: actions/upload-artifact@v4
         with:
-          name: Ntream-v0.0.25
+          name: Ntream-v0.0.26
           path: |
             Ntream.nro
             checksums.sha256

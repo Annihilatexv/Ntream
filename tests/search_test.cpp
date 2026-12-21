@@ -198,6 +198,30 @@ int main() {
     const auto noQr=parseSiteDetail(detailListing,"<article class=\"article-content\"><p>公开介绍</p><div class=\"bdp-container\"></div></article>");
     check(noQr.resourceContainers==1 && noQr.resourceCandidates==0 &&
         !noQr.resourceStatus.empty() && !noQr.resourcesComplete,"zero candidate diagnostic");
+    const auto rawCase=parseSiteDetail(detailListing,R"html(<HTML><HEAD>
+    <SCRIPT>let text = '</script-template><div class="bdp-container"><img src="/fake.png">';</SCRIPT>
+    <STYLE>.bdp-container { color: white; }</STYLE></HEAD><BODY>
+    <article class="article-content"><div class="entry-content">
+    <noscript><script>unclosed inside inactive text</noscript>
+    <textarea><div class="bdp-container"><img src="/inactive.png"></textarea>
+    <div class="bdp-container"><img src="/test-qr.png" alt="测试二维码"></div>
+    </div></article></BODY></HTML>)html");
+    check(rawCase.resourceContainers==1 && rawCase.resourceImageTags==1 &&
+        rawCase.resourceImages.size()==1 && rawCase.resourceImages.front()=="https://www.gamer520.com/test-qr.png" &&
+        rawCase.resourceDiagnostics.find("完整")!=std::string::npos,
+        "raw-text end tags case insensitive, exact boundary, inactive markup ignored");
+    const auto absent=parseSiteDetail(detailListing,"<article><p>公开介绍</p></article>");
+    check(absent.resourceStatus=="本次响应没有已知资源区标记" &&
+        absent.resourceDiagnostics.find("原文标记 0")!=std::string::npos,"absent marker distinct from parse failure");
+    const auto cssOnly=parseSiteDetail(detailListing,"<style>.bdp-container{color:red}</style><article><p>公开介绍</p></article>");
+    check(cssOnly.resourceStatus=="原文含资源关键词，但没有识别到容器标签" &&
+        cssOnly.resourceContainers==0,"CSS marker is not visible DOM");
+    const auto hiddenOnly=parseSiteDetail(detailListing,"<article><div hidden><div class=\"bdp-container\"><img src=\"/hidden.png\"></div></div></article>");
+    check(hiddenOnly.resourceStatus=="资源容器在隐藏区域或正文外" && hiddenOnly.resourceImages.empty() &&
+        hiddenOnly.resourceDiagnostics.find("隐藏排除 1")!=std::string::npos,"hidden containers diagnosed but not recovered");
+    const auto broken=parseSiteDetail(detailListing,"<article><p>公开介绍</p><script>unterminated");
+    check(broken.resourceStatus=="HTML 扫描提前结束，未识别资源区" &&
+        broken.resourceDiagnostics.find("未闭合原始文本元素 script")!=std::string::npos,"truncated markup diagnostic");
     check(!parseSiteDetail(detailListing,"<html>challenge</html>").error.empty(),"reject detail challenge");
     GameListing listing618;
     listing618.sourceId="switch618";listing618.pageUrl="https://www.switch618.com/123.html";

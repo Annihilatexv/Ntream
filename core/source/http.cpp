@@ -2,6 +2,7 @@
 #include <sys/select.h>
 #include <curl/curl.h>
 #include <algorithm>
+#include <cctype>
 #include <limits>
 
 namespace ntream {
@@ -62,12 +63,24 @@ HttpResponse httpsGet(const std::string& url, const std::string& caFile, std::si
     }
     option(CURLOPT_NOSIGNAL, 1L);
     if (!followImageRedirects) option(CURLOPT_ACCEPT_ENCODING, "");
-    option(CURLOPT_USERAGENT, "Ntream/0.0.25");
+    option(CURLOPT_USERAGENT, "Ntream/0.0.26");
     option(CURLOPT_WRITEFUNCTION, &receive);
     option(CURLOPT_WRITEDATA, &buffer);
     if (!caFile.empty()) option(CURLOPT_CAINFO, caFile.c_str());
     const auto code = setup == CURLE_OK ? curl_easy_perform(handle) : setup;
     curl_easy_getinfo(handle, CURLINFO_RESPONSE_CODE, &result.status);
+    char* contentType=nullptr;
+    if(curl_easy_getinfo(handle,CURLINFO_CONTENT_TYPE,&contentType)==CURLE_OK && contentType) {
+        std::string mime(contentType);
+        mime.resize(std::min(mime.size(),mime.find(';')));
+        while(!mime.empty() && std::isspace(static_cast<unsigned char>(mime.back()))) mime.pop_back();
+        const auto begin=mime.find_first_not_of(" \t");
+        if(begin!=std::string::npos) mime.erase(0,begin);
+        std::transform(mime.begin(),mime.end(),mime.begin(),[](unsigned char c){return static_cast<char>(std::tolower(c));});
+        result.mediaKind=(mime=="text/html" || mime=="application/xhtml+xml")?"html":
+            (mime=="application/json" || (mime.size()>5 && mime.compare(mime.size()-5,5,"+json")==0))?"json":
+            mime.compare(0,6,"image/")==0?"image":mime=="text/plain"?"text":"other";
+    }
     if (code != CURLE_OK) {
         result.error = buffer.exceeded ? "Response exceeds limit" : curl_easy_strerror(code);
     } else if (result.status < 200 || result.status >= 300) {

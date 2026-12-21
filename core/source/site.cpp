@@ -267,8 +267,36 @@ bool excluded(const Tag& tag) {
     const auto style=lower(tag.get("style"));
     return style.find("display:none")!=std::string::npos || style.find("display: none")!=std::string::npos;
 }
+// HTML raw-text and escapable-raw-text elements do not contain visible
+// nested markup. Match their closing tag case-insensitively and at a
+// tag-name boundary, just as opening tags are normalized by parseTag.
+bool rawTextTag(const std::string& name) {
+    for(const char* n:{"script","style","title","textarea","iframe","noscript","xmp","noembed","noframes"})
+        if(name==n) return true;
+    return false;
+}
+std::size_t rawTextClose(const std::string& body, const std::string& name, std::size_t pos) {
+    while((pos=body.find('<',pos))!=std::string::npos) {
+        const auto start=pos+2;
+        const auto end=start+name.size();
+        if(pos+1<body.size() && body[pos+1]=='/' && end<body.size() &&
+           (body[end]=='>' || body[end]=='/' || ws(body[end]))) {
+            bool same=true;
+            for(std::size_t i=0;i<name.size();++i)
+                if(std::tolower(static_cast<unsigned char>(body[start+i]))!=name[i]) {same=false;break;}
+            if(same) return pos;
+        }
+        ++pos;
+    }
+    return std::string::npos;
+}
+std::size_t literalCount(const std::string& body,const std::string& marker) {
+    std::size_t count=0;
+    for(std::size_t pos=0;(pos=body.find(marker,pos))!=std::string::npos;pos+=marker.size()) ++count;
+    return count;
+}
 bool voidTag(const std::string& name) {
-    for (const char* n:{"img","meta","link","br","hr","input","source","area","base","col","embed","param","wbr"})
+    for (const char* n:{"img","meta","link","br","hr","input","source","area","base","col","embed","param","track","wbr"})
         if (name==n) return true;
     return false;
 }
@@ -602,6 +630,10 @@ GameDetail parseSiteDetail(const GameListing& listing, const std::string& body) 
     if(listing.sourceId=="switch618") return parse618Detail(listing,body);
     if(listing.sourceId=="nsthwj") return parseNstDetail(listing,body);
     const std::string base="https://www.gamer520.com";
+    // Literal counts alone are not proof of a visible DOM container: CSS,
+    // comments and script text may also mention the marker.
+    const auto literalMarkers=literalCount(body,"bdp-container");
+    const auto literalQrBoxes=literalCount(body,"bdp-qrcode-box");
     // Prefer known article-body containers; use article as a limited fallback.
     struct Frame { std::string name; bool active=false, blocked=false, anchor=false, resource=false; };
     auto parse=[&](bool strict) {
@@ -610,6 +642,8 @@ GameDetail parseSiteDetail(const GameListing& listing, const std::string& body) 
         std::set<std::string> seenImages, seenLinks;
         std::vector<std::string> structured, explicitQr, heuristic;
         std::string prose, anchorUrl, anchorText, metaDescription;
+        std::size_t tags=0, excludedTags=0, outsideTags=0, scanned=0;
+        std::string scanStop;
         bool inAnchor=false, downloadSection=false;
         auto qrLabel=[](const std::string& value) {
             const auto text=lower(value);
@@ -652,7 +686,9 @@ GameDetail parseSiteDetail(const GameListing& listing, const std::string& body) 
             }
             inAnchor=false; anchorUrl.clear(); anchorText.clear();
         };
-        for (std::size_t pos=0;pos<body.size();) {
+        std::size_t pos=0;
+        for (;pos<body.size();) {
+            scanned=pos;
             const bool active=!stack.empty() && stack.back().active && !stack.back().blocked;
             if (body[pos]!='<') {
                 const auto end=body.find('<',pos), n=(end==std::string::npos?body.size():end)-pos;
@@ -672,7 +708,8 @@ GameDetail parseSiteDetail(const GameListing& listing, const std::string& body) 
                 pos+=n; continue;
             }
             if (body.compare(pos,4,"<!--")==0) {
-                const auto end=body.find("-->",pos+4); if(end==std::string::npos) break;
+                const auto end=body.find("-->",pos+4);
+                if(end==std::string::npos) {scanStop="未闭合注释";break;}
                 pos=end+3; continue;
             }
             std::size_t end=pos+1; char quote=0;
@@ -682,12 +719,12 @@ GameDetail parseSiteDetail(const GameListing& listing, const std::string& body) 
                 else if(ch=='"' || ch=='\'') quote=ch;
                 else if(ch=='>' || ch=='<') break;
             }
-            if(end==body.size()) break;
+            if(end==body.size()) {scanStop="未闭合标签";break;}
             if(body[end]!='>') {pos=end; continue;}
             auto tag=parseTag(std::string_view(body).substr(pos+1,end-pos-1)); pos=end+1;
-            if(!tag.closing && (tag.name=="script" || tag.name=="style")) {
-                const auto close=body.find("</"+tag.name,pos);
-                if(close==std::string::npos) break;
+            if(!tag.closing && rawTextTag(tag.name)) {
+                const auto close=rawTextClose(body,tag.name,pos);
+                if(close==std::string::npos) {scanStop="未闭合原始文本元素 "+tag.name;break;}
                 pos=close; continue;
             }
             if(!tag.closing && tag.name=="meta") {
@@ -707,6 +744,11 @@ GameDetail parseSiteDetail(const GameListing& listing, const std::string& body) 
                 tag.attrs.count("hidden")!=0;
             const bool inside=(!stack.empty() && stack.back().active) || (strict?bodyClass(tag):tag.name=="article");
             const bool resourceRoot=hasClass(tag,"bdp-container");
+            if(resourceRoot) {
+                ++tags;
+                if(blocked) ++excludedTags;
+                else if(!inside) ++outsideTags;
+            }
             const bool inResource=resourceRoot||(!stack.empty() && stack.back().resource);
             bool anchor=false;
             if(inside && !blocked) {
@@ -721,11 +763,25 @@ GameDetail parseSiteDetail(const GameListing& listing, const std::string& body) 
                 if(tag.name=="img" || tag.name=="source") resourceImage(tag,inResource);
             }
             if(!voidTag(tag.name) && !tag.name.empty() && tag.name[0]!='!' && tag.name[0]!='?') {
-                if(stack.size()>=128) {out.error="详情页面嵌套过深"; break;}
+                if(stack.size()>=128) {out.error="详情页面嵌套过深";scanStop="嵌套深度上限";break;}
                 stack.push_back({tag.name,inside,blocked,anchor,inResource});
             }
         }
+        if(scanStop.empty()) scanned=body.size();
         if(inAnchor) finishAnchor();
+        out.resourceDiagnostics="原文标记 "+std::to_string(literalMarkers)+
+            " | 原文二维码盒 "+std::to_string(literalQrBoxes)+
+            " | 容器标签 "+std::to_string(tags)+
+            " | 隐藏排除 "+std::to_string(excludedTags)+
+            " | 正文外 "+std::to_string(outsideTags)+
+            "\n扫描 "+std::to_string(scanned)+"/"+std::to_string(body.size())+
+            " B | "+(scanStop.empty()?"完整":"提前结束: "+scanStop);
+        if(out.resourceContainers==0) {
+            if(!scanStop.empty()) out.resourceStatus="HTML 扫描提前结束，未识别资源区";
+            else if(tags) out.resourceStatus="资源容器在隐藏区域或正文外";
+            else if(literalMarkers) out.resourceStatus="原文含资源关键词，但没有识别到容器标签";
+            else out.resourceStatus="本次响应没有已知资源区标记";
+        }
         // Prefer observed resource cards; a long article or ad QR must not
         // consume all eight candidate slots before the resource block.
         for(const auto* bucket:{&structured,&explicitQr,&heuristic})
@@ -747,6 +803,8 @@ GameDetail parseSiteDetail(const GameListing& listing, const std::string& body) 
             result.resourceImages=std::move(fallback.resourceImages);
             result.resourceContainers=fallback.resourceContainers;
             result.resourceImageTags=fallback.resourceImageTags;
+            result.resourceDiagnostics=std::move(fallback.resourceDiagnostics);
+            result.resourceStatus=std::move(fallback.resourceStatus);
         }
         if(result.error.empty()) result.error=std::move(fallback.error);
     }
@@ -759,9 +817,10 @@ GameDetail parseSiteDetail(const GameListing& listing, const std::string& body) 
             std::find(result.resourceImages.begin(),result.resourceImages.end(),url)!=result.resourceImages.end();}),result.screenshots.end());
     result.resourceCandidates=result.resourceImages.size();
     result.resourceDiagnostics="资源区 "+std::to_string(result.resourceContainers)+
-        " | 区内图片 "+std::to_string(result.resourceImageTags)+" | 候选 "+std::to_string(result.resourceCandidates);
-    if(result.resourceImages.empty()) {
-        result.resourceStatus=result.resourceContainers?"资源区存在，但没有可读取的图片":"响应中未识别到公开资源区";
+        " | 区内图片 "+std::to_string(result.resourceImageTags)+" | 候选 "+std::to_string(result.resourceCandidates)+
+        "\n"+result.resourceDiagnostics;
+    if(result.resourceImages.empty() && result.resourceContainers) {
+        result.resourceStatus="资源区存在，但没有可读取的图片";
     }
     if(result.introduction.empty() && result.screenshots.empty() && result.links.empty() && result.resourceImages.empty() && result.error.empty())
         result.error="未识别到详情正文，可能需要访问验证";

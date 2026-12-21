@@ -63,7 +63,7 @@ $(TARGET).elf: $(BUILD)/qr.o $(BUILD)/share_link.o $(QUIRC_OBJECTS) $(BUILD)/cov
 	$(CXX) $(LDFLAGS) $^ -lcurl -lwebp $(FREETYPE_LIBS) -lz -lm -lnx -o $@
 
 $(TARGET).nacp: Makefile
-	nacptool --create "Ntream" "Ntream contributors" "0.0.25" $@
+	nacptool --create "Ntream" "Ntream contributors" "0.0.26" $@
 
 $(TARGET).nro: $(TARGET).elf $(TARGET).nacp $(wildcard resources/*)
 	elf2nro $(TARGET).elf $@ --nacp=$(TARGET).nacp --romfsdir=resources

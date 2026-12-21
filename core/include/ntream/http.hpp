@@ -9,6 +9,8 @@ struct HttpResponse {
     std::string body;
     // Deliberately excludes response headers, URLs and credentials.
     std::string error;
+    // Fixed classification only, never an untrusted response header value.
+    std::string mediaKind = "unknown";
     bool ok() const { return error.empty() && status >= 200 && status < 300; }
 };
 // Call after platform sockets are initialized, before starting workers.

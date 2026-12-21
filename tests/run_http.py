@@ -14,6 +14,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self.send_response(code)
         if code == 302:
             self.send_header('Location', '/')
+        self.send_header('Content-Type', 'application/json; charset=UTF-8' if self.path=='/json' else 'application/x-fixture; private=test' if self.path=='/other' else 'Text/HTML; charset=UTF-8')
         self.send_header('Content-Length', str(len(b'Ntream fixture')))
         self.end_headers()
         self.wfile.write(b'Ntream fixture')

@@ -22,7 +22,7 @@
 
 namespace {
 using namespace ntream;
-constexpr const char* Version = "0.0.25";
+constexpr const char* Version = "0.0.26";
 std::string readFile(const std::string& path, std::size_t limit) {
     std::ifstream file(path, std::ios::binary);
     if (!file) throw std::runtime_error("Cannot open configuration/resource file");
@@ -170,13 +170,14 @@ void fetchDetail(void* opaque) {
             if(job.listing.sourceId=="gamer520") {
                 resolveEmbeddedResources(job.result);
                 job.result.resourceDiagnostics="详情 HTTP "+std::to_string(response.status)+" | "+
-                    std::to_string(response.body.size())+" B | "+job.result.resourceDiagnostics;
+                    response.mediaKind+" | "+std::to_string(response.body.size())+" B\n"+job.result.resourceDiagnostics;
             }
         } else {
             job.result.error=response.error+(response.status?" HTTP "+std::to_string(response.status):"");
             if(job.listing.sourceId=="gamer520") {
                 job.result.resourceStatus="详情请求失败，Y 重试";
-                job.result.resourceDiagnostics=job.result.error;
+                job.result.resourceDiagnostics="详情 HTTP "+std::to_string(response.status)+" | "+
+                    response.mediaKind+" | "+job.result.error;
             }
         }
     } catch (...) {job.result.error="详情读取失败";}
@@ -219,7 +220,7 @@ int main() {
     if (!ui.initialize()) {
         ui.close();
         consoleInit(nullptr);
-        std::printf("Ntream v0.0.25: graphics/shared font initialization failed. Press + to exit.\n");
+        std::printf("Ntream v0.0.26: graphics/shared font initialization failed. Press + to exit.\n");
         padConfigureInput(1, HidNpadStyleSet_NpadStandard);
         PadState fallbackPad;
         padInitializeDefault(&fallbackPad);

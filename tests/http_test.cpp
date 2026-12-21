@@ -13,6 +13,9 @@ int main(int argc, char** argv) {
     auto good = ntream::httpsGet(base, ca);
     if (!good.ok()) std::cerr << good.status << " " << good.error << "\n";
     check(good.ok() && good.body == "Ntream fixture", "trusted HTTPS body");
+    check(good.mediaKind=="html","safe response media classification");
+    check(ntream::httpsGet(base+"json",ca).mediaKind=="json","JSON media classification");
+    check(ntream::httpsGet(base+"other",ca).mediaKind=="other","unknown header value not exposed");
     auto large = ntream::httpsGet(base, ca, 4);
     check(!large.ok() && large.body.empty() && large.error == "Response exceeds limit", "body limit");
     auto missing = ntream::httpsGet(base + "missing", ca);
