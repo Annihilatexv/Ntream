@@ -148,6 +148,8 @@ static DownloadResult transferFile(const std::string& url,const std::string& dir
             option(CURLOPT_REDIR_PROTOCOLS,static_cast<long>(CURLPROTO_HTTPS));
 #endif
             option(CURLOPT_MAXREDIRS,5L);
+            option(CURLOPT_BUFFERSIZE,64L * 1024L);
+            option(CURLOPT_TCP_KEEPALIVE,1L);
             option(CURLOPT_REFERER,"https://pan.quark.cn/");
             option(CURLOPT_COOKIEFILE,"");
             std::size_t start=0;
@@ -161,11 +163,11 @@ static DownloadResult transferFile(const std::string& url,const std::string& dir
         option(CURLOPT_SSL_VERIFYHOST,2L);
         option(CURLOPT_FAILONERROR,1L);
         option(CURLOPT_NOSIGNAL,1L);
-        option(CURLOPT_CONNECTTIMEOUT,15L);
+        option(CURLOPT_CONNECTTIMEOUT,session ? 20L : 15L);
         option(CURLOPT_LOW_SPEED_LIMIT,1L);
-        option(CURLOPT_LOW_SPEED_TIME,45L);
+        option(CURLOPT_LOW_SPEED_TIME,session ? 60L : 45L);
         option(CURLOPT_MAXFILESIZE_LARGE,static_cast<curl_off_t>(limit));
-        option(CURLOPT_USERAGENT,"Ntream/0.0.38");
+        option(CURLOPT_USERAGENT,"Ntream/0.0.39");
         option(CURLOPT_HEADERFUNCTION,&recordResponse);
         option(CURLOPT_HEADERDATA,&writer);
         option(CURLOPT_WRITEFUNCTION,&receive);
@@ -200,7 +202,7 @@ static DownloadResult transferFile(const std::string& url,const std::string& dir
 #ifdef NTREAM_SWITCH
             // Keep only the latest failed transfer. Never write request headers or URLs.
             if (auto* log = std::fopen("sdmc:/switch/Ntream/download-diagnostic.log", "w")) {
-                std::fprintf(log, "Ntream 0.0.38%s\nResponse statuses:", summary.c_str());
+                std::fprintf(log, "Ntream 0.0.39%s\nResponse statuses:", summary.c_str());
                 for (std::size_t i = 0; i < writer.responseCount; ++i)
                     std::fprintf(log, " %ld", writer.responses[i]);
                 std::fprintf(log, "\nExpected bytes: %llu\nWritten bytes: %llu\n",
