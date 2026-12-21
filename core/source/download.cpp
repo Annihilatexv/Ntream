@@ -167,7 +167,16 @@ static DownloadResult transferFile(const std::string& url,const std::string& dir
         option(CURLOPT_LOW_SPEED_LIMIT,1L);
         option(CURLOPT_LOW_SPEED_TIME,session ? 60L : 45L);
         option(CURLOPT_MAXFILESIZE_LARGE,static_cast<curl_off_t>(limit));
-        option(CURLOPT_USERAGENT,"Ntream/0.0.39");
+        // Match the transfer request in Piz-liu/switch-cloud-quark (MIT).
+        constexpr const char* kQuarkDriveUserAgent =
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+        "(KHTML, like Gecko) quark-cloud-drive/2.5.20 Chrome/100.0.4896.160 "
+        "Electron/18.3.5.4-b478491100 Safari/537.36 Channel/pckk_other_ch";
+        const auto hostEnd = url.find_first_of("/:?", 8);
+        const auto host = std::string_view(url).substr(8, hostEnd - 8);
+        const auto isQuark = host == "quark.cn" ||
+            (host.size() > 9 && host.substr(host.size() - 9) == ".quark.cn");
+        option(CURLOPT_USERAGENT,session && isQuark ? kQuarkDriveUserAgent : "Ntream/0.0.40");
         option(CURLOPT_HEADERFUNCTION,&recordResponse);
         option(CURLOPT_HEADERDATA,&writer);
         option(CURLOPT_WRITEFUNCTION,&receive);
@@ -202,7 +211,7 @@ static DownloadResult transferFile(const std::string& url,const std::string& dir
 #ifdef NTREAM_SWITCH
             // Keep only the latest failed transfer. Never write request headers or URLs.
             if (auto* log = std::fopen("sdmc:/switch/Ntream/download-diagnostic.log", "w")) {
-                std::fprintf(log, "Ntream 0.0.39%s\nResponse statuses:", summary.c_str());
+                std::fprintf(log, "Ntream 0.0.40%s\nResponse statuses:", summary.c_str());
                 for (std::size_t i = 0; i < writer.responseCount; ++i)
                     std::fprintf(log, " %ld", writer.responses[i]);
                 std::fprintf(log, "\nExpected bytes: %llu\nWritten bytes: %llu\n",

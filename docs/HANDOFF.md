@@ -232,3 +232,7 @@ FTP 确认 v0.0.36 未生成日志，真机 NRO 含版本号但缺少日志路�
 ## v0.0.39 夸克传输缓冲与连接对照
 
 用户确认 v0.0.38 可开始下载原先返回 23018 的 462 MB 文件，但速度慢。参考 Piz-liu/switch-cloud-quark 的文件传输设置，为夸克授权下载请求 64 KiB 的 libcurl 接收缓冲并启用 TCP keepalive，连接超时 20 秒，低速中止窗口 60 秒。沿用现有传输请求头、TLS 校验、HTTPS 跳转与 Cookie 域规则。真实吞吐待同文件、同网络真机对照。
+
+## v0.0.40 夸克文件传输请求对照
+
+用户报告 v0.0.39 的 462 MB 文件稳定低于 100 kB/s。参考 Piz-liu/switch-cloud-quark，将已授权夸克传输初始请求的 User-Agent 与取址一致，仅限原始下载地址属于 quark.cn。普通直链和非夸克域初始地址沿用 Ntream UA。继续使用 libcurl 原始 Cookie 作用域。吞吐变化待 Switch 对照验证。
