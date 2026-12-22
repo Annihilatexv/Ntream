@@ -2,7 +2,7 @@
 
 面向 Nintendo Switch 1 的纯本地聚合搜索、夸克网盘与下载客户端。
 
-**开发状态：v0.0.58 补丁 CNMT 解析兼容可选尾部数据，修复多 CNMT 安装包（含更新补丁）报“CNMT 元数据无效”的问题。**
+**开发状态：v0.0.59 支持 NSP 与 NSZ（NCZ 解压 + AES-CTR 重加密）应用内安装，完成补丁 CNMT 解析修复后的格式扩展。**
 
 其他 Agent 接手请先阅读 [开发交接与当前进度](docs/HANDOFF.md)。
 
@@ -172,3 +172,11 @@ NSP/XCI：新增只读容器结构预检，在下载管理任务菜单选择「�
 
 - NSP/XCI 中的补丁 CNMT（`Patch_*.cnmt`，metaType `0x81`）尾部扩展数据可能不在 CNMT 文件内或不完整，此前会把整个 CNMT 判为无效。现在基础头部、扩展头和内容记录仍严格校验，`NcmContentMetaInfo` 仅在有完整数据时读取，补丁扩展数据按扩展头声明长度以零填充预留，不再要求文件尾部完整。
 - 解析失败时在 `install.log` 记录具体原因与 CNMT 头部十六进制，并将原始 CNMT 转储到 `SD:/switch/Ntream/cnmt-failed.bin` 便于继续排查；新增补丁 CNMT 解析单测。
+
+## v0.0.59 NSP / NSZ 安装
+
+- NSP 继续按 PFS0 解析安装；NSZ 扩展名纳入可下载、预检与安装范围。NSZ 与 NSP 共用 PFS0 表，并支持其中的 `.ncz` 压缩 NCA（CNMT 压缩条目亦可解压后读取）。
+- NCZ 解析支持固体 zstd 流与 `NCZBLOCK` 分块（含不可压缩的原样块、末块非整块）；校验区段表连续性与解压后大小必须等于 CNMT 记录；首 `0x4000` 字节 NCA 头原样写入，解压后的区段按 `cryptoType 3/4` 以 AES-128-CTR 按 NCA 绝对偏移重加密后写入内容占位，界面进度按解压后字节计。
+- Switch 端使用 libnx 硬件加速 AES-CTR，主机测试使用独立软件 AES-128（附 FIPS-197 向量校验）；Actions 构建时交叉编译并校验 zstd 1.5.6（SHA-256 `8c29e06cf42aacc1eafc4077ae2ec6c6fcb96a626157e0593d5e82a34fd403c1`），主机测试使用系统 libzstd-dev。
+- 结构预检识别 NSZ 与 NCZ 头（`NCZSECTN`、`NCZBLOCK` 数量/分块表边界）；下载管理提示与预检弹层同步显示 NSZ。新增合成 NCZ 固体/分块/头部内首区段重加密、大小不符、截断流及 NSZ 容器测试。
+- 真机安装 NSZ/NSP 仍需用户验收；日志继续写入 `SD:/switch/Ntream/install.log`（`write ncz` 记录压缩大小、解压大小、区段数与模式）。

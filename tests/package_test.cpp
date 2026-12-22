@@ -56,6 +56,21 @@ std::vector<unsigned char> makePfs0(const std::vector<Entry>& items) {
 std::vector<unsigned char> makeNsp() {
     return makePfs0({{"content.nca", {0, 32}}});
 }
+std::vector<unsigned char> makePfs0WithPayload(const std::string& name,
+                                               const std::vector<unsigned char>& payload) {
+    auto out = makePfs0({{name, {0, payload.size()}}});
+    std::copy(payload.begin(), payload.end(), out.begin() + static_cast<std::ptrdiff_t>(out.size() - payload.size()));
+    return out;
+}
+std::vector<unsigned char> makeNczStub() {
+    std::vector<unsigned char> out(0x4058, 0);
+    patch(out, 0x4000, "NCZSECTN");
+    put64(out, 0x4008, 1);
+    put64(out, 0x4010, 0x4000);
+    put64(out, 0x4018, 0x100);
+    put64(out, 0x4020, 1);
+    return out;
+}
 std::vector<unsigned char> makeXci() {
     constexpr std::size_t root = 0x400;
     const std::string partition("secure\0", 7);
@@ -83,9 +98,13 @@ int main() {
     const auto xciPath = base / "synthetic.xci";
     const auto badNspPath = base / "bad.nsp";
     const auto badXciPath = base / "bad.xci";
-    const auto nszPath = base / "unsupported.nsz";
+    const auto nszPath = base / "synthetic.nsz";
+    const auto badNszPath = base / "bad.nsz";
     const auto nsp = makeNsp();
     const auto xci = makeXci();
+    const auto nsz = makePfs0WithPayload("00112233445566778899aabbccddeeff.ncz", makeNczStub());
+    auto badNsz = makePfs0WithPayload("00112233445566778899aabbccddeeff.ncz",
+                                      std::vector<unsigned char>(0x4058, 0));
     auto badNsp = nsp;
     put64(badNsp, 0x18, UINT64_MAX);
     auto badXci = xci;
@@ -102,13 +121,13 @@ int main() {
     truncated.resize(0x300);
     auto empty = std::vector<unsigned char>{};
     check(save(nspPath, nsp) && save(xciPath, xci) && save(badNspPath, badNsp) &&
-          save(badXciPath, badXci) && save(nszPath, nsp) &&
+          save(badXciPath, badXci) && save(nszPath, nsz) && save(badNszPath, badNsz) &&
           save(base / "no-nca.nsp", noNca) && save(base / "overlap.nsp", overlap) &&
           save(base / "duplicate.nsp", duplicate) && save(base / "no-secure.xci", noSecure) &&
           save(base / "unknown.xci", unknownPartition) && save(base / "truncated.xci", truncated) &&
           save(base / "empty.xci", empty), "write synthetic package fixtures");
     check(ntream::isGamePackageName("game.NSP") && ntream::isGamePackageName("game.xci") &&
-          !ntream::isGamePackageName("game.nsz") && !ntream::isGamePackageName("game.nro"), "format eligibility");
+          ntream::isGamePackageName("game.nsz") && !ntream::isGamePackageName("game.nro"), "format eligibility");
     const auto nspResult = ntream::inspectGamePackage(nspPath.string());
     check(nspResult.valid && nspResult.format == ntream::GamePackageFormat::Nsp && nspResult.entries == 1,
           "valid synthetic NSP PFS0 table");
@@ -124,7 +143,11 @@ int main() {
     check(!ntream::inspectGamePackage((base / "unknown.xci").string()).valid, "reject unknown XCI root partition");
     check(!ntream::inspectGamePackage((base / "truncated.xci").string()).valid, "reject XCI with missing HFS0 region");
     check(!ntream::inspectGamePackage((base / "empty.xci").string()).valid, "reject empty package file");
-    check(!ntream::inspectGamePackage(nszPath.string()).valid, "do not treat NSZ as a supported container");
+    const auto nszResult = ntream::inspectGamePackage(nszPath.string());
+    check(nszResult.valid && nszResult.format == ntream::GamePackageFormat::Nsz && nszResult.entries == 1,
+          "valid synthetic NSZ PFS0 with NCZ entry");
+    check(!ntream::inspectGamePackage(badNszPath.string()).valid,
+          "reject NSZ with invalid NCZ header");
     check(!ntream::inspectGamePackage((base / "missing.nsp").string()).valid, "report missing package file");
     std::filesystem::remove_all(base);
     return failures ? 1 : 0;

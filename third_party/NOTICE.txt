@@ -25,3 +25,8 @@ Source copied with original notices from switch-cloud-quark commit 992ca330c2d99
 Quark native QR protocol is referenced from the same upstream Piz project; authentication and cookie scoping are independently implemented.
 
 Quark file-download authorization endpoint and request/response layout reference: Piz, switch-cloud-quark, MIT, pinned 992ca33. Transfer engine and validation are Ntream implementations.
+
+
+NCZ (NSZ) decompression uses zstd 1.5.6, Copyright (c) Meta Platforms, Inc. and affiliates,
+BSD-3-Clause License (dual-licensed with GPL-2.0; used here under BSD-3-Clause).
+See ZSTD.LICENSE in the build artifact.

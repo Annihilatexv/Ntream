@@ -10,5 +10,7 @@ nlohmann/json v3.12.0，MIT 许可，原始单文件头及许可文件随仓库�
 
 libwebp 1.6.0（BSD-3-Clause）：Actions 从 https://storage.googleapis.com/downloads.webmproject.org/releases/webp/libwebp-1.6.0.tar.gz 获取并验证 SHA-256 e4ab7009bf0629fd11982d4c2aa83964cf244cffba7347ecd39019a9e38c4564 后交叉编译；COPYING、PATENTS 随产物提供。主机测试使用系统 libwebp-dev。
 
+zstd 1.5.6（BSD-3-Clause 或 GPL-2.0 双许可，按 BSD-3-Clause 使用）：用于解压 NSZ/NCZ 的 zstd 流。Actions 从 https://github.com/facebook/zstd/releases/download/v1.5.6/zstd-1.5.6.tar.gz 获取并验证 SHA-256 8c29e06cf42aacc1eafc4077ae2ec6c6fcb96a626157e0593d5e82a34fd403c1 后交叉编译静态库；LICENSE 随产物作为 ZSTD.LICENSE 提供。主机测试使用系统 libzstd-dev。
+
 ## quirc
 Vendored unmodified lib/ sources and LICENSE from https://github.com/dlbeer/quirc at v1.2, commit 542848dd6b9b0eaa9587bbf25b9bc67bd8a71fca. ISC license. Used for local QR recognition only.

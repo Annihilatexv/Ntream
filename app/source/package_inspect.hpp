@@ -2,6 +2,7 @@
 #include <algorithm>
 #include <array>
 #include <cstdint>
+#include <cstring>
 #include <fstream>
 #include <limits>
 #include <string>
@@ -9,7 +10,7 @@
 #include <vector>
 
 namespace ntream {
-enum class GamePackageFormat { Unsupported, Nsp, Xci };
+enum class GamePackageFormat { Unsupported, Nsp, Nsz, Xci };
 struct GamePackageInspection {
     GamePackageFormat format = GamePackageFormat::Unsupported;
     bool valid = false;
@@ -32,6 +33,7 @@ inline GamePackageFormat gamePackageFormat(const std::string& path) {
     const auto slash = path.find_last_of("/\\");
     const auto name = packageLower(path.substr(slash == std::string::npos ? 0 : slash + 1));
     if (name.size() > 4 && name.compare(name.size() - 4, 4, ".nsp") == 0) return GamePackageFormat::Nsp;
+    if (name.size() > 4 && name.compare(name.size() - 4, 4, ".nsz") == 0) return GamePackageFormat::Nsz;
     if (name.size() > 4 && name.compare(name.size() - 4, 4, ".xci") == 0) return GamePackageFormat::Xci;
     return GamePackageFormat::Unsupported;
 }
@@ -50,11 +52,32 @@ inline bool packageValidName(const std::string& name) {
     for (unsigned char c : name) if (c < 32 || c == 127 || c == '/' || c == '\\') return false;
     return true;
 }
+inline bool packageValidateNcz(std::ifstream& file, std::uint64_t offset, std::uint64_t size) {
+    if (size < 0x4010 + 64) return false;
+    std::array<unsigned char, 0x10> head{};
+    if (!packageRead(file, offset + 0x4000, head.data(), head.size()) ||
+        std::memcmp(head.data(), "NCZSECTN", 8) != 0) return false;
+    const auto sections = packageLe64(head.data() + 8);
+    if (sections == 0 || sections > 4096) return false;
+    const std::uint64_t afterTable = 0x4010 + sections * 64;
+    if (afterTable > size || size - afterTable < 8) return false;
+    std::array<unsigned char, 8> magic{};
+    if (!packageRead(file, offset + afterTable, magic.data(), magic.size())) return false;
+    if (std::memcmp(magic.data(), "NCZBLOCK", 8) != 0) return true;
+    if (size - afterTable < 24) return false;
+    std::array<unsigned char, 24> block{};
+    if (!packageRead(file, offset + afterTable, block.data(), block.size())) return false;
+    const auto exponent = block[11];
+    const auto blocks = packageLe32(block.data() + 12);
+    if (exponent < 14 || exponent > 26 || blocks == 0 || blocks > (1u << 22)) return false;
+    const std::uint64_t listBytes = std::uint64_t(blocks) * 4;
+    return listBytes <= size - afterTable - block.size();
+}
 inline GamePackageInspection inspectGamePackage(const std::string& path) {
     GamePackageInspection result;
     result.format = gamePackageFormat(path);
     if (result.format == GamePackageFormat::Unsupported) {
-        result.summary = "仅检查 NSP 与 XCI 容器；NSZ、NRO 和其他格式不在范围内";
+        result.summary = "仅检查 NSP、NSZ 与 XCI 容器；NRO 和其他格式不在范围内";
         return result;
     }
     std::ifstream file(path, std::ios::binary);
@@ -65,26 +88,27 @@ inline GamePackageInspection inspectGamePackage(const std::string& path) {
     result.bytes = static_cast<std::uint64_t>(end);
     if (result.bytes < 0x10) { result.summary = "文件过短，不是完整安装包"; return result; }
 
-    if (result.format == GamePackageFormat::Nsp) {
+    if (result.format == GamePackageFormat::Nsp || result.format == GamePackageFormat::Nsz) {
         std::array<unsigned char, 0x10> header{};
         if (!packageRead(file, 0, header.data(), header.size()) ||
             header[0] != 'P' || header[1] != 'F' || header[2] != 'S' || header[3] != '0') {
-            result.summary = "NSP 预检失败：缺少 PFS0 容器头"; return result;
+            result.summary = "NSP/NSZ 预检失败：缺少 PFS0 容器头"; return result;
         }
         const auto count = packageLe32(header.data() + 4);
         const auto stringBytes = packageLe32(header.data() + 8);
         if (count == 0 || count > 4096 || stringBytes == 0 || stringBytes > 1024 * 1024) {
-            result.summary = "NSP 预检失败：文件表数量或字符串区大小无效"; return result;
+            result.summary = "NSP/NSZ 预检失败：文件表数量或字符串区大小无效"; return result;
         }
         const std::uint64_t entriesBytes = std::uint64_t(count) * 0x18;
         const std::uint64_t dataBase = 0x10 + entriesBytes + stringBytes;
-        if (dataBase > result.bytes) { result.summary = "NSP 预检失败：文件表超出文件边界"; return result; }
+        if (dataBase > result.bytes) { result.summary = "NSP/NSZ 预检失败：文件表超出文件边界"; return result; }
         std::vector<unsigned char> strings(stringBytes), entries(static_cast<std::size_t>(entriesBytes));
         if (!packageRead(file, 0x10, entries.data(), entries.size()) ||
             !packageRead(file, 0x10 + entriesBytes, strings.data(), strings.size())) {
-            result.summary = "NSP 预检失败：文件表读取失败"; return result;
+            result.summary = "NSP/NSZ 预检失败：文件表读取失败"; return result;
         }
-        bool hasNca = false;
+        bool hasContent = false;
+        std::uint32_t compressedCount = 0;
         std::vector<std::string> names;
         std::vector<std::pair<std::uint64_t, std::uint64_t>> ranges;
         names.reserve(count);
@@ -96,30 +120,40 @@ inline GamePackageInspection inspectGamePackage(const std::string& path) {
             const auto nameOffset = packageLe32(entry + 16);
             if (nameOffset >= strings.size() || offset > result.bytes - dataBase ||
                 size > result.bytes - dataBase - offset) {
-                result.summary = "NSP 预检失败：文件条目越过容器边界"; return result;
+                result.summary = "NSP/NSZ 预检失败：文件条目越过容器边界"; return result;
             }
             auto terminator = nameOffset;
             while (terminator < strings.size() && strings[terminator] != 0) ++terminator;
-            if (terminator == strings.size()) { result.summary = "NSP 预检失败：文件名未结束"; return result; }
+            if (terminator == strings.size()) { result.summary = "NSP/NSZ 预检失败：文件名未结束"; return result; }
             const std::string entryName(reinterpret_cast<const char*>(strings.data() + nameOffset), terminator - nameOffset);
             if (!packageValidName(entryName) || std::find(names.begin(), names.end(), entryName) != names.end()) {
-                result.summary = "NSP 预检失败：文件名无效或重复"; return result;
+                result.summary = "NSP/NSZ 预检失败：文件名无效或重复"; return result;
             }
             names.push_back(entryName);
             if (size) ranges.emplace_back(offset, offset + size);
             const auto lowered = packageLower(entryName);
-            if (lowered.size() >= 4 && lowered.compare(lowered.size() - 4, 4, ".nca") == 0) hasNca = true;
+            if (lowered.size() >= 4 && lowered.compare(lowered.size() - 4, 4, ".nca") == 0) hasContent = true;
+            if (lowered.size() >= 4 && lowered.compare(lowered.size() - 4, 4, ".ncz") == 0) {
+                hasContent = true;
+                if (!packageValidateNcz(file, dataBase + offset, size)) {
+                    result.summary = "NSZ 预检失败：NCZ 压缩条目结构无效"; return result;
+                }
+                ++compressedCount;
+            }
         }
         std::sort(ranges.begin(), ranges.end());
         for (std::size_t i = 1; i < ranges.size(); ++i) {
             if (ranges[i].first < ranges[i-1].second) {
-                result.summary = "NSP 预检失败：文件数据区间重叠"; return result;
+                result.summary = "NSP/NSZ 预检失败：文件数据区间重叠"; return result;
             }
         }
-        if (!hasNca) { result.summary = "NSP 预检失败：未找到 NCA 内容条目"; return result; }
+        if (!hasContent) { result.summary = "NSP/NSZ 预检失败：未找到 NCA 或 NCZ 内容条目"; return result; }
         result.entries = count;
         result.valid = true;
-        result.summary = "NSP 的 PFS0 文件表与数据边界有效（" + std::to_string(count) + " 项）；不校验签名，本应用不安装 NSP";
+        const std::string kind = result.format == GamePackageFormat::Nsz ? "NSZ" : "NSP";
+        result.summary = kind + " 的 PFS0 文件表与数据边界有效（" + std::to_string(count) + " 项" +
+            (compressedCount ? "，" + std::to_string(compressedCount) + " 项 NCZ 压缩" : "") +
+            "）；不校验签名，安装时校验并解压内容";
         return result;
     }
 

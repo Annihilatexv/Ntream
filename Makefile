@@ -22,7 +22,7 @@ LDFLAGS := -specs=$(DEVKITPRO)/libnx/switch.specs $(ARCH) -Wl,--gc-sections -L$(
 .PHONY: all clean
 all: $(TARGET).nro
 
-$(BUILD)/main.o: app/source/main.cpp app/source/download_ui.hpp app/source/download_format.hpp app/source/nro_install.hpp app/source/package_inspect.hpp app/source/game_install.hpp app/source/cloud_ui.hpp core/include/ntream/cloud_auth.hpp third_party/qrcodegen/qrcodegen.hpp core/include/ntream/cloud.hpp core/include/ntream/download.hpp app/source/ui.hpp app/source/cover.hpp app/source/qr.hpp core/include/ntream/share_link.hpp core/include/ntream/http.hpp core/include/ntream/search.hpp
+$(BUILD)/main.o: app/source/main.cpp app/source/download_ui.hpp app/source/download_format.hpp app/source/nro_install.hpp app/source/package_inspect.hpp app/source/game_install.hpp app/source/ncz_reader.hpp app/source/aes128.hpp app/source/cloud_ui.hpp core/include/ntream/cloud_auth.hpp third_party/qrcodegen/qrcodegen.hpp core/include/ntream/cloud.hpp core/include/ntream/download.hpp app/source/ui.hpp app/source/cover.hpp app/source/qr.hpp core/include/ntream/share_link.hpp core/include/ntream/http.hpp core/include/ntream/search.hpp
 	mkdir -p $(BUILD)
 	$(CXX) $(CXXFLAGS) -DNTREAM_SWITCH -c $< -o $@
 
@@ -76,10 +76,10 @@ $(BUILD)/qr.o: app/source/qr.cpp app/source/qr.hpp app/source/cover.hpp core/inc
 	$(CXX) $(CXXFLAGS) -c $< -o $@
 
 $(TARGET).elf: $(BUILD)/cloud_auth.o $(BUILD)/qrcodegen.o $(BUILD)/cloud.o $(BUILD)/download.o $(BUILD)/qr.o $(BUILD)/share_link.o $(QUIRC_OBJECTS) $(BUILD)/cover.o $(BUILD)/main.o $(BUILD)/http.o $(BUILD)/search.o $(BUILD)/site.o $(BUILD)/ui.o
-	$(CXX) $(LDFLAGS) $^ -lcurl -lwebp $(FREETYPE_LIBS) -lz -lm -lnx -o $@
+	$(CXX) $(LDFLAGS) $^ -lcurl -lwebp $(FREETYPE_LIBS) -lzstd -lz -lm -lnx -o $@
 
 $(TARGET).nacp: Makefile
-	nacptool --create "Ntream" "Ntream contributors" "0.0.58" $@
+	nacptool --create "Ntream" "Ntream contributors" "0.0.59" $@
 
 $(TARGET).nro: $(TARGET).elf $(TARGET).nacp $(wildcard resources/*)
 	elf2nro $(TARGET).elf $@ --nacp=$(TARGET).nacp --romfsdir=resources

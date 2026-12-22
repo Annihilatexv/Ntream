@@ -175,7 +175,7 @@ class DownloadCenter {
         const auto& task=*tasks[taskSelected];
         if (task.state!=State::Complete || outputState(task)!=OutputState::Present ||
             !ntream::isGamePackageName(task.name)) {
-            notice="仅对大小核对通过的已完成 NSP/XCI 文件进行预检";return;
+            notice="仅对大小核对通过的已完成 NSP/NSZ/XCI 文件进行预检";return;
         }
         auto next=std::make_unique<InspectionJob>();
         next->path=std::string(root)+"/"+task.name;
@@ -186,7 +186,7 @@ class DownloadCenter {
             threadClose(&inspectionWorker);notice="无法启动安装包预检";return;
         }
         inspection=std::move(next);
-        notice="正在检查 NSP/XCI 容器结构…";
+        notice="正在检查 NSP/NSZ/XCI 容器结构…";
     }
     static void installWork(void* opaque) {
         auto& job=*static_cast<InstallJob*>(opaque);
@@ -213,7 +213,7 @@ class DownloadCenter {
     bool queueInstall(const std::string& directory,const std::string& name) {
         const bool game=ntream::isGamePackageName(name);
         const bool nro=ntream::isNroName(name);
-        if (!game && !nro) {notice="请选择 NRO、NSP 或 XCI 安装包";return false;}
+        if (!game && !nro) {notice="请选择 NRO、NSP、NSZ 或 XCI 安装包";return false;}
         if (nro && !ntream::nroInstallTargetAvailable("sdmc:/switch",name)) {
             notice="SD:/switch/ 下已有同名文件或不可访问，未覆盖";return false;
         }
@@ -307,7 +307,7 @@ class DownloadCenter {
     bool enqueueCloud(const std::vector<ntream::CloudEntry>& files,std::uint64_t epoch,std::string& message,bool autoInstall) {
         if(autoInstall && (files.size()!=1 ||
             (!ntream::isNroName(files.front().name) && !ntream::isGamePackageName(files.front().name)))){
-            message="仅支持安装 NRO、NSP 或 XCI 文件";return false;
+            message="仅支持安装 NRO、NSP、NSZ 或 XCI 文件";return false;
         }
         if(autoInstall && ntream::isNroName(files.front().name) &&
             !ntream::nroInstallTargetAvailable("sdmc:/switch",files.front().name)){
@@ -685,7 +685,7 @@ public:
         ui.begin();
         ui.rect(0,0,246,720,RGBA8_MAXALPHA(20,28,44));
         ui.text(28,26,"Ntream",34,white,210);
-        ui.text(30,72,"v0.0.58 / 文件管理",18,muted,210);
+        ui.text(30,72,"v0.0.59 / 文件管理",18,muted,210);
         const char* labels[]={"游戏源","聚合搜索","我的网盘","下载管理"};
         for (int i=0;i<4;++i) {
             const bool active=i==(cloudPage?2:3);
@@ -781,7 +781,7 @@ public:
                     action==DownloadAction::Retry?"重试下载":
                     action==DownloadAction::Install?
                         (ntream::isGamePackageName(tasks[taskSelected]->name)?"安装游戏":"安装 NRO"):
-                    action==DownloadAction::InspectPackage?"检查 NSP/XCI 结构":
+                    action==DownloadAction::InspectPackage?"检查 NSP/NSZ/XCI 结构":
                     action==DownloadAction::Pause?(tasks[taskSelected]->progress.pause.load()?"继续下载":"暂停下载"):
                     cancel?"取消下载":"删除任务及本地文件";
                 ui.text(menuLeft+16,y+6,label,18,action==DownloadAction::Remove?danger:white,menuWidth-30);
@@ -790,8 +790,9 @@ public:
         }
         if (showInspection) {
             ui.rect(350,174,820,390,panel);
-            ui.text(380,198,"NSP / XCI 结构预检",29,white,750);
+            ui.text(380,198,"NSP / NSZ / XCI 结构预检",29,white,750);
             const auto format=lastInspection.format==ntream::GamePackageFormat::Nsp?"NSP":
+                lastInspection.format==ntream::GamePackageFormat::Nsz?"NSZ":
                 lastInspection.format==ntream::GamePackageFormat::Xci?"XCI":"不支持";
             ui.text(380,247,std::string("格式：")+format,19,muted,740);
             ui.text(380,282,"文件大小："+ntream::formatDownloadBytes(lastInspection.bytes),19,muted,740);

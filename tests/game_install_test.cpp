@@ -100,6 +100,143 @@ void write(const std::string& path, const std::vector<unsigned char>& data) {
     std::ofstream file(path, std::ios::binary);
     file.write(reinterpret_cast<const char*>(data.data()), static_cast<std::streamsize>(data.size()));
 }
+void appendLe32(std::vector<unsigned char>& v, std::uint32_t value) {
+    for (int i = 0; i < 4; ++i) v.push_back(static_cast<unsigned char>(value >> (i * 8)));
+}
+void appendLe64(std::vector<unsigned char>& v, std::uint64_t value) {
+    for (int i = 0; i < 8; ++i) v.push_back(static_cast<unsigned char>(value >> (i * 8)));
+}
+void appendBytes(std::vector<unsigned char>& v, const void* data, std::size_t size) {
+    const auto* bytes = static_cast<const unsigned char*>(data);
+    v.insert(v.end(), bytes, bytes + size);
+}
+struct TestNczSection {
+    std::uint64_t offset = 0;
+    std::vector<unsigned char> data;
+    std::uint64_t cryptoType = 1;
+    std::array<std::uint8_t, 16> key{};
+    std::array<std::uint8_t, 16> counter{};
+};
+std::vector<unsigned char> patternBytes(std::size_t size, int seed) {
+    std::vector<unsigned char> out(size);
+    for (std::size_t i = 0; i < size; ++i)
+        out[i] = static_cast<unsigned char>(((i / 5) + seed * 17) & 0xff);
+    return out;
+}
+std::array<std::uint8_t, 16> fill16(std::uint8_t start) {
+    std::array<std::uint8_t, 16> out{};
+    for (std::size_t i = 0; i < 16; ++i) out[i] = static_cast<std::uint8_t>(start + i * 3);
+    return out;
+}
+struct BuiltNcz {
+    std::vector<unsigned char> ncz;
+    std::vector<unsigned char> expected;
+    std::uint64_t ncaSize = 0;
+};
+BuiltNcz buildNcz(const std::vector<TestNczSection>& sections, bool blockMode) {
+    BuiltNcz out;
+    std::vector<unsigned char> header(0x4000);
+    for (std::size_t i = 0; i < header.size(); ++i)
+        header[i] = static_cast<unsigned char>((i * 37 + 11) & 0xff);
+    std::uint64_t total = 0;
+    for (const auto& s : sections) total += s.data.size();
+    out.ncaSize = sections.front().offset + total;
+    assert(out.ncaSize >= 0x4000);
+    std::vector<unsigned char> plain(static_cast<std::size_t>(out.ncaSize - 0x4000), 0);
+    for (const auto& s : sections) {
+        const std::uint64_t start = std::max<std::uint64_t>(s.offset, 0x4000);
+        const std::uint64_t end = s.offset + s.data.size();
+        assert(end <= out.ncaSize);
+        for (std::uint64_t pos = start; pos < end; ++pos)
+            plain[static_cast<std::size_t>(pos - 0x4000)] = s.data[static_cast<std::size_t>(pos - s.offset)];
+    }
+    out.expected.assign(header.begin(), header.end());
+    out.expected.resize(static_cast<std::size_t>(out.ncaSize));
+    std::copy(plain.begin(), plain.end(), out.expected.begin() + 0x4000);
+    for (const auto& s : sections) {
+        if (s.cryptoType != 3 && s.cryptoType != 4) continue;
+        const std::uint64_t start = std::max<std::uint64_t>(s.offset, 0x4000);
+        const std::uint64_t end = s.offset + s.data.size();
+        if (end > start)
+            aes128CtrCryptAt(s.key.data(), s.counter.data(), start,
+                             out.expected.data() + start, static_cast<std::size_t>(end - start));
+    }
+    out.ncz = header;
+    const char magic[] = "NCZSECTN";
+    out.ncz.insert(out.ncz.end(), magic, magic + 8);
+    appendLe64(out.ncz, sections.size());
+    for (const auto& s : sections) {
+        appendLe64(out.ncz, s.offset);
+        appendLe64(out.ncz, s.data.size());
+        appendLe64(out.ncz, s.cryptoType);
+        appendLe64(out.ncz, 0);
+        appendBytes(out.ncz, s.key.data(), s.key.size());
+        appendBytes(out.ncz, s.counter.data(), s.counter.size());
+    }
+    if (!blockMode) {
+        const std::size_t bound = ZSTD_compressBound(plain.size());
+        std::vector<unsigned char> compressed(bound);
+        const std::size_t size = ZSTD_compress(compressed.data(), compressed.size(), plain.data(),
+                                               plain.size(), 3);
+        assert(!ZSTD_isError(size) && size > 0);
+        compressed.resize(size);
+        out.ncz.insert(out.ncz.end(), compressed.begin(), compressed.end());
+    } else {
+        constexpr std::uint8_t exponent = 14;
+        const std::size_t blockSize = std::size_t(1) << exponent;
+        const std::uint32_t blockCount = static_cast<std::uint32_t>(
+            (plain.size() + blockSize - 1) / blockSize);
+        std::vector<std::vector<unsigned char>> blocks;
+        std::vector<std::uint32_t> sizes;
+        for (std::uint32_t i = 0; i < blockCount; ++i) {
+            const std::size_t at = std::size_t(i) * blockSize;
+            const std::size_t rawSize = std::min(blockSize, plain.size() - at);
+            std::vector<unsigned char> compressed(ZSTD_compressBound(rawSize));
+            const std::size_t compressedSize = ZSTD_compress(compressed.data(), compressed.size(),
+                                                             plain.data() + at, rawSize, 3);
+            assert(!ZSTD_isError(compressedSize) && compressedSize > 0);
+            if (compressedSize < rawSize) {
+                compressed.resize(compressedSize);
+                blocks.push_back(std::move(compressed));
+                sizes.push_back(static_cast<std::uint32_t>(compressedSize));
+            } else {
+                blocks.emplace_back(plain.begin() + static_cast<std::ptrdiff_t>(at),
+                                    plain.begin() + static_cast<std::ptrdiff_t>(at + rawSize));
+                sizes.push_back(static_cast<std::uint32_t>(rawSize));
+            }
+        }
+        const char blockMagic[] = "NCZBLOCK";
+        out.ncz.insert(out.ncz.end(), blockMagic, blockMagic + 8);
+        out.ncz.push_back(1); // version
+        out.ncz.push_back(0); // type
+        out.ncz.push_back(0); // unused
+        out.ncz.push_back(exponent);
+        appendLe32(out.ncz, blockCount);
+        appendLe64(out.ncz, plain.size());
+        for (auto size : sizes) appendLe32(out.ncz, size);
+        for (const auto& block : blocks)
+            out.ncz.insert(out.ncz.end(), block.begin(), block.end());
+    }
+    return out;
+}
+bool readNcz(const std::string& path, std::uint64_t compressedSize, std::uint64_t expectedSize,
+             std::vector<unsigned char>& out, std::string& error, std::size_t chunk = 777) {
+    out.clear();
+    std::ifstream file(path, std::ios::binary);
+    if (!file) { error = "open failed"; return false; }
+    NczReader reader;
+    if (!reader.open(file, 0, compressedSize, expectedSize, error)) return false;
+    std::vector<unsigned char> buffer(chunk);
+    std::uint64_t total = 0;
+    while (total < reader.ncaSize()) {
+        std::size_t got = 0;
+        if (!reader.read(buffer.data(), buffer.size(), got, error)) return false;
+        if (!got) { error = "no progress"; return false; }
+        out.insert(out.end(), buffer.begin(), buffer.begin() + static_cast<std::ptrdiff_t>(got));
+        total += got;
+    }
+    return total == reader.ncaSize();
+}
 }
 
 int main() {
@@ -175,6 +312,90 @@ int main() {
     broken.resize(0x40);
     CnmtInfo invalid;
     assert(!parseCnmt(broken, invalid));
+
+    // AES-128 FIPS-197 known answer vector.
+    {
+        const std::array<std::uint8_t, 16> key{0x00,0x01,0x02,0x03,0x04,0x05,0x06,0x07,
+                                               0x08,0x09,0x0a,0x0b,0x0c,0x0d,0x0e,0x0f};
+        const std::array<std::uint8_t, 16> input{0x00,0x11,0x22,0x33,0x44,0x55,0x66,0x77,
+                                                 0x88,0x99,0xaa,0xbb,0xcc,0xdd,0xee,0xff};
+        const std::array<std::uint8_t, 16> expected{0x69,0xc4,0xe0,0xd8,0x6a,0x7b,0x04,0x30,
+                                                    0xd8,0xcd,0xb7,0x80,0x70,0xb4,0xc5,0x5a};
+        std::uint8_t output[16]{};
+        aes128EncryptBlock(key.data(), input.data(), output);
+        assert(std::memcmp(output, expected.data(), 16) == 0);
+        std::vector<unsigned char> probe(input.begin(), input.end());
+        aes128CtrCryptAt(key.data(), key.data(), 0, probe.data(), probe.size());
+        aes128CtrCryptAt(key.data(), key.data(), 0, probe.data(), probe.size());
+        assert(std::memcmp(probe.data(), input.data(), 16) == 0);
+    }
+
+    // NSZ 容器与 NSP 相同，按 PFS0 读取条目。
+    const char* nszPath = "nsz-install-test.nsz";
+    write(nszPath, makeNsp("00112233445566778899aabbccddeeff.cnmt.nca", std::string(0x100, 'a')));
+    const auto parsedNsz = readGamePackageEntries(nszPath);
+    assert(parsedNsz.valid && parsedNsz.entries.size() == 1);
+    assert(parsedNsz.entries[0].name == "00112233445566778899aabbccddeeff.cnmt.nca");
+    std::remove(nszPath);
+
+    // NCZ 固体压缩：明文区段 + AES-CTR 加密区段，分段读取并校验重建出的 NCA。
+    const auto keyB = fill16(0x10);
+    const auto counterB = fill16(0x80);
+    std::vector<TestNczSection> solidSections;
+    solidSections.push_back(TestNczSection{0x4000, patternBytes(0x5000, 3), 1, {}, {}});
+    solidSections.push_back(TestNczSection{0x9000, patternBytes(0x4000, 9), 3, keyB, counterB});
+    const auto solid = buildNcz(solidSections, false);
+    assert(solid.expected.size() == solid.ncaSize);
+    const char* solidPath = "solid-test.ncz";
+    write(solidPath, solid.ncz);
+    {
+        std::vector<unsigned char> decoded;
+        std::string reason;
+        assert(readNcz(solidPath, solid.ncz.size(), solid.ncaSize, decoded, reason));
+        assert(decoded.size() == solid.expected.size());
+        assert(decoded == solid.expected);
+        // 期望大小与 CNMT 不一致时必须拒绝。
+        NczReader reader;
+        std::ifstream file(solidPath, std::ios::binary);
+        assert(!reader.open(file, 0, solid.ncz.size(), solid.ncaSize + 1, reason));
+        // 截断的压缩流必须报错而不是返回不完整数据。
+        const char* truncatedPath = "truncated-test.ncz";
+        std::vector<unsigned char> truncated(solid.ncz.begin(),
+            solid.ncz.begin() + static_cast<std::ptrdiff_t>(solid.ncz.size() / 2));
+        write(truncatedPath, truncated);
+        std::vector<unsigned char> partial;
+        assert(!readNcz(truncatedPath, truncated.size(), 0, partial, reason));
+        std::remove(truncatedPath);
+    }
+
+    // NCZ 分块压缩（含末尾非整块），验证 NCZBLOCK 解析、多块与重加密。
+    const auto block = buildNcz(solidSections, true);
+    const char* blockPath = "block-test.ncz";
+    write(blockPath, block.ncz);
+    {
+        std::vector<unsigned char> decoded;
+        std::string reason;
+        assert(readNcz(blockPath, block.ncz.size(), block.ncaSize, decoded, reason, 5000));
+        assert(decoded == block.expected);
+    }
+
+    // 首区段从 0x3F00 开始（部分落在 NCA 头部内）：头部原样保留，剩余部分按绝对偏移重加密。
+    std::vector<TestNczSection> overlapSections;
+    overlapSections.push_back(TestNczSection{0x3F00, patternBytes(0x200, 5), 3, fill16(0x40), fill16(0x90)});
+    const auto overlap = buildNcz(overlapSections, false);
+    assert(overlap.ncaSize == 0x4100);
+    const char* overlapPath = "overlap-test.ncz";
+    write(overlapPath, overlap.ncz);
+    {
+        std::vector<unsigned char> decoded;
+        std::string reason;
+        assert(readNcz(overlapPath, overlap.ncz.size(), overlap.ncaSize, decoded, reason, 61));
+        assert(decoded == overlap.expected);
+    }
+    std::remove(solidPath);
+    std::remove(blockPath);
+    std::remove(overlapPath);
+
     std::remove(nsp);
     std::remove(xci);
     std::puts("game install parsing tests passed");

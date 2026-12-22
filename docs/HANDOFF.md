@@ -298,3 +298,13 @@ NSP/XCI 仅完成只读容器结构预检：`app/source/package_inspect.hpp` 解
 **明确边界**：Atmosphère 不原生安装/挂载 NSP/XCI，第三方安装器通常涉及签名绕过；本项目硬性约束禁止改签名、绕过授权或调用系统浏览器，因此本应用不安装 NSP/XCI，结构预检通过不代表可安装或内容有效。合法游戏安装请使用系统认可的安装器与有权获取的内容；本版不接入 NSP/NSZ/XCI 安装，不伪造成功状态。
 
 新增 `tests/run_package.py` 并在 Actions host-tests 接入；`tests/package_test.cpp` 覆盖有效合成 NSP/XCI、越界、重叠、重复名称、缺 NCA/secure、未知分区、截断、空文件、不支持格式和缺失文件。`tests/http_test.cpp` 新增 NRO 目标预检用例。Makefile 将 `package_inspect.hpp` 加入 main.o 依赖，避免增量构建漏编。版本号同步 main.cpp、NACP、HTTP UA、下载日志、界面、Actions 产物名和 README。构建结果另记；真机需验收：网盘 NRO 下载后自动安装、任务菜单手动安装、同名拒绝、NSP/XCI 预检弹层与取消/切换条目。
+
+## v0.0.59 NSP / NSZ 安装
+
+用户确认 v0.0.58 的 XCI 安装已成功，要求继续适配 NSZ 与 NSP。NSP 的 PFS0 安装链路沿用现有实现并纳入同一套测试；新增 NSZ 支持：扩展名统一纳入下载、网盘「下载并安装」、任务菜单「安装游戏」与结构预检。NSZ 与 NSP 同为 PFS0 容器，条目可为 `.nca` 或 `.ncz`；安装时按 CNMT 内容 ID 优先匹配同名未压缩 `.nca`，否则对 `.ncz` 调用新 `app/source/ncz_reader.hpp`。
+
+NCZ 格式对照 nsz 1.5.x 实现与公开格式说明：首 `0x4000` 字节为原 NCA 头（原样写回）；`0x4000` 处 `NCZSECTN`、u64 区段数、每区段 64 字节（offset、size、cryptoType、padding、16 字节 key、16 字节 counter）；其后为 zstd 固体流或 `NCZBLOCK` 分块表。解析时校验区段连续、无溢出、解压总大小与 CNMT 期望值一致；分块模式支持每块独立 zstd 解压、不可压缩块原样拷贝与末尾非整块，限制块指数 14..26。解压流按 NCA 绝对偏移对 `cryptoType 3/4` 区段做 AES-128-CTR 重加密（counter block = counter 前 8 字节 + 大端 u64(offset>>4)），再写入 `ncmContentStorage` 占位；首区段落在 NCA 头内的边缘情况按绝对偏移保留头部并续接加密。压缩 CNMT NCA（`.cnmt.ncz`）也走同一解压路径。
+
+Switch 端 AES-CTR 调用 libnx `aes128CtrContextCreate`/`aes128CtrCrypt`（硬件加速），主机单测使用新 `app/source/aes128.hpp` 软件实现并通过 FIPS-197 已知向量；zstd 在 Actions 构建步骤从官方 v1.5.6 校验 SHA-256 后交叉编译静态库（`-lzstd`，`ZSTD_MULTITHREAD=0`），主机测试安装 `libzstd-dev`。`package_inspect.hpp` 新增 `Nsz` 格式枚举与 NCZ 头/分块表边界预检；`download_ui.hpp` 文案更新为 NSP/NSZ/XCI。版本号同步 0.0.59。
+
+本地主机测试（g++ 16 链接本地 libzstd 1.5.7）`game_install_test`（含合成 NSZ、NCZ 固体、分块、头部内首区段、大小不符、截断流与 AES 向量）与 `package_test` 均通过。Actions 构建结果、真机 NSP/NSZ 安装验证与安装日志待用户验收；未实现 XCZ 与 NSP 分片。

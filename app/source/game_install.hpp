@@ -10,6 +10,7 @@
 #include <string>
 #include <utility>
 #include <vector>
+#include "ncz_reader.hpp"
 #ifdef NTREAM_SWITCH
 #include <switch.h>
 #include <switch/services/ncm.h>
@@ -157,9 +158,9 @@ inline GamePackageContent readGamePackageEntries(const std::string& path) {
         for (char& c : n) if (c >= 'A' && c <= 'Z') c = static_cast<char>(c + 32);
         return n;
     }();
-    const bool isNsp = installHasSuffix(lowerName, ".nsp");
+    const bool isNsp = installHasSuffix(lowerName, ".nsp") || installHasSuffix(lowerName, ".nsz");
     const bool isXci = installHasSuffix(lowerName, ".xci");
-    if (!isNsp && !isXci) { result.error = "仅支持 NSP 与 XCI 安装包"; return result; }
+    if (!isNsp && !isXci) { result.error = "仅支持 NSP、NSZ 与 XCI 安装包"; return result; }
     std::ifstream file(path, std::ios::binary);
     if (!file) { result.error = "无法打开安装包"; return result; }
     file.seekg(0, std::ios::end);
@@ -597,6 +598,100 @@ inline bool writeNca(std::ifstream& package, const PackageEntry& entry, NcmConte
     if (ok && R_SUCCEEDED(rc)) installLog("    wrote and registered " + std::to_string(entry.size) + " bytes");
     return ok && R_SUCCEEDED(rc);
 }
+
+inline bool writeNcz(std::ifstream& package, const PackageEntry& entry, NcmContentStorage* cs,
+                     const std::array<std::uint8_t, 16>& id, std::uint64_t expectedSize,
+                     std::uint64_t& ncaSizeOut, const std::atomic<bool>& cancel,
+                     GameInstallProgress* progress, Result& rc, std::string& error) {
+    ncaSizeOut = 0;
+    const auto* contentId = reinterpret_cast<const NcmContentId*>(id.data());
+    installLog("  write ncz: " + entry.name + " compressed=" + std::to_string(entry.size) +
+               " expected=" + std::to_string(expectedSize));
+    NczReader reader;
+    std::string reason;
+    if (!reader.open(package, entry.offset, entry.size, expectedSize, reason)) {
+        error = reason;
+        installLog("    ncz open failed: " + reason);
+        return false;
+    }
+    const std::uint64_t ncaSize = reader.ncaSize();
+    ncaSizeOut = ncaSize;
+    installLog("    ncz ncaSize=" + std::to_string(ncaSize) +
+               " sections=" + std::to_string(reader.info().sections.size()) +
+               (reader.blockMode() ? " block-mode" : " solid-mode"));
+    bool has = false;
+    rc = ncmContentStorageHas(cs, &has, contentId);
+    if (R_FAILED(rc)) {
+        installLog("    Has failed: " + hex32(rc));
+        error = "查询内容注册状态失败 " + hex32(rc);
+        return false;
+    }
+    if (has) {
+        installLog("    already registered, skipped");
+        if (progress) progress->done.store(progress->done.load() + ncaSize);
+        return true;
+    }
+    NcmPlaceHolderId placeholder{};
+    rc = ncmContentStorageGeneratePlaceHolderId(cs, &placeholder);
+    if (R_FAILED(rc)) {
+        installLog("    GeneratePlaceHolderId failed: " + hex32(rc));
+        error = "创建占位标识失败 " + hex32(rc);
+        return false;
+    }
+    rc = ncmContentStorageCreatePlaceHolder(cs, contentId, &placeholder, static_cast<s64>(ncaSize));
+    if (R_FAILED(rc)) {
+        installLog("    CreatePlaceHolder failed: " + hex32(rc));
+        ncmContentStorageDeletePlaceHolder(cs, &placeholder);
+        error = "创建内容占位失败 " + hex32(rc);
+        return false;
+    }
+    std::vector<unsigned char> buffer(512 * 1024);
+    std::uint64_t offset = 0;
+    bool ok = true;
+    while (offset < ncaSize) {
+        if (cancel.load()) {
+            installLog("    cancelled at offset " + std::to_string(offset));
+            error = "安装已取消";
+            ok = false;
+            break;
+        }
+        const auto want = static_cast<std::size_t>(std::min<std::uint64_t>(buffer.size(), ncaSize - offset));
+        std::size_t got = 0;
+        if (!reader.read(buffer.data(), want, got, reason)) {
+            installLog("    ncz read failed at offset " + std::to_string(offset) + ": " + reason);
+            error = reason.empty() ? "读取 NCZ 数据失败" : reason;
+            ok = false;
+            break;
+        }
+        if (!got) {
+            installLog("    ncz produced no data at offset " + std::to_string(offset));
+            error = "NCZ 解压未产生数据";
+            ok = false;
+            break;
+        }
+        rc = ncmContentStorageWritePlaceHolder(cs, &placeholder, offset, buffer.data(), got);
+        if (R_FAILED(rc)) {
+            installLog("    WritePlaceHolder failed at offset " + std::to_string(offset) + ": " + hex32(rc));
+            error = "写入游戏内容失败 " + hex32(rc);
+            ok = false;
+            break;
+        }
+        offset += got;
+        if (progress) progress->done.store(progress->done.load() + got);
+    }
+    if (ok) {
+        rc = ncmContentStorageRegister(cs, contentId, &placeholder);
+        if (R_FAILED(rc)) {
+            installLog("    Register failed: " + hex32(rc));
+            error = "注册游戏内容失败 " + hex32(rc);
+        }
+    }
+    ncmContentStorageDeletePlaceHolder(cs, &placeholder);
+    if (ok && R_SUCCEEDED(rc))
+        installLog("    wrote and registered " + std::to_string(ncaSize) + " bytes (decompressed from " +
+                   std::to_string(entry.size) + ")");
+    return ok && R_SUCCEEDED(rc);
+}
 } // namespace game_install_detail
 
 inline bool installGamePackage(const std::string& path, const std::atomic<bool>& cancel,
@@ -625,7 +720,7 @@ inline bool installGamePackage(const std::string& path, const std::atomic<bool>&
     for (const auto& entry : package.entries) {
         std::string lower = entry.name;
         for (char& c : lower) if (c >= 'A' && c <= 'Z') c = static_cast<char>(c + 32);
-        if (installHasSuffix(lower, ".cnmt.nca")) cnmtNcas.push_back(&entry);
+        if (installHasSuffix(lower, ".cnmt.nca") || installHasSuffix(lower, ".cnmt.ncz")) cnmtNcas.push_back(&entry);
     }
     if (cnmtNcas.empty()) {
         error = "安装包中未找到 CNMT 元数据";
@@ -737,7 +832,19 @@ inline bool installGamePackage(const std::string& path, const std::atomic<bool>&
         game_install_detail::installLog("-- cnmt: " + cnmtEntry->name + " size=" + std::to_string(cnmtEntry->size));
         std::array<std::uint8_t, 16> cnmtId{};
         if (!installNcaIdFromName(cnmtEntry->name, cnmtId)) { error = "CNMT NCA 文件名无效"; ok = false; break; }
-        if (!game_install_detail::writeNca(file, *cnmtEntry, &cs, cnmtId, cancel, progress, rc)) {
+        std::uint64_t cnmtEntrySize = cnmtEntry->size;
+        std::string cnmtLower = cnmtEntry->name;
+        for (char& c : cnmtLower) if (c >= 'A' && c <= 'Z') c = static_cast<char>(c + 32);
+        const bool cnmtCompressed = installHasSuffix(cnmtLower, ".ncz");
+        if (cnmtCompressed) {
+            if (!game_install_detail::writeNcz(file, *cnmtEntry, &cs, cnmtId, 0, cnmtEntrySize, cancel,
+                                               progress, rc, error)) {
+                if (error.empty()) error = "写入 CNMT 压缩内容失败 " + game_install_detail::hex32(rc);
+                ok = false;
+                break;
+            }
+            if (progress) progress->total.store(progress->total.load() + (cnmtEntrySize - cnmtEntry->size));
+        } else if (!game_install_detail::writeNca(file, *cnmtEntry, &cs, cnmtId, cancel, progress, rc)) {
             error = "写入 CNMT 内容失败 " + game_install_detail::hex32(rc);
             ok = false;
             break;
@@ -774,7 +881,7 @@ inline bool installGamePackage(const std::string& path, const std::atomic<bool>&
             " patchExt=" + std::to_string(cnmt.patchExtendedData.size()));
         const NcmContentMetaKey metaKey{cnmt.titleId, cnmt.version, cnmt.metaType,
                                         NcmContentInstallType_Full, {0, 0}};
-        const auto installMeta = buildInstallContentMeta(cnmt, makeCnmtContentInfo(cnmtId, cnmtEntry->size));
+        const auto installMeta = buildInstallContentMeta(cnmt, makeCnmtContentInfo(cnmtId, cnmtEntrySize));
         game_install_detail::installLog("  installMeta bytes=" + std::to_string(installMeta.size()));
         rc = ncmContentMetaDatabaseSet(&db, &metaKey, installMeta.data(), installMeta.size());
         game_install_detail::installLog("  ncmContentMetaDatabaseSet: " + game_install_detail::hex32(rc));
@@ -825,22 +932,28 @@ inline bool installGamePackage(const std::string& path, const std::atomic<bool>&
             std::copy(ci.begin(), ci.begin() + 16, id.begin());
             const auto size = installContentSize(ci);
             const PackageEntry* target = nullptr;
-            bool compressed = false;
+            const PackageEntry* compressedTarget = nullptr;
             for (const auto& entry : package.entries) {
                 std::array<std::uint8_t, 16> entryId{};
                 if (!installNcaIdFromName(entry.name, entryId) || entryId != id) continue;
                 std::string lower = entry.name;
                 for (char& c : lower) if (c >= 'A' && c <= 'Z') c = static_cast<char>(c + 32);
-                if (installHasSuffix(lower, ".ncz")) { compressed = true; continue; }
+                if (installHasSuffix(lower, ".ncz")) { compressedTarget = &entry; continue; }
                 if (entry.size != size) continue;
                 target = &entry;
                 break;
             }
-            if (!target && compressed) {
-                error = "暂不支持 NCZ 压缩内容 " + game_install_detail::hexId(id);
-                game_install_detail::installLog("  compressed ncz content not supported: " + game_install_detail::hexId(id));
-                ok = false;
-                break;
+            if (!target && compressedTarget) {
+                std::uint64_t ncaSize = 0;
+                if (!game_install_detail::writeNcz(file, *compressedTarget, &cs, id, size, ncaSize, cancel,
+                                                   progress, rc, error)) {
+                    if (error.empty()) error = "写入游戏压缩内容失败 " + game_install_detail::hex32(rc);
+                    game_install_detail::installLog("  ncz content failed: " + game_install_detail::hexId(id) +
+                                                    " error=" + error);
+                    ok = false;
+                    break;
+                }
+                continue;
             }
             if (!target) {
                 error = "安装包缺少内容文件 " + game_install_detail::hexId(id);

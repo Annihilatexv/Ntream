@@ -11,7 +11,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Install host test dependencies
-        run: sudo apt-get update && sudo apt-get install -y libcurl4-openssl-dev libwebp-dev pkg-config openssl python3-qrcode python3-pil
+        run: sudo apt-get update && sudo apt-get install -y libcurl4-openssl-dev libwebp-dev libzstd-dev pkg-config openssl python3-qrcode python3-pil
       - name: Test HTTPS core
         run: python3 tests/run_http.py
       - name: Test cloud directory and download contracts
@@ -72,6 +72,23 @@ jobs:
           cd "$GITHUB_WORKSPACE"
           cp /tmp/libwebp-1.6.0/COPYING third_party/LIBWEBP.COPYING
           cp /tmp/libwebp-1.6.0/PATENTS third_party/LIBWEBP.PATENTS
+      - name: Build pinned zstd for Switch
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl -fL --retry 3 https://github.com/facebook/zstd/releases/download/v1.5.6/zstd-1.5.6.tar.gz -o /tmp/zstd.tar.gz
+          echo '8c29e06cf42aacc1eafc4077ae2ec6c6fcb96a626157e0593d5e82a34fd403c1  /tmp/zstd.tar.gz' | sha256sum -c -
+          tar -xzf /tmp/zstd.tar.gz -C /tmp
+          cd /tmp/zstd-1.5.6/lib
+          export DEVKITPRO=/opt/devkitpro
+          source "$DEVKITPRO/switchvars.sh"
+          make -j2 libzstd.a CC=aarch64-none-elf-gcc AR=aarch64-none-elf-ar CFLAGS="-O2" ZSTD_MULTITHREAD=0
+          install -Dm644 libzstd.a "$DEVKITPRO/portlibs/switch/lib/libzstd.a"
+          install -Dm644 zstd.h "$DEVKITPRO/portlibs/switch/include/zstd.h"
+          install -Dm644 zstd_errors.h "$DEVKITPRO/portlibs/switch/include/zstd_errors.h"
+          install -Dm644 zdict.h "$DEVKITPRO/portlibs/switch/include/zdict.h"
+          cd "$GITHUB_WORKSPACE"
+          cp /tmp/zstd-1.5.6/LICENSE third_party/ZSTD.LICENSE
       - name: Build
         shell: bash
         run: |
@@ -99,7 +116,7 @@ jobs:
           sha256sum Ntream.nro > checksums.sha256
       - uses: actions/upload-artifact@v4
         with:
-          name: Ntream-v0.0.58
+          name: Ntream-v0.0.59
           path: |
             Ntream.nro
             checksums.sha256
@@ -110,5 +127,6 @@ jobs:
             third_party/qrcodegen/LICENSE
             third_party/LIBWEBP.COPYING
             third_party/LIBWEBP.PATENTS
+            third_party/ZSTD.LICENSE
             third_party/quirc/LICENSE
           if-no-files-found: error
