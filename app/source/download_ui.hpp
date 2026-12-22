@@ -2,6 +2,7 @@
 #include "ui.hpp"
 #include "cloud_ui.hpp"
 #include "download_format.hpp"
+#include "package_inspect.hpp"
 #include <ntream/download.hpp>
 #include <algorithm>
 #include <chrono>
@@ -47,7 +48,7 @@ class DownloadCenter {
     Task* running = nullptr;
     Thread worker{};
     Task* removalTask = nullptr;
-    enum class DownloadAction { Details, Retry, Pause, Install, Remove };
+    enum class DownloadAction { Details, Retry, Pause, InspectPackage, Install, Remove };
     bool actionMenu = false;
     std::size_t selectedAction = 0;
     std::vector<DownloadAction> actions;
@@ -148,6 +149,39 @@ class DownloadCenter {
     std::vector<std::unique_ptr<InstallJob>> installQueue;
     Thread installWorker{};
     bool confirmInstall = false;
+    struct InspectionJob {
+        std::string path;
+        ntream::GamePackageInspection result;
+        std::atomic<bool> done{false};
+    };
+    std::unique_ptr<InspectionJob> inspection;
+    Thread inspectionWorker{};
+    bool showInspection = false;
+    ntream::GamePackageInspection lastInspection;
+    static void inspectWork(void* opaque) {
+        auto& job=*static_cast<InspectionJob*>(opaque);
+        try {job.result=ntream::inspectGamePackage(job.path);}
+        catch (...) {job.result.summary="安装包预检任务失败";}
+        job.done.store(true,std::memory_order_release);
+    }
+    void inspectSelectedPackage() {
+        if (inspection || taskSelected>=tasks.size()) return;
+        const auto& task=*tasks[taskSelected];
+        if (task.state!=State::Complete || outputState(task)!=OutputState::Present ||
+            !ntream::isGamePackageName(task.name)) {
+            notice="仅对大小核对通过的已完成 NSP/XCI 文件进行预检";return;
+        }
+        auto next=std::make_unique<InspectionJob>();
+        next->path=std::string(root)+"/"+task.name;
+        if (R_FAILED(threadCreate(&inspectionWorker,inspectWork,next.get(),nullptr,128*1024,0x2c,-2))) {
+            notice="无法启动安装包预检";return;
+        }
+        if (R_FAILED(threadStart(&inspectionWorker))) {
+            threadClose(&inspectionWorker);notice="无法启动安装包预检";return;
+        }
+        inspection=std::move(next);
+        notice="正在检查 NSP/XCI 容器结构…";
+    }
     static void installWork(void* opaque) {
         auto& job=*static_cast<InstallJob*>(opaque);
         try {
@@ -164,8 +198,12 @@ class DownloadCenter {
         return uses(installing) || std::any_of(installQueue.begin(),installQueue.end(),uses);
     }
     bool queueInstall(const std::string& directory,const std::string& name) {
-        if (!ntream::isNroName(name) || installationUses(directory+"/"+name) ||
-            installQueue.size()>=32) {notice="无法加入安装队列";return false;}
+        if (!ntream::nroInstallTargetAvailable("sdmc:/switch",name)) {
+            notice="SD:/switch/ 下已有同名文件或不可访问，未覆盖";return false;
+        }
+        if (installationUses(directory+"/"+name) || installQueue.size()>=32) {
+            notice="无法加入安装队列";return false;
+        }
         auto job=std::make_unique<InstallJob>();
         job->directory=directory;job->name=name;
         installQueue.push_back(std::move(job));
@@ -234,6 +272,9 @@ class DownloadCenter {
         if(autoInstall && (files.size()!=1 || !ntream::isNroName(files.front().name))){
             message="仅支持安装 NRO 文件";return false;
         }
+        if(autoInstall && !ntream::nroInstallTargetAvailable("sdmc:/switch",files.front().name)){
+            message="SD:/switch/ 下已有同名文件或不可访问，未覆盖";return false;
+        }
         if(!ready||files.empty()||epoch!=cloud.accountGeneration()){message="网盘未连接";return false;}
         if(files.size()>32-tasks.size()){message="任务上限 32，请先清理已结束任务";return false;}
         std::set<std::string> names;
@@ -298,6 +339,8 @@ class DownloadCenter {
             actions.push_back(DownloadAction::Pause);
         if (!task.historyOnly && (task.state == State::Failed || task.state == State::Cancelled))
             actions.push_back(DownloadAction::Retry);
+        if (task.state==State::Complete && ntream::isGamePackageName(task.name) &&
+            outputState(task)==OutputState::Present) actions.push_back(DownloadAction::InspectPackage);
         if (task.state==State::Complete && ntream::isNroName(task.name) &&
             outputState(task)==OutputState::Present) actions.push_back(DownloadAction::Install);
         actions.push_back(DownloadAction::Remove);
@@ -305,6 +348,11 @@ class DownloadCenter {
         actionMenu = true;
     }
     void selectAction() {
+        if (actions[selectedAction] == DownloadAction::InspectPackage) {
+            actionMenu=false;
+            inspectSelectedPackage();
+            return;
+        }
         if (actions[selectedAction] == DownloadAction::Install) {
             confirmInstall=true;
             return;
@@ -384,11 +432,19 @@ public:
         if (!readHistory(historyPath)) historyLoadedFromBackup = readHistory(historyBackup);
     }
     bool open() const { return visible; }
-    void show(bool tasksTab) { visible=true;cloudPage=!tasksTab;returnToCloud=false;taskDetails=false;actionMenu=false;confirmRemoval=false;confirmInstall=false;notice.clear();if(cloudPage&&ready)cloud.show(); }
+    void show(bool tasksTab) { visible=true;cloudPage=!tasksTab;returnToCloud=false;taskDetails=false;actionMenu=false;confirmRemoval=false;confirmInstall=false;showInspection=false;notice.clear();if(cloudPage&&ready)cloud.show(); }
     // Always call, even while showing the game browser.
     bool tick() {
         bool changed=cloud.tick();
         changed=tickInstall()||changed;
+        if (inspection && inspection->done.load(std::memory_order_acquire)) {
+            threadWaitForExit(&inspectionWorker);threadClose(&inspectionWorker);
+            lastInspection=std::move(inspection->result);
+            showInspection=true;
+            notice=lastInspection.summary;
+            inspection.reset();
+            changed=true;
+        }
         if(running&&running->fromCloud&&running->accountEpoch!=cloud.accountGeneration())running->progress.cancel.store(true);
         if (running && running->done.load(std::memory_order_acquire)) {
             threadWaitForExit(&worker);threadClose(&worker);
@@ -460,9 +516,18 @@ public:
             installing.reset();
         }
         installQueue.clear();
+        if (inspection) {
+            threadWaitForExit(&inspectionWorker);threadClose(&inspectionWorker);
+            inspection.reset();
+        }
         cloud.stop();
     }
     void input(u64 buttons,bool touched,int x,int y) {
+        if (showInspection) {
+            if ((buttons&(HidNpadButton_A|HidNpadButton_B)) ||
+                (touched && x>=440 && x<1100 && y>=476 && y<532)) showInspection=false;
+            return;
+        }
         if (confirmInstall) {
             if ((buttons&HidNpadButton_B)||(touched&&y>=476&&y<532&&x>=440&&x<750))
                 confirmInstall=false;
@@ -556,7 +621,7 @@ public:
         ui.begin();
         ui.rect(0,0,246,720,RGBA8_MAXALPHA(20,28,44));
         ui.text(28,26,"Ntream",34,white,210);
-        ui.text(30,72,"v0.0.53 / 文件管理",18,muted,210);
+        ui.text(30,72,"v0.0.54 / 文件管理",18,muted,210);
         const char* labels[]={"游戏源","聚合搜索","我的网盘","下载管理"};
         for (int i=0;i<4;++i) {
             const bool active=i==(cloudPage?2:3);
@@ -638,11 +703,28 @@ public:
                 const char* label=action==DownloadAction::Details?"查看详情":
                     action==DownloadAction::Retry?"重试下载":
                     action==DownloadAction::Install?"安装 NRO":
+                    action==DownloadAction::InspectPackage?"检查 NSP/XCI 结构":
                     action==DownloadAction::Pause?(tasks[taskSelected]->progress.pause.load()?"继续下载":"暂停下载"):
                     cancel?"取消下载":"删除任务及本地文件";
                 ui.text(menuLeft+16,y+6,label,18,action==DownloadAction::Remove?danger:white,menuWidth-30);
             }
             ui.text(menuLeft+12,top+menuHeight()-27,"A 确定    B 返回",15,muted,menuWidth-24);
+        }
+        if (showInspection) {
+            ui.rect(350,174,820,390,panel);
+            ui.text(380,198,"NSP / XCI 结构预检",29,white,750);
+            const auto format=lastInspection.format==ntream::GamePackageFormat::Nsp?"NSP":
+                lastInspection.format==ntream::GamePackageFormat::Xci?"XCI":"不支持";
+            ui.text(380,247,std::string("格式：")+format,19,muted,740);
+            ui.text(380,282,"文件大小："+ntream::formatDownloadBytes(lastInspection.bytes),19,muted,740);
+            ui.text(380,317,"容器表项："+std::to_string(lastInspection.entries),19,muted,740);
+            ui.text(380,356,lastInspection.valid?"结果：结构边界检查通过":"结果：结构检查失败",19,
+                lastInspection.valid?accent:RGBA8_MAXALPHA(245,174,113),740);
+            ui.text(380,390,lastInspection.summary,16,white,760);
+            ui.text(380,424,"此检查不解析包内容、不确认签名或安装授权",16,muted,760);
+            ui.text(380,448,"本应用不安装 NSP/XCI：需系统级安装接口与有效授权，未接入",15,muted,760);
+            ui.rect(440,476,660,56,focus);
+            ui.text(458,490,"A / B 返回",22,accent,620);
         }
         if (confirmInstall) {
             ui.rect(410,200,720,355,panel);

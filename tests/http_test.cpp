@@ -155,6 +155,9 @@ int main(int argc, char** argv) {
     check(ntream::isNroName("demo.NRO")&&!ntream::isNroName("demo.nsp")&&!ntream::isNroName("../demo.nro"),"NRO action eligibility");
     check(ntream::installHomebrewNro(dir,nroDir,"homebrew.nro",transfer.cancel)==nullptr,"install synthetic NRO");
     check(ntream::installHomebrewNro(dir,nroDir,"homebrew.nro",transfer.cancel)!=nullptr,"never replace installed NRO");
+    check(ntream::nroInstallTargetAvailable(nroDir,"fresh.nro") &&
+          !ntream::nroInstallTargetAvailable(nroDir,"homebrew.nro") &&
+          !ntream::nroInstallTargetAvailable(nroDir,"../fresh.nro"),"install target preflight");
     check(ntream::installHomebrewNro(dir,nroDir,"invalid.nro",transfer.cancel)!=nullptr && !exists("installed/invalid.nro"),"reject malformed NRO");
     std::ifstream installed(nroDir+"/homebrew.nro",std::ios::binary);
     const std::string installedBytes((std::istreambuf_iterator<char>(installed)),{});

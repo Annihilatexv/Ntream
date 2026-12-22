@@ -16,6 +16,13 @@ inline bool isNroName(const std::string& name) {
         (name[i+2] == 'r' || name[i+2] == 'R') && (name[i+3] == 'o' || name[i+3] == 'O');
 }
 
+inline bool nroInstallTargetAvailable(const std::string& destination, const std::string& name) {
+    if (!isNroName(name)) return false;
+    struct stat info{};
+    const auto target = destination + "/" + name;
+    return stat(target.c_str(), &info) != 0 && errno == ENOENT;
+}
+
 inline const char* installHomebrewNro(const std::string& directory, const std::string& destination,
                                     const std::string& name, const std::atomic<bool>& cancel) {
     if (!isNroName(name)) return "请选择 NRO 自制程序";
@@ -23,7 +30,7 @@ inline const char* installHomebrewNro(const std::string& directory, const std::s
     const auto source = directory + "/" + name;
     const auto target = destination + "/" + name;
     struct stat info{};
-    if (stat(target.c_str(), &info) == 0 || errno != ENOENT)
+    if (!nroInstallTargetAvailable(destination, name))
         return "安装目标已存在或不可访问，未覆盖";
     const int input = open(source.c_str(), O_RDONLY);
     if (input < 0) return "无法打开已下载的安装文件";

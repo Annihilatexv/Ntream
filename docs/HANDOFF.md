@@ -288,3 +288,13 @@ FTP 确认 v0.0.36 未生成日志，真机 NRO 含版本号但缺少日志路�
 ## v0.0.53 长文件名
 
 下载管理和网盘列表按实际字形宽度从中间省略长文件名。下载详情和网盘文件属性横向滚动，起点与末尾短暂停留，短名称静止。使用 UTF-8 边界截取；主机测试覆盖中英文、文件后缀和滚动边界。真机布局待验证。
+
+## v0.0.54 安装功能审查与范围确认
+
+本轮先审查安装链路：`app/source/nro_install.hpp` 的 NRO 安装已包含 `NRO0` 头、镜像尺寸、三个段边界、独占临时文件、不覆盖和取消；`app/source/download_ui.hpp` 的网盘「下载并安装 NRO」与任务菜单安装共用该实现。发现的主要缺口是目标同名只在安装线程末尾检查，用户可能等到安装阶段才收到失败；现改为在网盘入队、任务菜单确认和 `queueInstall` 三处提前调用 `nroInstallTargetAvailable`，保持一致提示且不覆盖现有文件。
+
+NSP/XCI 仅完成只读容器结构预检：`app/source/package_inspect.hpp` 解析 NSP 的 PFS0 和 XCI 的 HEAD(0x100)/根 HFS0(0x130/0x138)，核对表项数量、字符串区、条目偏移/大小边界、重复名称和数据区间重叠，并要求 NSP 含 .nca 条目、XCI 含 secure 分区且无未知根分区。XCI 布局与 SwitchBrew 公开规范一致。任务菜单新增「检查 NSP/XCI 结构」，后台线程执行，显示格式、大小、表项数和结果；NSZ/XCZ 不支持。预检不解析包内容、不校验签名或安装授权、不访问分享地址。
+
+**明确边界**：Atmosphère 不原生安装/挂载 NSP/XCI，第三方安装器通常涉及签名绕过；本项目硬性约束禁止改签名、绕过授权或调用系统浏览器，因此本应用不安装 NSP/XCI，结构预检通过不代表可安装或内容有效。合法游戏安装请使用系统认可的安装器与有权获取的内容；本版不接入 NSP/NSZ/XCI 安装，不伪造成功状态。
+
+新增 `tests/run_package.py` 并在 Actions host-tests 接入；`tests/package_test.cpp` 覆盖有效合成 NSP/XCI、越界、重叠、重复名称、缺 NCA/secure、未知分区、截断、空文件、不支持格式和缺失文件。`tests/http_test.cpp` 新增 NRO 目标预检用例。Makefile 将 `package_inspect.hpp` 加入 main.o 依赖，避免增量构建漏编。版本号同步 main.cpp、NACP、HTTP UA、下载日志、界面、Actions 产物名和 README。构建结果另记；真机需验收：网盘 NRO 下载后自动安装、任务菜单手动安装、同名拒绝、NSP/XCI 预检弹层与取消/切换条目。
