@@ -3,6 +3,7 @@
 #include "cloud_ui.hpp"
 #include "download_format.hpp"
 #include "package_inspect.hpp"
+#include "game_install.hpp"
 #include <ntream/download.hpp>
 #include <algorithm>
 #include <chrono>
@@ -141,8 +142,10 @@ class DownloadCenter {
     void saveHistory() { historyError = !writeHistory(); }
 
     struct InstallJob {
-        std::string directory, name;
-        const char* error = nullptr;
+        std::string directory, name, error;
+        bool game = false;
+        bool ok = false;
+        ntream::GameInstallProgress progress;
         std::atomic<bool> cancel{false}, done{false};
     };
     std::unique_ptr<InstallJob> installing;
@@ -185,9 +188,16 @@ class DownloadCenter {
     static void installWork(void* opaque) {
         auto& job=*static_cast<InstallJob*>(opaque);
         try {
-            job.error=ntream::installHomebrewNro(job.directory,"sdmc:/switch",job.name,job.cancel);
+            if (job.game) {
+                job.ok=ntream::installGamePackage(job.directory+"/"+job.name,job.cancel,job.error,&job.progress);
+            } else {
+                const char* error=ntream::installHomebrewNro(job.directory,"sdmc:/switch",job.name,job.cancel);
+                if (error) job.error=error;
+                else job.ok=true;
+            }
         } catch (...) {
             job.error="安装任务失败";
+            job.ok=false;
         }
         job.done.store(true,std::memory_order_release);
     }
@@ -198,23 +208,28 @@ class DownloadCenter {
         return uses(installing) || std::any_of(installQueue.begin(),installQueue.end(),uses);
     }
     bool queueInstall(const std::string& directory,const std::string& name) {
-        if (!ntream::nroInstallTargetAvailable("sdmc:/switch",name)) {
+        const bool game=ntream::isGamePackageName(name);
+        const bool nro=ntream::isNroName(name);
+        if (!game && !nro) {notice="请选择 NRO、NSP 或 XCI 安装包";return false;}
+        if (nro && !ntream::nroInstallTargetAvailable("sdmc:/switch",name)) {
             notice="SD:/switch/ 下已有同名文件或不可访问，未覆盖";return false;
         }
         if (installationUses(directory+"/"+name) || installQueue.size()>=32) {
             notice="无法加入安装队列";return false;
         }
         auto job=std::make_unique<InstallJob>();
-        job->directory=directory;job->name=name;
+        job->directory=directory;job->name=name;job->game=game;
         installQueue.push_back(std::move(job));
-        notice="已加入 NRO 安装队列";
+        notice=game?"已加入游戏安装队列":"已加入 NRO 安装队列";
         return true;
     }
     bool tickInstall() {
         bool changed=false;
         if (installing && installing->done.load(std::memory_order_acquire)) {
             threadWaitForExit(&installWorker);threadClose(&installWorker);
-            notice=installing->error ? installing->error : "NRO 已安装，可从 Homebrew Menu 启动";
+            notice=installing->error.empty() ?
+                (installing->game?"游戏已安装，可在主菜单启动":"NRO 已安装，可从 Homebrew Menu 启动") :
+                installing->error;
             installing.reset();
             changed=true;
         }
@@ -269,10 +284,12 @@ class DownloadCenter {
         return value;
     }
     bool enqueueCloud(const std::vector<ntream::CloudEntry>& files,std::uint64_t epoch,std::string& message,bool autoInstall) {
-        if(autoInstall && (files.size()!=1 || !ntream::isNroName(files.front().name))){
-            message="仅支持安装 NRO 文件";return false;
+        if(autoInstall && (files.size()!=1 ||
+            (!ntream::isNroName(files.front().name) && !ntream::isGamePackageName(files.front().name)))){
+            message="仅支持安装 NRO、NSP 或 XCI 文件";return false;
         }
-        if(autoInstall && !ntream::nroInstallTargetAvailable("sdmc:/switch",files.front().name)){
+        if(autoInstall && ntream::isNroName(files.front().name) &&
+            !ntream::nroInstallTargetAvailable("sdmc:/switch",files.front().name)){
             message="SD:/switch/ 下已有同名文件或不可访问，未覆盖";return false;
         }
         if(!ready||files.empty()||epoch!=cloud.accountGeneration()){message="网盘未连接";return false;}
@@ -297,7 +314,8 @@ class DownloadCenter {
         }
         taskSelected=first;cloudPage=false;returnToCloud=true;taskDetails=false;
         notice="已加入 "+std::to_string(files.size())+" 个下载任务";
-        if (autoInstall) notice="已排队，下载完成后自动安装 NRO";
+        if (autoInstall) notice=std::string("已排队，下载完成后自动安装")+
+            (ntream::isNroName(files.front().name)?" NRO":"游戏");
         message=notice;
         saveHistory();
         return true;
@@ -340,7 +358,10 @@ class DownloadCenter {
         if (!task.historyOnly && (task.state == State::Failed || task.state == State::Cancelled))
             actions.push_back(DownloadAction::Retry);
         if (task.state==State::Complete && ntream::isGamePackageName(task.name) &&
-            outputState(task)==OutputState::Present) actions.push_back(DownloadAction::InspectPackage);
+            outputState(task)==OutputState::Present) {
+            actions.push_back(DownloadAction::InspectPackage);
+            actions.push_back(DownloadAction::Install);
+        }
         if (task.state==State::Complete && ntream::isNroName(task.name) &&
             outputState(task)==OutputState::Present) actions.push_back(DownloadAction::Install);
         actions.push_back(DownloadAction::Remove);
@@ -621,7 +642,7 @@ public:
         ui.begin();
         ui.rect(0,0,246,720,RGBA8_MAXALPHA(20,28,44));
         ui.text(28,26,"Ntream",34,white,210);
-        ui.text(30,72,"v0.0.54 / 文件管理",18,muted,210);
+        ui.text(30,72,"v0.0.55 / 文件管理",18,muted,210);
         const char* labels[]={"游戏源","聚合搜索","我的网盘","下载管理"};
         for (int i=0;i<4;++i) {
             const bool active=i==(cloudPage?2:3);
@@ -664,7 +685,23 @@ public:
             }
         }
         if(tasks.empty())ui.text(300,285,"暂无任务。请从「我的网盘」选择要下载的文件。",23,muted,920);
-        ui.text(280,650,historyError ? "下载历史保存失败，请检查 SD 卡" : notice,16,muted,950);
+        if (installing) {
+            const auto& p=installing->progress;
+            const auto done=p.done.load(), total=p.total.load();
+            const auto stage=p.stage.load();
+            const char* stageText=stage==0?"解析安装包":stage==1?"写入游戏内容":
+                stage==2?"提交安装信息":"完成";
+            ui.text(280,642,std::string("正在安装 · ")+stageText+"  "+
+                ntream::formatDownloadBytes(done)+(total?" / "+ntream::formatDownloadBytes(total):""),
+                16,accent,950);
+            if (total) {
+                const auto percent=static_cast<int>(std::min<std::uint64_t>(100,done*100/total));
+                ui.rect(280,668,940,4,RGBA8_MAXALPHA(64,76,95));
+                if (percent) ui.rect(280,668,940*percent/100,4,accent);
+            }
+        } else {
+            ui.text(280,650,historyError ? "下载历史保存失败，请检查 SD 卡" : notice,16,muted,950);
+        }
         ui.text(280,684,"B 返回   L/R 切换   A 操作菜单",17,muted,950);
         if(taskDetails&&taskSelected<tasks.size()){
             const auto& t=*tasks[taskSelected];
@@ -702,7 +739,8 @@ public:
                     tasks[taskSelected]->state==State::Running;
                 const char* label=action==DownloadAction::Details?"查看详情":
                     action==DownloadAction::Retry?"重试下载":
-                    action==DownloadAction::Install?"安装 NRO":
+                    action==DownloadAction::Install?
+                        (ntream::isGamePackageName(tasks[taskSelected]->name)?"安装游戏":"安装 NRO"):
                     action==DownloadAction::InspectPackage?"检查 NSP/XCI 结构":
                     action==DownloadAction::Pause?(tasks[taskSelected]->progress.pause.load()?"继续下载":"暂停下载"):
                     cancel?"取消下载":"删除任务及本地文件";
@@ -722,15 +760,17 @@ public:
                 lastInspection.valid?accent:RGBA8_MAXALPHA(245,174,113),740);
             ui.text(380,390,lastInspection.summary,16,white,760);
             ui.text(380,424,"此检查不解析包内容、不确认签名或安装授权",16,muted,760);
-            ui.text(380,448,"本应用不安装 NSP/XCI：需系统级安装接口与有效授权，未接入",15,muted,760);
+            ui.text(380,448,"可在任务操作菜单中选择「安装游戏」",15,muted,760);
             ui.rect(440,476,660,56,focus);
             ui.text(458,490,"A / B 返回",22,accent,620);
         }
         if (confirmInstall) {
+            const bool game=ntream::isGamePackageName(tasks[taskSelected]->name);
             ui.rect(410,200,720,355,panel);
-            ui.text(440,226,"安装 NRO？",30,white,660);
+            ui.text(440,226,game?"安装游戏？":"安装 NRO？",30,white,660);
             ui.filename(440,292,tasks[taskSelected]->name,21,white,660);
-            ui.text(440,354,"复制到 SD:/switch/，从 Homebrew Menu 启动",19,muted,660);
+            ui.text(440,354,game?"安装到 SD 卡内容存储，完成后可从主菜单启动":
+                "复制到 SD:/switch/，从 Homebrew Menu 启动",19,muted,660);
             ui.rect(440,476,310,56,focus);
             ui.text(458,490,"B 返回",22,accent,280);
             ui.rect(770,476,330,56,focus);

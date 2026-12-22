@@ -26,6 +26,8 @@ jobs:
         run: python3 tests/check_native_ui.py
       - name: Test NSP/XCI container inspection
         run: python3 tests/run_package.py
+      - name: Test NSP/XCI installer parsing
+        run: python3 tests/run_game_install.py
       - name: Observe Quark QR challenge (v0.0.29 investigation only)
         if: github.event_name == 'push' && contains(github.event.head_commit.message, 'in v0.0.29')
         continue-on-error: true
@@ -97,7 +99,7 @@ jobs:
           sha256sum Ntream.nro > checksums.sha256
       - uses: actions/upload-artifact@v4
         with:
-          name: Ntream-v0.0.54
+          name: Ntream-v0.0.55
           path: |
             Ntream.nro
             checksums.sha256

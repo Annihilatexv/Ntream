@@ -1,5 +1,6 @@
 #pragma once
 #include "nro_install.hpp"
+#include "package_inspect.hpp"
 #include "ui.hpp"
 #include <ntream/cloud.hpp>
 #include <ntream/cloud_auth.hpp>
@@ -202,8 +203,9 @@ public:
         if(menu==Menu::File&&selected<entries.size()){
             if(entries[selected].directory)return {"查看属性","取消"};
             std::vector<std::string> out={"下载","查看属性",marked.count(entries[selected].id)?"取消勾选":"勾选此文件"};
-            if(!entries[selected].directory && ntream::isNroName(entries[selected].name))
-                out.insert(out.begin()+1,"下载并安装 NRO");
+            if(!entries[selected].directory &&
+               (ntream::isNroName(entries[selected].name) || ntream::isGamePackageName(entries[selected].name)))
+                out.insert(out.begin()+1,"下载并安装");
             if(!marked.empty())out.push_back("批量操作");
             out.push_back("取消");return out;
         }
@@ -214,7 +216,7 @@ public:
         if(menu==Menu::Install){
             if((buttons&HidNpadButton_A)||(touched&&x>=490&&x<1060&&y>=490&&y<544)){
                 if(selected<entries.size() && !entries[selected].directory &&
-                   ntream::isNroName(entries[selected].name))
+                   (ntream::isNroName(entries[selected].name) || ntream::isGamePackageName(entries[selected].name)))
                     enqueue({entries[selected]},generation,notice,true);
                 closeMenu();
             }
@@ -237,7 +239,7 @@ public:
         if(!(buttons&HidNpadButton_A))return true;
         const auto action=labels[menuIndex];
         if(action=="取消"){closeMenu();return true;}
-        if(action=="下载并安装 NRO"){openMenu(Menu::Install);return true;}
+        if(action=="下载并安装"){openMenu(Menu::Install);return true;}
         if(action=="查看属性"){openMenu(Menu::Details);return true;}
         if(action=="勾选此文件"||action=="取消勾选"){toggleMark();closeMenu();return true;}
         if(action=="批量操作"){openMenu(Menu::Batch);return true;}
@@ -313,8 +315,9 @@ public:
             detailNameScrolling=ui.scrollingFilename(490,192,name,20,muted,566,elapsed);
         } else ui.filename(490,192,name,20,muted,566);
         if(menu==Menu::Install&&valid){
-            ui.text(490,252,"下载完成后复制到 SD:/switch/",22,white,566);
-            ui.text(490,300,"安装后从 Homebrew Menu 启动",20,muted,566);
+            const bool game=ntream::isGamePackageName(entries[selected].name);
+            ui.text(490,252,game?"下载完成后安装到 SD 卡内容存储":"下载完成后复制到 SD:/switch/",22,white,566);
+            ui.text(490,300,game?"安装后可从系统主菜单启动":"安装后从 Homebrew Menu 启动",20,muted,566);
             ui.rect(490,490,570,54,focus);ui.text(510,504,"确认下载并安装",22,accent,530);
         }else if(menu==Menu::Details&&valid){
             const auto& e=entries[selected];
