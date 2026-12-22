@@ -85,8 +85,11 @@ std::vector<unsigned char> makeCnmt() {
     const auto addEntry = [&](const std::array<std::uint8_t, 16>& id, std::uint64_t size, std::uint8_t type) {
         std::vector<unsigned char> info(0x38, 0);
         std::copy(id.begin(), id.end(), info.begin() + 0x20);
-        put64(info, 0x30, size);
-        info[0x36] = type;
+        put32(info, 0x30, static_cast<std::uint32_t>(size & 0xffffffffULL));
+        info[0x34] = static_cast<unsigned char>((size >> 32) & 0xff); // size_high
+        info[0x35] = 0; // attr
+        info[0x36] = type; // content_type
+        info[0x37] = 0; // id_offset
         cnmt.insert(cnmt.end(), info.begin(), info.end());
     };
     addEntry(metaId, 0x1000, 0);
@@ -143,9 +146,12 @@ int main() {
     assert(installMeta.size() == 8 + 3 * 0x18);
     assert(installMeta[2] == 3 && installMeta[3] == 0);
     assert(std::memcmp(installMeta.data() + 8, id.data(), 16) == 0);
-    assert(installMeta[8 + 0x17] == 0);
+    assert(installMeta[8 + 0x15] == 0 && installMeta[8 + 0x16] == 0 && installMeta[8 + 0x17] == 0);
+    assert(installContentSize(makeCnmtContentInfo(id, 0x100)) == 0x100);
     assert(std::memcmp(installMeta.data() + 8 + 0x18 * 2,
                        info.contentInfos[1].data(), 16) == 0);
+    assert(installMeta[8 + 0x18 * 2 + 0x16] == 1);
+    assert(installMeta[8 + 0x18 * 2 + 0x17] == 0);
 
     std::vector<unsigned char> broken = cnmt;
     broken.resize(0x40);

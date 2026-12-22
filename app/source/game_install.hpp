@@ -288,7 +288,8 @@ inline std::vector<std::uint8_t> buildInstallContentMeta(const CnmtInfo& cnmt,
                                                           const std::array<std::uint8_t, 0x18>& cnmtContentInfo) {
     std::vector<std::uint8_t> out;
     std::size_t included = 1;
-    for (const auto& info : cnmt.contentInfos) if (info[0x17] <= 5) ++included;
+    // NcmContentInfo: content_type 位于 0x16（0x17 是 id_offset），跳过 DeltaFragment(6)。
+    for (const auto& info : cnmt.contentInfos) if (info[0x16] <= 5) ++included;
     const auto contentCount = static_cast<std::uint16_t>(included);
     out.reserve(8 + cnmt.extendedHeader.size() + std::size_t(contentCount) * 0x18 +
                 cnmt.metaInfos.size() * 0x10 + cnmt.patchExtendedData.size());
@@ -305,8 +306,8 @@ inline std::vector<std::uint8_t> buildInstallContentMeta(const CnmtInfo& cnmt,
     out.insert(out.end(), cnmt.extendedHeader.begin(), cnmt.extendedHeader.end());
     out.insert(out.end(), cnmtContentInfo.begin(), cnmtContentInfo.end());
     for (const auto& info : cnmt.contentInfos) {
-        // ContentType at offset 0x17; skip delta fragments (6).
-        if (info[0x17] <= 5) out.insert(out.end(), info.begin(), info.end());
+        // ContentType at offset 0x16; skip delta fragments (6).
+        if (info[0x16] <= 5) out.insert(out.end(), info.begin(), info.end());
     }
     for (const auto& info : cnmt.metaInfos) out.insert(out.end(), info.begin(), info.end());
     out.insert(out.end(), cnmt.patchExtendedData.begin(), cnmt.patchExtendedData.end());
@@ -315,14 +316,16 @@ inline std::vector<std::uint8_t> buildInstallContentMeta(const CnmtInfo& cnmt,
 inline std::array<std::uint8_t, 0x18> makeCnmtContentInfo(const std::array<std::uint8_t, 16>& id, std::uint64_t size) {
     std::array<std::uint8_t, 0x18> info{};
     std::copy(id.begin(), id.end(), info.begin());
-    for (int i = 0; i < 6; ++i) info[0x10 + i] = static_cast<std::uint8_t>(size >> (i * 8));
-    info[0x16] = 0; // ContentAttributes
-    info[0x17] = 0; // Meta
+    // size_low(4) + size_high(1) 共 5 字节，随后依次是 attr(0x15)、content_type(0x16)、id_offset(0x17)。
+    for (int i = 0; i < 5; ++i) info[0x10 + i] = static_cast<std::uint8_t>(size >> (i * 8));
+    info[0x15] = 0; // ContentAttributes
+    info[0x16] = 0; // ContentType: Meta
+    info[0x17] = 0; // IdOffset
     return info;
 }
 inline std::uint64_t installContentSize(const std::array<std::uint8_t, 0x18>& info) {
     std::uint64_t size = 0;
-    for (int i = 0; i < 6; ++i) size |= std::uint64_t(info[0x10 + i]) << (i * 8);
+    for (int i = 0; i < 5; ++i) size |= std::uint64_t(info[0x10 + i]) << (i * 8);
     return size;
 }
 
@@ -468,12 +471,19 @@ inline bool readCnmtFromStorage(NcmContentStorage* cs, const std::array<std::uin
         return false;
     }
     FsFile file{};
-    rc = fsFsOpenFile(&fs, cnmtName.c_str(), FsOpenMode_Read, &file);
+    // ContentMeta 文件系统要求绝对路径（与 sphaira 的 "/" + name 写法一致）；
+    // 裸文件名会返回 0x2eea02 (ResultInvalidPathFormat)。
+    std::string cnmtPath = "/" + cnmtName;
+    rc = fsFsOpenFile(&fs, cnmtPath.c_str(), FsOpenMode_Read, &file);
     if (R_FAILED(rc)) {
-        installLog("  fsFsOpenFile failed: " + hex32(rc));
-        fsDirClose(&dir);
-        fsFsClose(&fs);
-        return false;
+        installLog("  fsFsOpenFile(\"" + cnmtPath + "\") failed: " + hex32(rc));
+        rc = fsFsOpenFile(&fs, cnmtName.c_str(), FsOpenMode_Read, &file);
+        if (R_FAILED(rc)) {
+            installLog("  fsFsOpenFile(\"" + cnmtName + "\") failed: " + hex32(rc));
+            fsDirClose(&dir);
+            fsFsClose(&fs);
+            return false;
+        }
     }
     s64 size = 0;
     rc = fsFileGetSize(&file, &size);
@@ -760,13 +770,13 @@ inline bool installGamePackage(const std::string& path, const std::atomic<bool>&
 
         if (progress) {
             std::uint64_t extra = 0;
-            for (const auto& ci : cnmt.contentInfos) if (ci[0x17] <= 5) extra += installContentSize(ci);
+            for (const auto& ci : cnmt.contentInfos) if (ci[0x16] <= 5) extra += installContentSize(ci);
             progress->total.store(progress->total.load() + extra);
             progress->stage.store(1);
         }
         for (const auto& ci : cnmt.contentInfos) {
             if (cancel.load()) { error = "安装已取消"; ok = false; break; }
-            if (ci[0x17] > 5) continue;
+            if (ci[0x16] > 5) continue;
             std::array<std::uint8_t, 16> id{};
             std::copy(ci.begin(), ci.begin() + 16, id.begin());
             const auto size = installContentSize(ci);
