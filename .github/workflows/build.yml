@@ -24,9 +24,9 @@ jobs:
         run: /usr/bin/python3 tests/run_qr.py
       - name: Enforce native-only UI
         run: python3 tests/check_native_ui.py
-      - name: Test NSP/XCI container inspection
+      - name: Test NSP/NSZ/XCI/XCZ container inspection
         run: python3 tests/run_package.py
-      - name: Test NSP/XCI installer parsing
+      - name: Test NSP/NSZ/XCI/XCZ installer parsing
         run: python3 tests/run_game_install.py
       - name: Observe Quark QR challenge (v0.0.29 investigation only)
         if: github.event_name == 'push' && contains(github.event.head_commit.message, 'in v0.0.29')
@@ -116,7 +116,7 @@ jobs:
           sha256sum Ntream.nro > checksums.sha256
       - uses: actions/upload-artifact@v4
         with:
-          name: Ntream-v0.0.59
+          name: Ntream-v0.0.60
           path: |
             Ntream.nro
             checksums.sha256

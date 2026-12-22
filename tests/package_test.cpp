@@ -71,18 +71,53 @@ std::vector<unsigned char> makeNczStub() {
     put64(out, 0x4020, 1);
     return out;
 }
-std::vector<unsigned char> makeXci() {
+std::vector<unsigned char> makeHfs0(const std::vector<Entry>& items) {
+    std::string strings;
+    std::vector<std::size_t> nameAt;
+    for (const auto& item : items) {
+        nameAt.push_back(strings.size());
+        strings += item.first;
+        strings.push_back('\0');
+    }
+    const std::size_t entriesBytes = items.size() * 0x40;
+    const std::size_t dataBase = 0x10 + entriesBytes + strings.size();
+    std::uint64_t dataEnd = 0;
+    for (const auto& item : items) dataEnd = std::max(dataEnd, item.second.first + item.second.second);
+    std::vector<unsigned char> out(dataBase + static_cast<std::size_t>(dataEnd), 0);
+    out[0] = 'H'; out[1] = 'F'; out[2] = 'S'; out[3] = '0';
+    put32(out, 4, static_cast<std::uint32_t>(items.size()));
+    put32(out, 8, static_cast<std::uint32_t>(strings.size()));
+    for (std::size_t i = 0; i < items.size(); ++i) {
+        const auto at = 0x10 + i * 0x40;
+        put64(out, at, items[i].second.first);
+        put64(out, at + 8, items[i].second.second);
+        put32(out, at + 16, static_cast<std::uint32_t>(nameAt[i]));
+    }
+    std::copy(strings.begin(), strings.end(), out.begin() + static_cast<std::ptrdiff_t>(0x10 + entriesBytes));
+    return out;
+}
+std::vector<unsigned char> makeHfs0WithPayload(const std::string& name,
+                                               const std::vector<unsigned char>& payload) {
+    auto out = makeHfs0({{name, {0, payload.size()}}});
+    std::copy(payload.begin(), payload.end(), out.begin() + static_cast<std::ptrdiff_t>(out.size() - payload.size()));
+    return out;
+}
+std::vector<unsigned char> makeXciWithSecure(const std::vector<unsigned char>& secure) {
     constexpr std::size_t root = 0x400;
     const std::string partition("secure\0", 7);
     const std::size_t rootHeader = 0x10 + 0x40 + partition.size();
-    std::vector<unsigned char> out(root + rootHeader + 64, 0);
+    std::vector<unsigned char> out(root + rootHeader + secure.size(), 0);
     out[0x100] = 'H'; out[0x101] = 'E'; out[0x102] = 'A'; out[0x103] = 'D';
     put64(out, 0x130, root); put64(out, 0x138, rootHeader);
     out[root] = 'H'; out[root + 1] = 'F'; out[root + 2] = 'S'; out[root + 3] = '0';
     put32(out, root + 4, 1); put32(out, root + 8, static_cast<std::uint32_t>(partition.size()));
-    put64(out, root + 0x10, 0); put64(out, root + 0x18, 64); put32(out, root + 0x20, 0);
+    put64(out, root + 0x10, 0); put64(out, root + 0x18, secure.size()); put32(out, root + 0x20, 0);
     std::copy(partition.begin(), partition.end(), out.begin() + static_cast<std::ptrdiff_t>(root + 0x50));
+    std::copy(secure.begin(), secure.end(), out.begin() + static_cast<std::ptrdiff_t>(root + rootHeader));
     return out;
+}
+std::vector<unsigned char> makeXci() {
+    return makeXciWithSecure(makeHfs0({{"content.nca", {0, 32}}}));
 }
 }
 int main() {
@@ -100,9 +135,15 @@ int main() {
     const auto badXciPath = base / "bad.xci";
     const auto nszPath = base / "synthetic.nsz";
     const auto badNszPath = base / "bad.nsz";
+    const auto xczPath = base / "synthetic.xcz";
+    const auto badXczPath = base / "bad.xcz";
     const auto nsp = makeNsp();
     const auto xci = makeXci();
     const auto nsz = makePfs0WithPayload("00112233445566778899aabbccddeeff.ncz", makeNczStub());
+    const auto xcz = makeXciWithSecure(makeHfs0WithPayload("00112233445566778899aabbccddeeff.ncz",
+                                                           makeNczStub()));
+    const auto badXcz = makeXciWithSecure(makeHfs0WithPayload("00112233445566778899aabbccddeeff.ncz",
+                                                              std::vector<unsigned char>(0x4058, 0)));
     auto badNsz = makePfs0WithPayload("00112233445566778899aabbccddeeff.ncz",
                                       std::vector<unsigned char>(0x4058, 0));
     auto badNsp = nsp;
@@ -122,12 +163,15 @@ int main() {
     auto empty = std::vector<unsigned char>{};
     check(save(nspPath, nsp) && save(xciPath, xci) && save(badNspPath, badNsp) &&
           save(badXciPath, badXci) && save(nszPath, nsz) && save(badNszPath, badNsz) &&
+          save(xczPath, xcz) && save(badXczPath, badXcz) &&
           save(base / "no-nca.nsp", noNca) && save(base / "overlap.nsp", overlap) &&
           save(base / "duplicate.nsp", duplicate) && save(base / "no-secure.xci", noSecure) &&
           save(base / "unknown.xci", unknownPartition) && save(base / "truncated.xci", truncated) &&
           save(base / "empty.xci", empty), "write synthetic package fixtures");
     check(ntream::isGamePackageName("game.NSP") && ntream::isGamePackageName("game.xci") &&
-          ntream::isGamePackageName("game.nsz") && !ntream::isGamePackageName("game.nro"), "format eligibility");
+          ntream::isGamePackageName("game.nsz") && ntream::isGamePackageName("game.XCZ") &&
+          ntream::gamePackageFormat("game.xcz") == ntream::GamePackageFormat::Xcz &&
+          !ntream::isGamePackageName("game.nro"), "format eligibility");
     const auto nspResult = ntream::inspectGamePackage(nspPath.string());
     check(nspResult.valid && nspResult.format == ntream::GamePackageFormat::Nsp && nspResult.entries == 1,
           "valid synthetic NSP PFS0 table");
@@ -148,6 +192,11 @@ int main() {
           "valid synthetic NSZ PFS0 with NCZ entry");
     check(!ntream::inspectGamePackage(badNszPath.string()).valid,
           "reject NSZ with invalid NCZ header");
+    const auto xczResult = ntream::inspectGamePackage(xczPath.string());
+    check(xczResult.valid && xczResult.format == ntream::GamePackageFormat::Xcz && xczResult.entries == 1,
+          "valid synthetic XCZ secure HFS0 with NCZ entry");
+    check(!ntream::inspectGamePackage(badXczPath.string()).valid,
+          "reject XCZ with invalid NCZ header");
     check(!ntream::inspectGamePackage((base / "missing.nsp").string()).valid, "report missing package file");
     std::filesystem::remove_all(base);
     return failures ? 1 : 0;

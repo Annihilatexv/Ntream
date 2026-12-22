@@ -10,7 +10,7 @@
 #include <vector>
 
 namespace ntream {
-enum class GamePackageFormat { Unsupported, Nsp, Nsz, Xci };
+enum class GamePackageFormat { Unsupported, Nsp, Nsz, Xci, Xcz };
 struct GamePackageInspection {
     GamePackageFormat format = GamePackageFormat::Unsupported;
     bool valid = false;
@@ -35,6 +35,7 @@ inline GamePackageFormat gamePackageFormat(const std::string& path) {
     if (name.size() > 4 && name.compare(name.size() - 4, 4, ".nsp") == 0) return GamePackageFormat::Nsp;
     if (name.size() > 4 && name.compare(name.size() - 4, 4, ".nsz") == 0) return GamePackageFormat::Nsz;
     if (name.size() > 4 && name.compare(name.size() - 4, 4, ".xci") == 0) return GamePackageFormat::Xci;
+    if (name.size() > 4 && name.compare(name.size() - 4, 4, ".xcz") == 0) return GamePackageFormat::Xcz;
     return GamePackageFormat::Unsupported;
 }
 inline bool isGamePackageName(const std::string& path) {
@@ -77,7 +78,7 @@ inline GamePackageInspection inspectGamePackage(const std::string& path) {
     GamePackageInspection result;
     result.format = gamePackageFormat(path);
     if (result.format == GamePackageFormat::Unsupported) {
-        result.summary = "仅检查 NSP、NSZ 与 XCI 容器；NRO 和其他格式不在范围内";
+        result.summary = "仅检查 NSP、NSZ、XCI 与 XCZ 容器；NRO 和其他格式不在范围内";
         return result;
     }
     std::ifstream file(path, std::ios::binary);
@@ -157,37 +158,44 @@ inline GamePackageInspection inspectGamePackage(const std::string& path) {
         return result;
     }
 
-    // XCI CardHeader: HEAD at 0x100; root HFS0 offset and header size at 0x130/0x138.
+    // XCI/XCZ CardHeader: HEAD at 0x100; root HFS0 offset and header size at 0x130/0x138.
+    const bool isXcz = result.format == GamePackageFormat::Xcz;
+    const std::string kind = isXcz ? "XCZ" : "XCI";
+    const auto fail = [&](const std::string& reason) {
+        result.summary = kind + " 预检失败：" + reason;
+        return result;
+    };
     std::array<unsigned char, 0x40> header{};
     if (result.bytes < 0x140 || !packageRead(file, 0x100, header.data(), header.size()) ||
         header[0] != 'H' || header[1] != 'E' || header[2] != 'A' || header[3] != 'D') {
-        result.summary = "XCI 预检失败：缺少有效 HEAD 卡头"; return result;
+        return fail("缺少有效 HEAD 卡头");
     }
     const auto rootOffset = packageLe64(header.data() + 0x30);
     const auto rootHeaderSize = packageLe64(header.data() + 0x38);
     if (rootOffset < 0x200 || rootOffset > result.bytes || result.bytes - rootOffset < 0x10 || rootHeaderSize < 0x10 ||
         rootHeaderSize > result.bytes - rootOffset) {
-        result.summary = "XCI 预检失败：根分区范围越过文件边界"; return result;
+        return fail("根分区范围越过文件边界");
     }
     std::array<unsigned char, 0x10> root{};
     if (!packageRead(file, rootOffset, root.data(), root.size()) ||
         root[0] != 'H' || root[1] != 'F' || root[2] != 'S' || root[3] != '0') {
-        result.summary = "XCI 预检失败：根分区缺少 HFS0 容器头"; return result;
+        return fail("根分区缺少 HFS0 容器头");
     }
     const auto count = packageLe32(root.data() + 4);
     const auto stringBytes = packageLe32(root.data() + 8);
     if (count == 0 || count > 4 || stringBytes == 0 || stringBytes > 4096) {
-        result.summary = "XCI 预检失败：根分区表数量或字符串区无效"; return result;
+        return fail("根分区表数量或字符串区无效");
     }
     const std::uint64_t entriesBytes = std::uint64_t(count) * 0x40;
     const std::uint64_t minimumHeader = 0x10 + entriesBytes + stringBytes;
-    if (minimumHeader > rootHeaderSize) { result.summary = "XCI 预检失败：根分区表超出声明的头部范围"; return result; }
+    if (minimumHeader > rootHeaderSize) return fail("根分区表超出声明的头部范围");
     std::vector<unsigned char> strings(stringBytes), entries(static_cast<std::size_t>(entriesBytes));
     if (!packageRead(file, rootOffset + 0x10, entries.data(), entries.size()) ||
         !packageRead(file, rootOffset + 0x10 + entriesBytes, strings.data(), strings.size())) {
-        result.summary = "XCI 预检失败：根分区表读取失败"; return result;
+        return fail("根分区表读取失败");
     }
     bool hasSecure = false;
+    std::uint64_t secureOffset = 0, secureSize = 0;
     std::vector<std::string> names;
     std::vector<std::pair<std::uint64_t, std::uint64_t>> ranges;
     names.reserve(count);
@@ -200,33 +208,100 @@ inline GamePackageInspection inspectGamePackage(const std::string& path) {
         const auto nameOffset = packageLe32(entry + 16);
         if (nameOffset >= strings.size() || dataBase > result.bytes || offset > result.bytes - dataBase ||
             size > result.bytes - dataBase - offset) {
-            result.summary = "XCI 预检失败：分区条目越过文件边界"; return result;
+            return fail("分区条目越过文件边界");
         }
         auto terminator = nameOffset;
         while (terminator < strings.size() && strings[terminator] != 0) ++terminator;
-        if (terminator == strings.size()) { result.summary = "XCI 预检失败：分区名称未结束"; return result; }
+        if (terminator == strings.size()) return fail("分区名称未结束");
         const std::string partition(reinterpret_cast<const char*>(strings.data() + nameOffset), terminator - nameOffset);
         if (!packageValidName(partition) || std::find(names.begin(), names.end(), partition) != names.end()) {
-            result.summary = "XCI 预检失败：分区名称无效或重复"; return result;
+            return fail("分区名称无效或重复");
         }
         names.push_back(partition);
         const auto lowered = packageLower(partition);
         if (lowered != "secure" && lowered != "normal" && lowered != "update" && lowered != "logo") {
-            result.summary = "XCI 预检失败：发现未知根分区"; return result;
+            return fail("发现未知根分区");
         }
-        if (lowered == "secure") hasSecure = true;
+        if (lowered == "secure") {
+            hasSecure = true;
+            secureOffset = dataBase + offset;
+            secureSize = size;
+        }
         if (size) ranges.emplace_back(offset, offset + size);
     }
     std::sort(ranges.begin(), ranges.end());
     for (std::size_t i = 1; i < ranges.size(); ++i) {
-        if (ranges[i].first < ranges[i-1].second) {
-            result.summary = "XCI 预检失败：根分区数据区间重叠"; return result;
+        if (ranges[i].first < ranges[i-1].second) return fail("根分区数据区间重叠");
+    }
+    if (!hasSecure || secureSize < 0x10) return fail("未找到 secure 游戏分区");
+
+    // Secure partition HFS0: file table and NCZ validation.
+    std::array<unsigned char, 0x10> secure{};
+    if (!packageRead(file, secureOffset, secure.data(), secure.size()) ||
+        secure[0] != 'H' || secure[1] != 'F' || secure[2] != 'S' || secure[3] != '0') {
+        return fail("secure 分区缺少 HFS0 容器头");
+    }
+    const auto secureCount = packageLe32(secure.data() + 4);
+    const auto secureStringBytes = packageLe32(secure.data() + 8);
+    if (secureCount == 0 || secureCount > 8192 || secureStringBytes == 0 ||
+        secureStringBytes > 8u * 1024u * 1024u) {
+        return fail("secure 分区表数量或字符串区无效");
+    }
+    const std::uint64_t secureEntriesBytes = std::uint64_t(secureCount) * 0x40;
+    const std::uint64_t secureHeader = 0x10 + secureEntriesBytes + secureStringBytes;
+    if (secureHeader > secureSize) return fail("secure 分区表超出分区边界");
+    std::vector<unsigned char> secureStrings(secureStringBytes), secureEntries(static_cast<std::size_t>(secureEntriesBytes));
+    if (!packageRead(file, secureOffset + 0x10, secureEntries.data(), secureEntries.size()) ||
+        !packageRead(file, secureOffset + 0x10 + secureEntriesBytes, secureStrings.data(), secureStrings.size())) {
+        return fail("secure 分区表读取失败");
+    }
+    const auto secureDataBase = secureOffset + secureHeader;
+    bool hasContent = false;
+    std::uint32_t compressedCount = 0;
+    names.clear();
+    ranges.clear();
+    names.reserve(secureCount);
+    ranges.reserve(secureCount);
+    for (std::uint32_t i = 0; i < secureCount; ++i) {
+        const auto* entry = secureEntries.data() + std::size_t(i) * 0x40;
+        const auto offset = packageLe64(entry);
+        const auto size = packageLe64(entry + 8);
+        const auto nameOffset = packageLe32(entry + 16);
+        if (nameOffset >= secureStrings.size() || offset > secureSize - secureHeader ||
+            size > secureSize - secureHeader - offset) {
+            return fail("secure 文件条目越过分区边界");
+        }
+        auto terminator = nameOffset;
+        while (terminator < secureStrings.size() && secureStrings[terminator] != 0) ++terminator;
+        if (terminator == secureStrings.size()) return fail("secure 文件名未结束");
+        const std::string entryName(reinterpret_cast<const char*>(secureStrings.data() + nameOffset),
+                                    terminator - nameOffset);
+        if (!packageValidName(entryName) || std::find(names.begin(), names.end(), entryName) != names.end()) {
+            return fail("secure 文件名无效或重复");
+        }
+        names.push_back(entryName);
+        if (size) ranges.emplace_back(offset, offset + size);
+        const auto lowered = packageLower(entryName);
+        if (lowered.size() >= 4 && lowered.compare(lowered.size() - 4, 4, ".nca") == 0) hasContent = true;
+        if (lowered.size() >= 4 && lowered.compare(lowered.size() - 4, 4, ".ncz") == 0) {
+            hasContent = true;
+            if (!packageValidateNcz(file, secureDataBase + offset, size)) {
+                return fail("NCZ 压缩条目结构无效");
+            }
+            ++compressedCount;
         }
     }
-    if (!hasSecure) { result.summary = "XCI 预检失败：未找到 secure 游戏分区"; return result; }
-    result.entries = count;
+    std::sort(ranges.begin(), ranges.end());
+    for (std::size_t i = 1; i < ranges.size(); ++i) {
+        if (ranges[i].first < ranges[i-1].second) return fail("secure 文件数据区间重叠");
+    }
+    if (!hasContent) return fail("secure 分区未找到 NCA 或 NCZ 内容条目");
+    result.entries = secureCount;
     result.valid = true;
-    result.summary = "XCI 的 HEAD 卡头和根 HFS0 分区表有效（" + std::to_string(count) + " 项）；不校验签名，本应用不安装 XCI";
+    result.summary = kind + " 的 HEAD 卡头、根 HFS0 分区表与 secure 文件表有效（" +
+        std::to_string(secureCount) + " 项" +
+        (compressedCount ? "，" + std::to_string(compressedCount) + " 项 NCZ 压缩" : "") +
+        "）；不校验签名，" + std::string(compressedCount ? "安装时校验并解压内容" : "安装时校验内容");
     return result;
 }
 }

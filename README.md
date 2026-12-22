@@ -2,7 +2,7 @@
 
 面向 Nintendo Switch 1 的纯本地聚合搜索、夸克网盘与下载客户端。
 
-**开发状态：v0.0.59 支持 NSP 与 NSZ（NCZ 解压 + AES-CTR 重加密）应用内安装，完成补丁 CNMT 解析修复后的格式扩展。**
+**开发状态：v0.0.60 支持 NSP、NSZ 与 XCZ（NCZ 解压 + AES-CTR 重加密）应用内安装。**
 
 其他 Agent 接手请先阅读 [开发交接与当前进度](docs/HANDOFF.md)。
 
@@ -180,3 +180,9 @@ NSP/XCI：新增只读容器结构预检，在下载管理任务菜单选择「�
 - Switch 端使用 libnx 硬件加速 AES-CTR，主机测试使用独立软件 AES-128（附 FIPS-197 向量校验）；Actions 构建时交叉编译并校验 zstd 1.5.6（SHA-256 `8c29e06cf42aacc1eafc4077ae2ec6c6fcb96a626157e0593d5e82a34fd403c1`），主机测试使用系统 libzstd-dev。
 - 结构预检识别 NSZ 与 NCZ 头（`NCZSECTN`、`NCZBLOCK` 数量/分块表边界）；下载管理提示与预检弹层同步显示 NSZ。新增合成 NCZ 固体/分块/头部内首区段重加密、大小不符、截断流及 NSZ 容器测试。
 - 真机安装 NSZ/NSP 仍需用户验收；日志继续写入 `SD:/switch/Ntream/install.log`（`write ncz` 记录压缩大小、解压大小、区段数与模式）。
+
+## v0.0.60 XCZ 安装
+
+- XCZ 扩展名纳入下载、网盘「下载并安装」、任务菜单「安装游戏」与结构预检。XCZ 与 XCI 同为 HEAD 卡头 + 根 HFS0 分区表 + secure HFS0 文件表的容器，差异在于 secure 分区可包含 `.ncz` 压缩 NCA（也可与 `.nca` 混合）；安装器沿用 XCI 容器解析，并按 CNMT 内容 ID 优先匹配未压缩 `.nca`，否则通过 `ncz_reader.hpp` 解压 `.ncz`（含 `.cnmt.ncz`）并 AES-CTR 重加密写入内容占位。
+- 预检现在同时校验 secure 分区的 HFS0 文件表（条目边界、名称、重复与区间重叠），要求至少一个 `.nca` 或 `.ncz` 内容条目；XCZ/含 NCZ 的 XCI 逐项校验 `NCZSECTN`/`NCZBLOCK` 边界。修复此前 XCI 预检摘要仍写「本应用不安装 XCI」的过时文案。
+- 主机测试新增合成 XCZ 有效/无效 NCZ 夹具与 XCZ 安装条目解析用例。NSP 分片（超过 4 GiB 的拆分容器）仍未实现。

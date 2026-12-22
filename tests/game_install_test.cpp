@@ -338,6 +338,27 @@ int main() {
     assert(parsedNsz.entries[0].name == "00112233445566778899aabbccddeeff.cnmt.nca");
     std::remove(nszPath);
 
+    // XCZ 容器与 XCI 相同，secure 分区中的 .ncz/.nca 条目按同一 HFS0 表读取。
+    const char* xczPath = "xcz-install-test.xcz";
+    write(xczPath, makeXci({{"00112233445566778899aabbccddeeff.cnmt.ncz", std::string(0x100, 'a')},
+                            {"000102030405060708090a0b0c0d0e0f.ncz", std::string(0x200, 'b')},
+                            {"1112131415161718191a1b1c1d1e1f20.nca", std::string(0x300, 'c')},
+                            {"title.tik", std::string(0x40, 'd')}}, 0x200));
+    const auto parsedXcz = readGamePackageEntries(xczPath);
+    if (!parsedXcz.valid) std::fprintf(stderr, "XCZ parse error: %s\n", parsedXcz.error.c_str());
+    assert(parsedXcz.valid);
+    assert(parsedXcz.entries.size() == 4);
+    assert(parsedXcz.entries[0].name == "00112233445566778899aabbccddeeff.cnmt.ncz");
+    assert(parsedXcz.entries[1].name == "000102030405060708090a0b0c0d0e0f.ncz");
+    assert(parsedXcz.entries[2].name == "1112131415161718191a1b1c1d1e1f20.nca");
+    assert(parsedXcz.entries[0].size == 0x100);
+    assert(parsedXcz.entries[1].size == 0x200);
+    assert(parsedXcz.entries[2].size == 0x300);
+    std::array<std::uint8_t, 16> xczId{};
+    assert(installNcaIdFromName(parsedXcz.entries[0].name, xczId));
+    assert(xczId[0] == 0x00 && xczId[1] == 0x11 && xczId[15] == 0xff);
+    std::remove(xczPath);
+
     // NCZ 固体压缩：明文区段 + AES-CTR 加密区段，分段读取并校验重建出的 NCA。
     const auto keyB = fill16(0x10);
     const auto counterB = fill16(0x80);

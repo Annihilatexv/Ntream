@@ -308,3 +308,9 @@ NCZ 格式对照 nsz 1.5.x 实现与公开格式说明：首 `0x4000` 字节为�
 Switch 端 AES-CTR 调用 libnx `aes128CtrContextCreate`/`aes128CtrCrypt`（硬件加速），主机单测使用新 `app/source/aes128.hpp` 软件实现并通过 FIPS-197 已知向量；zstd 在 Actions 构建步骤从官方 v1.5.6 校验 SHA-256 后交叉编译静态库（`-lzstd`，`ZSTD_MULTITHREAD=0`），主机测试安装 `libzstd-dev`。`package_inspect.hpp` 新增 `Nsz` 格式枚举与 NCZ 头/分块表边界预检；`download_ui.hpp` 文案更新为 NSP/NSZ/XCI。版本号同步 0.0.59。
 
 本地主机测试（g++ 16 链接本地 libzstd 1.5.7）`game_install_test`（含合成 NSZ、NCZ 固体、分块、头部内首区段、大小不符、截断流与 AES 向量）与 `package_test` 均通过。首次 Actions #93 在 Switch 链接阶段失败：zstd 静态库未以 PIC 编译，PIE 可执行文件报 `read-only segment has dynamic relocations`；补 `-fPIC` 后 [Actions #94](https://github.com/Annihilatexv/Ntream/actions/runs/51114582917)（提交 `0f65d0a250`）host-tests 与 build 均 success，产物 Ntream-v0.0.59（artifact ID 17570447490，ZIP 1,956,924 字节），NRO 3,835,028 字节，SHA-256 `7987692706e9685aa2e96b778c43f916b02987977a117dc428cd81e254c7c60d`。NRO 已通过 FTP 上传并回读核对，旧版备份为 `Ntream-before-v0.0.59.nro`，已替换为 `SD:/switch/Ntream/Ntream.nro`。真机 NSP/NSZ 安装验证与安装日志待用户验收；未实现 XCZ 与 NSP 分片。
+
+## v0.0.60 XCZ 安装
+
+XCZ 与 XCI 使用相同的 HEAD 卡头、根 HFS0 与 secure HFS0 容器，区别是 secure 分区条目可为 `.ncz`（也可与 `.nca` 混合）。`package_inspect.hpp` 新增 `Xcz` 格式枚举与 `.xcz` 识别，并补全 XCI/XCZ 预检：校验 secure HFS0 文件表边界、名称唯一性、区间重叠与 `.nca`/`.ncz` 内容存在性，对 `.ncz` 逐项执行 `NCZSECTN`/`NCZBLOCK` 结构校验；停止显示过时的「本应用不安装 XCI」摘要。`game_install.hpp` 将 `.xcz` 纳入 XCI 容器读取路径，安装时复用现有 CNMT 内容 ID 匹配逻辑：优先未压缩 `.nca`，否则对 `.ncz` 调用 `ncz_reader.hpp` 解压与重加密（压缩 CNMT 同样支持）。UI 提示与预检弹层更新为 NSP/NSZ/XCI/XCZ，格式映射新增 XCZ。版本号同步 0.0.60。
+
+主机合成测试覆盖 XCZ 有效/无效 NCZ 预检以及 XCZ secure 分区 `.cnmt.ncz`/`.ncz`/`.nca` 混合条目解析；Actions 构建与真机验证结果待本次提交运行后补充。仍未实现 NSP 分片。

@@ -1,4 +1,4 @@
-"""Build and run offline NSP/NSZ/XCI installer parsing tests."""
+"""Build and run offline NSP/NSZ/XCI/XCZ installer parsing tests."""
 from pathlib import Path
 import subprocess
 import tempfile

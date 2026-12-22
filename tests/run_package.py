@@ -1,4 +1,4 @@
-"""Build and run offline NSP/XCI container inspection tests."""
+"""Build and run offline NSP/NSZ/XCI/XCZ container inspection tests."""
 from pathlib import Path
 import subprocess
 import tempfile

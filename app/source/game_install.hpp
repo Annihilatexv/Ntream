@@ -159,8 +159,8 @@ inline GamePackageContent readGamePackageEntries(const std::string& path) {
         return n;
     }();
     const bool isNsp = installHasSuffix(lowerName, ".nsp") || installHasSuffix(lowerName, ".nsz");
-    const bool isXci = installHasSuffix(lowerName, ".xci");
-    if (!isNsp && !isXci) { result.error = "仅支持 NSP、NSZ 与 XCI 安装包"; return result; }
+    const bool isXci = installHasSuffix(lowerName, ".xci") || installHasSuffix(lowerName, ".xcz");
+    if (!isNsp && !isXci) { result.error = "仅支持 NSP、NSZ、XCI 与 XCZ 安装包"; return result; }
     std::ifstream file(path, std::ios::binary);
     if (!file) { result.error = "无法打开安装包"; return result; }
     file.seekg(0, std::ios::end);
@@ -221,14 +221,14 @@ inline GamePackageContent readGamePackageEntries(const std::string& path) {
     std::array<unsigned char, 0x40> header{};
     if (fileSize < 0x140 || !installReadAt(file, 0x100, header.data(), header.size()) ||
         std::memcmp(header.data(), "HEAD", 4) != 0) {
-        result.error = "XCI 缺少有效 HEAD 卡头";
+        result.error = "XCI/XCZ 缺少有效 HEAD 卡头";
         return result;
     }
     const auto rootOffset = installLe64(header.data() + 0x30);
     const auto rootHeaderSize = installLe64(header.data() + 0x38);
     if (rootOffset < 0x200 || rootOffset > fileSize || rootHeaderSize < 0x10 ||
         rootHeaderSize > fileSize - rootOffset) {
-        result.error = "XCI 根分区越过文件边界";
+        result.error = "XCI/XCZ 根分区越过文件边界";
         return result;
     }
     std::vector<PackageEntry> rootEntries;
@@ -242,7 +242,7 @@ inline GamePackageContent readGamePackageEntries(const std::string& path) {
         result.valid = true;
         return result;
     }
-    result.error = "XCI 缺少 secure 游戏分区";
+    result.error = "XCI/XCZ 缺少 secure 游戏分区";
     return result;
 }
 
