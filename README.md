@@ -2,7 +2,7 @@
 
 面向 Nintendo Switch 1 的纯本地聚合搜索、夸克网盘与下载客户端。
 
-**开发状态：v0.0.57 修复 CNMT 元数据读取路径与内容记录字段偏移，应用内安装可继续执行。**
+**开发状态：v0.0.58 补丁 CNMT 解析兼容可选尾部数据，修复多 CNMT 安装包（含更新补丁）报“CNMT 元数据无效”的问题。**
 
 其他 Agent 接手请先阅读 [开发交接与当前进度](docs/HANDOFF.md)。
 
@@ -167,3 +167,8 @@ NSP/XCI：新增只读容器结构预检，在下载管理任务菜单选择「�
 
 - 读取 CNMT 时改用带前导 `/` 的绝对路径打开 ContentMeta 文件系统中的 `.cnmt` 文件，修复 `fsFsOpenFile` 返回 `0x2eea02`（ResultInvalidPathFormat）导致安装中断；仍保留裸文件名回退。
 - 修正 `NcmContentInfo` 字段偏移：内容类型在 `0x16`、属性在 `0x15`、`id_offset` 在 `0x17`，大小占 5 字节；构建 InstallContentMeta 与筛选 DeltaFragment 时改用正确偏移。
+
+## v0.0.58 补丁 CNMT 修复
+
+- NSP/XCI 中的补丁 CNMT（`Patch_*.cnmt`，metaType `0x81`）尾部扩展数据可能不在 CNMT 文件内或不完整，此前会把整个 CNMT 判为无效。现在基础头部、扩展头和内容记录仍严格校验，`NcmContentMetaInfo` 仅在有完整数据时读取，补丁扩展数据按扩展头声明长度以零填充预留，不再要求文件尾部完整。
+- 解析失败时在 `install.log` 记录具体原因与 CNMT 头部十六进制，并将原始 CNMT 转储到 `SD:/switch/Ntream/cnmt-failed.bin` 便于继续排查；新增补丁 CNMT 解析单测。

@@ -153,6 +153,24 @@ int main() {
     assert(installMeta[8 + 0x18 * 2 + 0x16] == 1);
     assert(installMeta[8 + 0x18 * 2 + 0x17] == 0);
 
+    // 补丁 CNMT：扩展头声明 extended_data_size，但文件尾部可能不含完整扩展数据，应仍可解析。
+    std::vector<unsigned char> patchCnmt(0x20 + 0x10 + 0x38, 0);
+    put64(patchCnmt, 0, 0x0100ABCDEF000800ULL);
+    put32(patchCnmt, 8, 0x20000);
+    patchCnmt[0xC] = 0x81;
+    patchCnmt[0xE] = 0x10;
+    patchCnmt[0x10] = 1;
+    put64(patchCnmt, 0x20, 0x0100ABCDEF000000ULL);
+    put32(patchCnmt, 0x28, 0x000E0000); // required_system_version，不应被当作扩展数据长度
+    put32(patchCnmt, 0x2C, 0x40);       // extended_data_size
+    CnmtInfo patchInfo;
+    std::string patchReason;
+    assert(parseCnmt(patchCnmt, patchInfo, &patchReason));
+    assert(patchInfo.metaType == 0x81);
+    assert(patchInfo.contentInfos.size() == 1);
+    assert(patchInfo.patchExtendedData.size() == 0x40);
+    assert(installBaseTitleId(patchInfo.titleId, patchInfo.metaType) == 0x0100ABCDEF000000ULL);
+
     std::vector<unsigned char> broken = cnmt;
     broken.resize(0x40);
     CnmtInfo invalid;

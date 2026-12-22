@@ -245,8 +245,13 @@ inline GamePackageContent readGamePackageEntries(const std::string& path) {
     return result;
 }
 
-inline bool parseCnmt(const std::vector<std::uint8_t>& data, CnmtInfo& out) {
-    if (data.size() < 0x20) return false;
+inline bool parseCnmt(const std::vector<std::uint8_t>& data, CnmtInfo& out,
+                      std::string* reason = nullptr) {
+    const auto fail = [&](const char* why) {
+        if (reason) *reason = why;
+        return false;
+    };
+    if (data.size() < 0x20) return fail("CNMT 文件小于 0x20 字节");
     out = CnmtInfo{};
     out.titleId = installLe64(data.data());
     out.version = installLe32(data.data() + 8);
@@ -255,30 +260,40 @@ inline bool parseCnmt(const std::vector<std::uint8_t>& data, CnmtInfo& out) {
     out.contentCount = static_cast<std::uint16_t>(data[0x10] | (std::uint16_t(data[0x11]) << 8));
     out.contentMetaCount = static_cast<std::uint16_t>(data[0x12] | (std::uint16_t(data[0x13]) << 8));
     out.attributes = data[0x14];
-    if (out.extendedHeaderSize > 0x1000 || out.contentCount > 4096 || out.contentMetaCount > 4096) return false;
-    const std::uint64_t contentBytes = std::uint64_t(out.contentCount) * 0x38;
-    const std::uint64_t metaBytes = std::uint64_t(out.contentMetaCount) * 0x10;
-    const std::uint64_t minimum = 0x20ULL + out.extendedHeaderSize + contentBytes + metaBytes;
-    if (minimum > data.size()) return false;
+    if (out.extendedHeaderSize > 0x1000 || out.contentCount > 4096 || out.contentMetaCount > 4096)
+        return fail("CNMT 头部字段超出范围");
     std::size_t at = 0x20;
+    if (at + out.extendedHeaderSize > data.size()) return fail("CNMT 扩展头被截断");
     out.extendedHeader.assign(data.begin() + at, data.begin() + at + out.extendedHeaderSize);
     at += out.extendedHeaderSize;
+    const std::uint64_t contentBytes = std::uint64_t(out.contentCount) * 0x38;
+    const std::uint64_t metaBytes = std::uint64_t(out.contentMetaCount) * 0x10;
+    if (at + contentBytes > data.size()) return fail("CNMT 内容记录被截断");
     for (std::uint16_t i = 0; i < out.contentCount; ++i) {
         std::array<std::uint8_t, 0x18> info{};
         std::memcpy(info.data(), data.data() + at + std::size_t(i) * 0x38 + 0x20, info.size());
         out.contentInfos.push_back(info);
     }
     at += static_cast<std::size_t>(contentBytes);
-    for (std::uint16_t i = 0; i < out.contentMetaCount; ++i) {
-        std::array<std::uint8_t, 0x10> info{};
-        std::memcpy(info.data(), data.data() + at + std::size_t(i) * 0x10, info.size());
-        out.metaInfos.push_back(info);
+    // NcmContentMetaInfo 仅用于系统更新记录，部分补丁 CNMT 可能不包含完整尾部；
+    // 有完整数据才读取，缺失时把计数归零以免 InstallContentMeta 内部不一致。
+    if (out.contentMetaCount && at + metaBytes <= data.size()) {
+        for (std::uint16_t i = 0; i < out.contentMetaCount; ++i) {
+            std::array<std::uint8_t, 0x10> info{};
+            std::memcpy(info.data(), data.data() + at + std::size_t(i) * 0x10, info.size());
+            out.metaInfos.push_back(info);
+        }
+        at += static_cast<std::size_t>(metaBytes);
+    } else {
+        out.contentMetaCount = 0;
     }
-    at += static_cast<std::size_t>(metaBytes);
-    if (out.metaType == 0x81 && out.extendedHeader.size() >= 0xC) {
-        const auto extra = installLe32(out.extendedHeader.data() + 8);
-        if (extra > 4u * 1024u * 1024u || extra > data.size() - at) return false;
-        out.patchExtendedData.assign(data.begin() + at, data.begin() + at + extra);
+    // PatchMetaExtendedHeader: 0x0 ApplicationId(8), 0x8 RequiredSystemVersion(4),
+    // 0xC ExtendedDataSize(4)。补丁扩展数据（历史/增量记录）不属于安装元数据必需内容：
+    // 按扩展头声明的长度预留零填充即可，不要求文件尾部一定包含完整数据（与参考安装器一致）。
+    if (out.metaType == 0x81 && out.extendedHeader.size() >= 0x10) {
+        const auto extra = installLe32(out.extendedHeader.data() + 0xC);
+        if (extra > 4u * 1024u * 1024u) return fail("补丁扩展数据长度异常");
+        out.patchExtendedData.assign(extra, 0);
     }
     out.valid = true;
     return true;
@@ -397,6 +412,22 @@ inline std::string hexId(const std::array<std::uint8_t, 16>& id) {
         text += buffer;
     }
     return text;
+}
+inline std::string hexDump(const std::uint8_t* data, std::size_t size) {
+    std::string text;
+    char buffer[4]{};
+    for (std::size_t i = 0; i < size; ++i) {
+        std::snprintf(buffer, sizeof(buffer), "%02x", data[i]);
+        text += buffer;
+        if ((i & 15) == 15 && i + 1 < size) text += '\n';
+    }
+    return text;
+}
+inline void dumpDebugFile(const char* path, const std::vector<std::uint8_t>& data) {
+    if (FILE* file = std::fopen(path, "wb")) {
+        if (!data.empty()) std::fwrite(data.data(), 1, data.size(), file);
+        std::fclose(file);
+    }
 }
 
 inline Result importTicket(const void* tik, std::size_t tikSize, const void* cert, std::size_t certSize) {
@@ -719,7 +750,20 @@ inline bool installGamePackage(const std::string& path, const std::atomic<bool>&
             break;
         }
         CnmtInfo cnmt;
-        if (!parseCnmt(cnmtData, cnmt) || cnmt.titleId == 0) { error = "CNMT 元数据无效"; ok = false; break; }
+        std::string cnmtReason;
+        if (!parseCnmt(cnmtData, cnmt, &cnmtReason) || cnmt.titleId == 0) {
+            game_install_detail::installLog("  parseCnmt failed: " +
+                (cnmtReason.empty() ? std::string("titleId 为 0") : cnmtReason) +
+                " size=" + std::to_string(cnmtData.size()));
+            if (!cnmtData.empty()) {
+                game_install_detail::installLog("  cnmt head:\n" + game_install_detail::hexDump(
+                    cnmtData.data(), std::min<std::size_t>(0x60, cnmtData.size())));
+                game_install_detail::dumpDebugFile("sdmc:/switch/Ntream/cnmt-failed.bin", cnmtData);
+            }
+            error = "CNMT 元数据无效";
+            ok = false;
+            break;
+        }
         game_install_detail::installLog("  cnmt title=" + game_install_detail::hex64(cnmt.titleId) +
             " version=" + std::to_string(cnmt.version) +
             " type=" + game_install_detail::hex32(cnmt.metaType) +
