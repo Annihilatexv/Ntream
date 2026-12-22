@@ -82,7 +82,7 @@ jobs:
           cd /tmp/zstd-1.5.6/lib
           export DEVKITPRO=/opt/devkitpro
           source "$DEVKITPRO/switchvars.sh"
-          make -j2 libzstd.a CC=aarch64-none-elf-gcc AR=aarch64-none-elf-ar CFLAGS="-O2" ZSTD_MULTITHREAD=0
+          make -j2 libzstd.a CC=aarch64-none-elf-gcc AR=aarch64-none-elf-ar CFLAGS="-O2 -fPIC" ZSTD_MULTITHREAD=0
           install -Dm644 libzstd.a "$DEVKITPRO/portlibs/switch/lib/libzstd.a"
           install -Dm644 zstd.h "$DEVKITPRO/portlibs/switch/include/zstd.h"
           install -Dm644 zstd_errors.h "$DEVKITPRO/portlibs/switch/include/zstd_errors.h"
