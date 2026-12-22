@@ -3,6 +3,7 @@
 #include <array>
 #include <atomic>
 #include <cstdint>
+#include <cstdio>
 #include <cstring>
 #include <fstream>
 #include <limits>
@@ -298,7 +299,7 @@ inline std::vector<std::uint8_t> buildInstallContentMeta(const CnmtInfo& cnmt,
         static_cast<std::uint8_t>(contentCount >> 8),
         static_cast<std::uint8_t>(cnmt.contentMetaCount & 0xFF),
         static_cast<std::uint8_t>(cnmt.contentMetaCount >> 8),
-        cnmt.attributes, 0
+        0, 0 // attributes、storage_id 与参考安装器一致写 0
     };
     out.insert(out.end(), header.begin(), header.end());
     out.insert(out.end(), cnmt.extendedHeader.begin(), cnmt.extendedHeader.end());
@@ -347,6 +348,53 @@ struct ListAppRecordIn {
     std::uint64_t offset;
     std::uint64_t title_id;
 };
+struct DeleteAppRecordIn {
+    std::uint64_t title_id;
+};
+
+inline FILE*& installLogFile() {
+    static FILE* file = nullptr;
+    return file;
+}
+inline void installLogOpen() {
+    auto& file = installLogFile();
+    if (file) { std::fclose(file); file = nullptr; }
+    file = std::fopen("sdmc:/switch/Ntream/install.log", "w");
+}
+inline void installLogClose() {
+    auto& file = installLogFile();
+    if (file) { std::fclose(file); file = nullptr; }
+}
+inline void installLog(const std::string& text) {
+    auto& file = installLogFile();
+    if (!file) return;
+    std::fwrite(text.data(), 1, text.size(), file);
+    std::fputc('\n', file);
+    std::fflush(file);
+}
+struct InstallLogGuard {
+    InstallLogGuard() { installLogOpen(); }
+    ~InstallLogGuard() { installLogClose(); }
+};
+inline std::string hex32(std::uint32_t value) {
+    char buffer[16]{};
+    std::snprintf(buffer, sizeof(buffer), "0x%08x", value);
+    return buffer;
+}
+inline std::string hex64(std::uint64_t value) {
+    char buffer[24]{};
+    std::snprintf(buffer, sizeof(buffer), "0x%016llx", static_cast<unsigned long long>(value));
+    return buffer;
+}
+inline std::string hexId(const std::array<std::uint8_t, 16>& id) {
+    std::string text;
+    char buffer[4]{};
+    for (const auto value : id) {
+        std::snprintf(buffer, sizeof(buffer), "%02x", value);
+        text += buffer;
+    }
+    return text;
+}
 
 inline Result importTicket(const void* tik, std::size_t tikSize, const void* cert, std::size_t certSize) {
     Service es{};
@@ -358,6 +406,10 @@ inline Result importTicket(const void* tik, std::size_t tikSize, const void* cer
         .buffers = { { tik, tikSize }, { cert, certSize } });
     serviceClose(&es);
     return rc;
+}
+inline Result deleteApplicationRecord(Service* appMan, std::uint64_t titleId) {
+    const DeleteAppRecordIn in{titleId};
+    return serviceDispatchIn(appMan, 27, in);
 }
 inline Result pushApplicationRecord(Service* appMan, std::uint64_t titleId,
                                     const ContentStorageRecord* records, std::size_t count) {
@@ -381,34 +433,62 @@ inline bool readCnmtFromStorage(NcmContentStorage* cs, const std::array<std::uin
                                 std::vector<std::uint8_t>& cnmtData, Result& rc) {
     char path[FS_MAX_PATH]{};
     rc = ncmContentStorageGetPath(cs, path, sizeof(path), reinterpret_cast<const NcmContentId*>(cnmtId.data()));
-    if (R_FAILED(rc)) return false;
+    if (R_FAILED(rc)) { installLog("  GetPath failed: " + hex32(rc)); return false; }
+    installLog(std::string("  content path: ") + path);
     FsFileSystem fs{};
-    rc = fsOpenFileSystemWithId(&fs, 0, FsFileSystemType_ContentMeta, path, 0);
-    if (R_FAILED(rc)) return false;
+    rc = fsOpenFileSystemWithId(&fs, 0, FsFileSystemType_ContentMeta, path, FsContentAttributes_None);
+    if (R_FAILED(rc)) { installLog("  fsOpenFileSystemWithId failed: " + hex32(rc)); return false; }
     FsDir dir{};
     rc = fsFsOpenDirectory(&fs, "/", FsDirOpenMode_ReadFiles, &dir);
-    if (R_FAILED(rc)) { fsFsClose(&fs); return false; }
+    if (R_FAILED(rc)) {
+        installLog("  fsFsOpenDirectory failed: " + hex32(rc));
+        fsFsClose(&fs);
+        return false;
+    }
     std::array<FsDirectoryEntry, 32> entries{};
     s64 total = 0;
     rc = fsDirRead(&dir, &total, entries.size(), entries.data());
-    if (R_FAILED(rc) || total <= 0) { fsDirClose(&dir); fsFsClose(&fs); return false; }
-    std::string cnmtName;
-    for (std::size_t i = 0; i < std::min<s64>(total, static_cast<s64>(entries.size())); ++i) {
-        if (installHasSuffix(entries[i].name, ".cnmt")) { cnmtName = entries[i].name; break; }
+    if (R_FAILED(rc) || total <= 0) {
+        installLog("  fsDirRead failed: " + hex32(rc) + " total=" + std::to_string(static_cast<long long>(total)));
+        fsDirClose(&dir);
+        fsFsClose(&fs);
+        return false;
     }
-    if (cnmtName.empty()) { fsDirClose(&dir); fsFsClose(&fs); return false; }
+    std::string cnmtName;
+    const auto count = std::min<s64>(total, static_cast<s64>(entries.size()));
+    for (s64 i = 0; i < count; ++i) {
+        installLog(std::string("  cnmt dir entry: ") + entries[static_cast<std::size_t>(i)].name);
+        if (cnmtName.empty() && installHasSuffix(entries[static_cast<std::size_t>(i)].name, ".cnmt"))
+            cnmtName = entries[static_cast<std::size_t>(i)].name;
+    }
+    if (cnmtName.empty()) {
+        installLog("  no .cnmt file in content meta fs");
+        fsDirClose(&dir);
+        fsFsClose(&fs);
+        return false;
+    }
     FsFile file{};
     rc = fsFsOpenFile(&fs, cnmtName.c_str(), FsOpenMode_Read, &file);
-    if (R_FAILED(rc)) { fsDirClose(&dir); fsFsClose(&fs); return false; }
+    if (R_FAILED(rc)) {
+        installLog("  fsFsOpenFile failed: " + hex32(rc));
+        fsDirClose(&dir);
+        fsFsClose(&fs);
+        return false;
+    }
     s64 size = 0;
     rc = fsFileGetSize(&file, &size);
     if (R_FAILED(rc) || size <= 0 || size > 1024 * 1024) {
-        fsFileClose(&file); fsDirClose(&dir); fsFsClose(&fs); return false;
+        installLog("  fsFileGetSize failed: " + hex32(rc) + " size=" + std::to_string(static_cast<long long>(size)));
+        fsFileClose(&file);
+        fsDirClose(&dir);
+        fsFsClose(&fs);
+        return false;
     }
     cnmtData.resize(static_cast<std::size_t>(size));
     u64 bytesRead = 0;
     rc = fsFileRead(&file, 0, cnmtData.data(), cnmtData.size(), FsReadOption_None, &bytesRead);
     const bool ok = R_SUCCEEDED(rc) && bytesRead == static_cast<u64>(size);
+    if (!ok) installLog("  fsFileRead failed: " + hex32(rc) + " bytes=" + std::to_string(bytesRead));
     fsFileClose(&file);
     fsDirClose(&dir);
     fsFsClose(&fs);
@@ -419,33 +499,61 @@ inline bool writeNca(std::ifstream& package, const PackageEntry& entry, NcmConte
                      const std::array<std::uint8_t, 16>& id, const std::atomic<bool>& cancel,
                      GameInstallProgress* progress, Result& rc) {
     const auto* contentId = reinterpret_cast<const NcmContentId*>(id.data());
+    installLog("  write nca: " + entry.name + " size=" + std::to_string(entry.size));
     bool has = false;
     rc = ncmContentStorageHas(cs, &has, contentId);
-    if (R_FAILED(rc)) return false;
+    if (R_FAILED(rc)) {
+        installLog("    Has failed: " + hex32(rc));
+        return false;
+    }
     if (has) {
+        installLog("    already registered, skipped");
         if (progress) progress->done.store(progress->done.load() + entry.size);
         return true;
     }
 
     NcmPlaceHolderId placeholder{};
     rc = ncmContentStorageGeneratePlaceHolderId(cs, &placeholder);
-    if (R_FAILED(rc)) return false;
+    if (R_FAILED(rc)) {
+        installLog("    GeneratePlaceHolderId failed: " + hex32(rc));
+        return false;
+    }
     rc = ncmContentStorageCreatePlaceHolder(cs, contentId, &placeholder, static_cast<s64>(entry.size));
-    if (R_FAILED(rc)) { ncmContentStorageDeletePlaceHolder(cs, &placeholder); return false; }
+    if (R_FAILED(rc)) {
+        installLog("    CreatePlaceHolder failed: " + hex32(rc));
+        ncmContentStorageDeletePlaceHolder(cs, &placeholder);
+        return false;
+    }
     std::vector<unsigned char> buffer(512 * 1024);
     std::uint64_t offset = 0;
     bool ok = true;
     while (offset < entry.size) {
-        if (cancel.load()) { ok = false; break; }
+        if (cancel.load()) {
+            installLog("    cancelled at offset " + std::to_string(offset));
+            ok = false;
+            break;
+        }
         const auto chunk = static_cast<std::size_t>(std::min<std::uint64_t>(buffer.size(), entry.size - offset));
-        if (!installReadAt(package, entry.offset + offset, buffer.data(), chunk)) { ok = false; break; }
+        if (!installReadAt(package, entry.offset + offset, buffer.data(), chunk)) {
+            installLog("    package read failed at offset " + std::to_string(entry.offset + offset));
+            ok = false;
+            break;
+        }
         rc = ncmContentStorageWritePlaceHolder(cs, &placeholder, offset, buffer.data(), chunk);
-        if (R_FAILED(rc)) { ok = false; break; }
+        if (R_FAILED(rc)) {
+            installLog("    WritePlaceHolder failed at offset " + std::to_string(offset) + ": " + hex32(rc));
+            ok = false;
+            break;
+        }
         offset += chunk;
         if (progress) progress->done.store(progress->done.load() + chunk);
     }
-    if (ok) rc = ncmContentStorageRegister(cs, contentId, &placeholder);
+    if (ok) {
+        rc = ncmContentStorageRegister(cs, contentId, &placeholder);
+        if (R_FAILED(rc)) installLog("    Register failed: " + hex32(rc));
+    }
     ncmContentStorageDeletePlaceHolder(cs, &placeholder);
+    if (ok && R_SUCCEEDED(rc)) installLog("    wrote and registered " + std::to_string(entry.size) + " bytes");
     return ok && R_SUCCEEDED(rc);
 }
 } // namespace game_install_detail
@@ -453,8 +561,24 @@ inline bool writeNca(std::ifstream& package, const PackageEntry& entry, NcmConte
 inline bool installGamePackage(const std::string& path, const std::atomic<bool>& cancel,
                                std::string& error, GameInstallProgress* progress = nullptr) {
     error.clear();
+    if (progress) {
+        progress->done.store(0);
+        progress->total.store(0);
+        progress->stage.store(0);
+    }
+    game_install_detail::InstallLogGuard logGuard;
+    game_install_detail::installLog("=== install start ===");
+    game_install_detail::installLog("package: " + path);
     const auto package = readGamePackageEntries(path);
-    if (!package.valid) { error = package.error; return false; }
+    if (!package.valid) {
+        error = package.error;
+        game_install_detail::installLog("package parse failed: " + error);
+        return false;
+    }
+    game_install_detail::installLog("container entries: " + std::to_string(package.entries.size()));
+    for (const auto& entry : package.entries) {
+        game_install_detail::installLog("  entry " + entry.name + " size=" + std::to_string(entry.size));
+    }
     if (cancel.load()) { error = "安装已取消"; return false; }
     std::vector<const PackageEntry*> cnmtNcas;
     for (const auto& entry : package.entries) {
@@ -462,11 +586,16 @@ inline bool installGamePackage(const std::string& path, const std::atomic<bool>&
         for (char& c : lower) if (c >= 'A' && c <= 'Z') c = static_cast<char>(c + 32);
         if (installHasSuffix(lower, ".cnmt.nca")) cnmtNcas.push_back(&entry);
     }
-    if (cnmtNcas.empty()) { error = "安装包中未找到 CNMT 元数据"; return false; }
+    if (cnmtNcas.empty()) {
+        error = "安装包中未找到 CNMT 元数据";
+        game_install_detail::installLog(error);
+        return false;
+    }
+    game_install_detail::installLog("cnmt nca count: " + std::to_string(cnmtNcas.size()));
     std::ifstream file(path, std::ios::binary);
     if (!file) { error = "无法打开安装包"; return false; }
 
-    // 先导入包内票据，使后续挂载与写入加密内容时权利可用。
+    // 导入包内票据；没有票据（XCI）或导入失败不阻止后续安装，仅记录。
     const auto findEntry = [&](const std::string& name) -> const PackageEntry* {
         for (const auto& entry : package.entries) if (entry.name == name) return &entry;
         return nullptr;
@@ -478,44 +607,81 @@ inline bool installGamePackage(const std::string& path, const std::atomic<bool>&
         if (installHasSuffix(lower, ".tik")) tikNames.push_back(entry.name);
         else if (installHasSuffix(lower, ".cert")) certNames.push_back(entry.name);
     }
+    game_install_detail::installLog("tickets: " + std::to_string(tikNames.size()) +
+                                    " certs: " + std::to_string(certNames.size()));
     for (const auto& tikName : tikNames) {
         const auto* tikEntry = findEntry(tikName);
         const auto base = tikName.substr(0, tikName.size() - 4);
         const PackageEntry* certEntry = findEntry(base + ".cert");
         if (!certEntry && tikNames.size() == 1 && certNames.size() == 1) certEntry = findEntry(certNames.front());
-        if (!tikEntry || !tikEntry->size || tikEntry->size > 64 * 1024) {
-            error = "授权票据无效"; return false;
+        if (!tikEntry || !tikEntry->size || tikEntry->size > 64 * 1024 || !certEntry ||
+            !certEntry->size || certEntry->size > 64 * 1024) {
+            game_install_detail::installLog("  ticket skipped (invalid or missing cert): " + tikName);
+            continue;
         }
-        std::vector<unsigned char> tik(static_cast<std::size_t>(tikEntry->size)), cert;
-        if (!installReadAt(file, tikEntry->offset, tik.data(), tik.size())) {
-            error = "读取授权票据失败"; return false;
+        std::vector<unsigned char> tik(static_cast<std::size_t>(tikEntry->size));
+        std::vector<unsigned char> cert(static_cast<std::size_t>(certEntry->size));
+        if (!installReadAt(file, tikEntry->offset, tik.data(), tik.size()) ||
+            !installReadAt(file, certEntry->offset, cert.data(), cert.size())) {
+            game_install_detail::installLog("  ticket read failed: " + tikName);
+            continue;
         }
-        if (certEntry && certEntry->size && certEntry->size <= 64 * 1024) {
-            cert.resize(static_cast<std::size_t>(certEntry->size));
-            if (!installReadAt(file, certEntry->offset, cert.data(), cert.size())) cert.clear();
-        }
-        Result rc = game_install_detail::importTicket(tik.data(), tik.size(),
-                                                      cert.empty() ? nullptr : cert.data(), cert.size());
-        if (R_FAILED(rc)) { error = "导入授权票据失败"; return false; }
+        const Result ticketRc = game_install_detail::importTicket(tik.data(), tik.size(), cert.data(), cert.size());
+        game_install_detail::installLog("  importTicket " + tikName + ": " + game_install_detail::hex32(ticketRc));
     }
 
-    Result rc = ncmInitialize();
-    if (R_FAILED(rc)) { error = "无法初始化内容管理服务"; return false; }
+    bool fsReady = false, ncmReady = false, nsReady = false;
+    bool csOpened = false, dbOpened = false, appManReady = false;
     NcmContentStorage cs{};
     NcmContentMetaDatabase db{};
     Service appMan{};
+    Result rc = 0;
     const NcmStorageId storage = NcmStorageId_SdCard;
-    rc = ncmOpenContentStorage(&cs, storage);
-    if (R_SUCCEEDED(rc)) rc = ncmOpenContentMetaDatabase(&db, storage);
-    if (R_SUCCEEDED(rc)) rc = nsGetApplicationManagerInterface(&appMan);
-    if (R_FAILED(rc)) {
-        if (serviceIsActive(&appMan.s)) serviceClose(&appMan.s);
-        if (serviceIsActive(&db.s)) ncmContentMetaDatabaseClose(&db);
-        if (serviceIsActive(&cs.s)) ncmContentStorageClose(&cs);
-        ncmExit();
-        error = "无法打开 SD 卡内容存储或元数据数据库";
+    const auto cleanup = [&]() {
+        if (appManReady) serviceClose(&appMan);
+        if (dbOpened) ncmContentMetaDatabaseClose(&db);
+        if (csOpened) ncmContentStorageClose(&cs);
+        if (ncmReady) ncmExit();
+        if (nsReady) nsExit();
+        if (fsReady) fsExit();
+    };
+    const auto fail = [&](const std::string& message) {
+        error = message;
+        game_install_detail::installLog("failed: " + error);
+        cleanup();
         return false;
-    }
+    };
+
+    rc = fsInitialize();
+    game_install_detail::installLog("fsInitialize: " + game_install_detail::hex32(rc));
+    if (R_FAILED(rc)) return fail("文件系统服务不可用 " + game_install_detail::hex32(rc));
+    fsReady = true;
+
+    rc = ncmInitialize();
+    game_install_detail::installLog("ncmInitialize: " + game_install_detail::hex32(rc));
+    if (R_FAILED(rc)) return fail("内容管理服务不可用 " + game_install_detail::hex32(rc));
+    ncmReady = true;
+
+    rc = ncmOpenContentStorage(&cs, storage);
+    game_install_detail::installLog("ncmOpenContentStorage: " + game_install_detail::hex32(rc));
+    if (R_FAILED(rc)) return fail("无法打开 SD 卡内容存储 " + game_install_detail::hex32(rc));
+    csOpened = true;
+
+    rc = ncmOpenContentMetaDatabase(&db, storage);
+    game_install_detail::installLog("ncmOpenContentMetaDatabase: " + game_install_detail::hex32(rc));
+    if (R_FAILED(rc)) return fail("无法打开 SD 卡元数据数据库 " + game_install_detail::hex32(rc));
+    dbOpened = true;
+
+    rc = nsInitialize();
+    game_install_detail::installLog("nsInitialize: " + game_install_detail::hex32(rc));
+    if (R_FAILED(rc)) return fail("应用管理服务不可用 " + game_install_detail::hex32(rc));
+    nsReady = true;
+
+    rc = nsGetApplicationManagerInterface(&appMan);
+    game_install_detail::installLog("nsGetApplicationManagerInterface: " + game_install_detail::hex32(rc));
+    if (R_FAILED(rc)) return fail("无法获取应用管理接口 " + game_install_detail::hex32(rc));
+    appManReady = true;
+
     if (progress) {
         std::uint64_t total = 0;
         for (const auto* entry : cnmtNcas) total += entry->size;
@@ -527,45 +693,70 @@ inline bool installGamePackage(const std::string& path, const std::atomic<bool>&
     bool ok = true;
     for (const auto* cnmtEntry : cnmtNcas) {
         if (cancel.load()) { error = "安装已取消"; ok = false; break; }
+        game_install_detail::installLog("-- cnmt: " + cnmtEntry->name + " size=" + std::to_string(cnmtEntry->size));
         std::array<std::uint8_t, 16> cnmtId{};
         if (!installNcaIdFromName(cnmtEntry->name, cnmtId)) { error = "CNMT NCA 文件名无效"; ok = false; break; }
         if (!game_install_detail::writeNca(file, *cnmtEntry, &cs, cnmtId, cancel, progress, rc)) {
-            error = "写入 CNMT 内容失败"; ok = false; break;
+            error = "写入 CNMT 内容失败 " + game_install_detail::hex32(rc);
+            ok = false;
+            break;
         }
         if (progress) progress->stage.store(2);
         std::vector<std::uint8_t> cnmtData;
         if (!game_install_detail::readCnmtFromStorage(&cs, cnmtId, cnmtData, rc)) {
-            error = "读取 CNMT 元数据失败"; ok = false; break;
+            error = "读取 CNMT 元数据失败 " + game_install_detail::hex32(rc);
+            ok = false;
+            break;
         }
         CnmtInfo cnmt;
         if (!parseCnmt(cnmtData, cnmt) || cnmt.titleId == 0) { error = "CNMT 元数据无效"; ok = false; break; }
+        game_install_detail::installLog("  cnmt title=" + game_install_detail::hex64(cnmt.titleId) +
+            " version=" + std::to_string(cnmt.version) +
+            " type=" + game_install_detail::hex32(cnmt.metaType) +
+            " ext=" + std::to_string(cnmt.extendedHeaderSize) +
+            " contents=" + std::to_string(cnmt.contentCount) +
+            " metas=" + std::to_string(cnmt.contentMetaCount) +
+            " attrs=" + std::to_string(cnmt.attributes) +
+            " patchExt=" + std::to_string(cnmt.patchExtendedData.size()));
         const NcmContentMetaKey metaKey{cnmt.titleId, cnmt.version, cnmt.metaType,
                                         NcmContentInstallType_Full, {0, 0}};
         const auto installMeta = buildInstallContentMeta(cnmt, makeCnmtContentInfo(cnmtId, cnmtEntry->size));
+        game_install_detail::installLog("  installMeta bytes=" + std::to_string(installMeta.size()));
         rc = ncmContentMetaDatabaseSet(&db, &metaKey, installMeta.data(), installMeta.size());
-        if (R_FAILED(rc)) { error = "写入内容元数据记录失败"; ok = false; break; }
+        game_install_detail::installLog("  ncmContentMetaDatabaseSet: " + game_install_detail::hex32(rc));
+        if (R_FAILED(rc)) { error = "写入内容元数据记录失败 " + game_install_detail::hex32(rc); ok = false; break; }
         rc = ncmContentMetaDatabaseCommit(&db);
-        if (R_FAILED(rc)) { error = "提交内容元数据失败"; ok = false; break; }
+        game_install_detail::installLog("  ncmContentMetaDatabaseCommit: " + game_install_detail::hex32(rc));
+        if (R_FAILED(rc)) { error = "提交内容元数据失败 " + game_install_detail::hex32(rc); ok = false; break; }
 
         const auto baseId = installBaseTitleId(cnmt.titleId, cnmt.metaType);
         s32 count = 0;
         rc = nsCountApplicationContentMeta(baseId, &count);
-        if (R_FAILED(rc) && rc != 0x410) { error = "读取已安装应用记录失败"; ok = false; break; }
+        game_install_detail::installLog("  nsCountApplicationContentMeta: " + game_install_detail::hex32(rc) +
+                                        " count=" + std::to_string(count));
+        if (R_FAILED(rc) && rc != 0x410) { error = "读取已安装应用记录失败 " + game_install_detail::hex32(rc); ok = false; break; }
         std::vector<game_install_detail::ContentStorageRecord> records;
         if (count > 0 && count <= 256) {
             records.resize(static_cast<std::size_t>(count));
             std::uint32_t read = 0;
             rc = game_install_detail::listApplicationRecordContentMeta(&appMan, baseId, records.data(),
                                                                        records.size() * sizeof(game_install_detail::ContentStorageRecord), &read);
+            game_install_detail::installLog("  listApplicationRecordContentMeta: " + game_install_detail::hex32(rc) +
+                                            " read=" + std::to_string(read));
             if (R_FAILED(rc) || read != static_cast<std::uint32_t>(count)) {
-                error = "读取应用记录列表失败"; ok = false; break;
+                error = "读取应用记录列表失败 " + game_install_detail::hex32(rc);
+                ok = false;
+                break;
             }
             records.resize(read);
         }
         records.push_back(game_install_detail::ContentStorageRecord{metaKey, static_cast<std::uint8_t>(storage), {}});
-        nsDeleteApplicationRecord(baseId);
+        rc = game_install_detail::deleteApplicationRecord(&appMan, baseId);
+        game_install_detail::installLog("  deleteApplicationRecord: " + game_install_detail::hex32(rc));
         rc = game_install_detail::pushApplicationRecord(&appMan, baseId, records.data(), records.size());
-        if (R_FAILED(rc)) { error = "更新应用记录失败"; ok = false; break; }
+        game_install_detail::installLog("  pushApplicationRecord: " + game_install_detail::hex32(rc) +
+                                        " records=" + std::to_string(records.size()));
+        if (R_FAILED(rc)) { error = "更新应用记录失败 " + game_install_detail::hex32(rc); ok = false; break; }
 
         if (progress) {
             std::uint64_t extra = 0;
@@ -580,28 +771,45 @@ inline bool installGamePackage(const std::string& path, const std::atomic<bool>&
             std::copy(ci.begin(), ci.begin() + 16, id.begin());
             const auto size = installContentSize(ci);
             const PackageEntry* target = nullptr;
+            bool compressed = false;
             for (const auto& entry : package.entries) {
+                std::array<std::uint8_t, 16> entryId{};
+                if (!installNcaIdFromName(entry.name, entryId) || entryId != id) continue;
                 std::string lower = entry.name;
                 for (char& c : lower) if (c >= 'A' && c <= 'Z') c = static_cast<char>(c + 32);
+                if (installHasSuffix(lower, ".ncz")) { compressed = true; continue; }
                 if (entry.size != size) continue;
-                std::array<std::uint8_t, 16> entryId{};
-                if (installNcaIdFromName(entry.name, entryId) && entryId == id) { target = &entry; break; }
+                target = &entry;
+                break;
             }
-            if (!target) { error = "安装包缺少内容文件"; ok = false; break; }
+            if (!target && compressed) {
+                error = "暂不支持 NCZ 压缩内容 " + game_install_detail::hexId(id);
+                game_install_detail::installLog("  compressed ncz content not supported: " + game_install_detail::hexId(id));
+                ok = false;
+                break;
+            }
+            if (!target) {
+                error = "安装包缺少内容文件 " + game_install_detail::hexId(id);
+                game_install_detail::installLog("  missing content: " + game_install_detail::hexId(id) +
+                                                " size=" + std::to_string(size));
+                ok = false;
+                break;
+            }
             if (!game_install_detail::writeNca(file, *target, &cs, id, cancel, progress, rc)) {
-                error = "写入游戏内容失败"; ok = false; break;
+                error = "写入游戏内容失败 " + game_install_detail::hex32(rc);
+                ok = false;
+                break;
             }
         }
         if (!ok) break;
     }
     if (ok) {
-        serviceDispatch(&appMan, 401); // InvalidateAllApplicationControlCache
+        rc = serviceDispatch(&appMan, 401); // InvalidateAllApplicationControlCache
+        game_install_detail::installLog("  InvalidateAllApplicationControlCache: " + game_install_detail::hex32(rc));
         if (progress) { progress->done.store(progress->total.load()); progress->stage.store(3); }
     }
-    serviceClose(&appMan.s);
-    ncmContentMetaDatabaseClose(&db);
-    ncmContentStorageClose(&cs);
-    ncmExit();
+    cleanup();
+    game_install_detail::installLog(std::string("=== install ") + (ok ? "success" : "failed: " + error) + " ===");
     return ok;
 }
 #else

@@ -24,7 +24,7 @@ all: $(TARGET).nro
 
 $(BUILD)/main.o: app/source/main.cpp app/source/download_ui.hpp app/source/download_format.hpp app/source/nro_install.hpp app/source/package_inspect.hpp app/source/game_install.hpp app/source/cloud_ui.hpp core/include/ntream/cloud_auth.hpp third_party/qrcodegen/qrcodegen.hpp core/include/ntream/cloud.hpp core/include/ntream/download.hpp app/source/ui.hpp app/source/cover.hpp app/source/qr.hpp core/include/ntream/share_link.hpp core/include/ntream/http.hpp core/include/ntream/search.hpp
 	mkdir -p $(BUILD)
-	$(CXX) $(CXXFLAGS) -c $< -o $@
+	$(CXX) $(CXXFLAGS) -DNTREAM_SWITCH -c $< -o $@
 
 $(BUILD)/cloud_auth.o: core/source/cloud_auth.cpp core/include/ntream/cloud_auth.hpp third_party/nlohmann/json.hpp
 	mkdir -p $(BUILD)
@@ -79,7 +79,7 @@ $(TARGET).elf: $(BUILD)/cloud_auth.o $(BUILD)/qrcodegen.o $(BUILD)/cloud.o $(BUI
 	$(CXX) $(LDFLAGS) $^ -lcurl -lwebp $(FREETYPE_LIBS) -lz -lm -lnx -o $@
 
 $(TARGET).nacp: Makefile
-	nacptool --create "Ntream" "Ntream contributors" "0.0.55" $@
+	nacptool --create "Ntream" "Ntream contributors" "0.0.56" $@
 
 $(TARGET).nro: $(TARGET).elf $(TARGET).nacp $(wildcard resources/*)
 	elf2nro $(TARGET).elf $@ --nacp=$(TARGET).nacp --romfsdir=resources

@@ -152,6 +152,9 @@ class DownloadCenter {
     std::vector<std::unique_ptr<InstallJob>> installQueue;
     Thread installWorker{};
     bool confirmInstall = false;
+    Clock::time_point lastInstallPaint{};
+    std::string installNotice;
+    bool installNoticeError = false;
     struct InspectionJob {
         std::string path;
         ntream::GamePackageInspection result;
@@ -220,6 +223,7 @@ class DownloadCenter {
         auto job=std::make_unique<InstallJob>();
         job->directory=directory;job->name=name;job->game=game;
         installQueue.push_back(std::move(job));
+        installNotice.clear();
         notice=game?"已加入游戏安装队列":"已加入 NRO 安装队列";
         return true;
     }
@@ -227,15 +231,32 @@ class DownloadCenter {
         bool changed=false;
         if (installing && installing->done.load(std::memory_order_acquire)) {
             threadWaitForExit(&installWorker);threadClose(&installWorker);
-            notice=installing->error.empty() ?
-                (installing->game?"游戏已安装，可在主菜单启动":"NRO 已安装，可从 Homebrew Menu 启动") :
-                installing->error;
+            const bool success=installing->ok;
+            if (success) {
+                installNotice=installing->game ?
+                    ("游戏安装完成："+installing->name+"，可在主菜单启动") :
+                    ("NRO 安装完成："+installing->name);
+                notice=installing->game?"游戏已安装，可在主菜单启动":"NRO 已安装，可从 Homebrew Menu 启动";
+            } else {
+                installNotice="安装失败："+(installing->error.empty()?std::string("未知错误"):installing->error);
+                notice=installing->error;
+            }
+            installNoticeError=!success;
+            lastInstallPaint=Clock::now();
             installing.reset();
             changed=true;
         }
-        if (!installing && !installQueue.empty()) {
+        if (installing) {
+            const auto now=Clock::now();
+            if (now-lastInstallPaint>=std::chrono::milliseconds(150)) {
+                lastInstallPaint=now;
+                changed=true;
+            }
+        } else if (!installQueue.empty()) {
             installing=std::move(installQueue.front());
             installQueue.erase(installQueue.begin());
+            installNotice.clear();
+            lastInstallPaint=Clock::now();
             if (R_SUCCEEDED(threadCreate(&installWorker,installWork,installing.get(),nullptr,128*1024,0x2c,-2))) {
                 if (R_SUCCEEDED(threadStart(&installWorker))) return true;
                 threadClose(&installWorker);
@@ -544,6 +565,7 @@ public:
         cloud.stop();
     }
     void input(u64 buttons,bool touched,int x,int y) {
+        if (!installNotice.empty() && (buttons || touched)) installNotice.clear();
         if (showInspection) {
             if ((buttons&(HidNpadButton_A|HidNpadButton_B)) ||
                 (touched && x>=440 && x<1100 && y>=476 && y<532)) showInspection=false;
@@ -634,6 +656,27 @@ public:
         if ((buttons & HidNpadButton_Down) && taskSelected+1<tasks.size()) ++taskSelected;
         if ((buttons & HidNpadButton_A) && !tasks.empty()) openActionMenu();
     }
+    void drawInstallStrip(SearchUi& ui) {
+        if (!installing) return;
+        const auto accent=RGBA8_MAXALPHA(85,217,179), muted=RGBA8_MAXALPHA(153,168,193),
+            panel=RGBA8_MAXALPHA(25,35,53);
+        const auto& p=installing->progress;
+        const auto done=p.done.load(), total=p.total.load();
+        const auto stage=p.stage.load();
+        const char* stageText=stage==0?"解析安装包":stage==1?"写入游戏内容":
+            stage==2?"提交安装信息":"完成";
+        ui.rect(274,628,970,52,panel);
+        ui.filename(286,634,installing->name,15,muted,946);
+        std::string status=std::string("正在安装 · ")+stageText+"  "+
+            ntream::formatDownloadBytes(done)+(total?" / "+ntream::formatDownloadBytes(total):"");
+        if (total) status+="  "+std::to_string(static_cast<int>(std::min<std::uint64_t>(100,done*100/total)))+"%";
+        ui.text(286,652,status,15,accent,946);
+        ui.rect(286,672,946,4,RGBA8_MAXALPHA(64,76,95));
+        if (total) {
+            const auto percent=static_cast<int>(std::min<std::uint64_t>(100,done*100/total));
+            if (percent) ui.rect(286,672,946*percent/100,4,accent);
+        }
+    }
     void draw(SearchUi& ui) {
         lastPaint=Clock::now();
         const auto white=RGBA8_MAXALPHA(236,241,252), muted=RGBA8_MAXALPHA(153,168,193),
@@ -642,7 +685,7 @@ public:
         ui.begin();
         ui.rect(0,0,246,720,RGBA8_MAXALPHA(20,28,44));
         ui.text(28,26,"Ntream",34,white,210);
-        ui.text(30,72,"v0.0.55 / 文件管理",18,muted,210);
+        ui.text(30,72,"v0.0.56 / 文件管理",18,muted,210);
         const char* labels[]={"游戏源","聚合搜索","我的网盘","下载管理"};
         for (int i=0;i<4;++i) {
             const bool active=i==(cloudPage?2:3);
@@ -650,7 +693,11 @@ public:
             ui.text(36,150+i*66,labels[i],24,active?accent:muted,190);
         }
         ui.text(28,606,"+ 退出",18,muted,210);
-        if(cloudPage){cloud.draw(ui);ui.end();return;}
+        if(cloudPage){
+            cloud.draw(ui);
+            if(installing && !cloud.modalOpen()) drawInstallStrip(ui);
+            ui.end();return;
+        }
         ui.text(280,26,"下载管理",32,white,940);
         ui.text(280,76,"Ntream 下载任务与历史",20,muted,940);
         ui.rect(274,116,970,44,panel);
@@ -686,19 +733,12 @@ public:
         }
         if(tasks.empty())ui.text(300,285,"暂无任务。请从「我的网盘」选择要下载的文件。",23,muted,920);
         if (installing) {
-            const auto& p=installing->progress;
-            const auto done=p.done.load(), total=p.total.load();
-            const auto stage=p.stage.load();
-            const char* stageText=stage==0?"解析安装包":stage==1?"写入游戏内容":
-                stage==2?"提交安装信息":"完成";
-            ui.text(280,642,std::string("正在安装 · ")+stageText+"  "+
-                ntream::formatDownloadBytes(done)+(total?" / "+ntream::formatDownloadBytes(total):""),
-                16,accent,950);
-            if (total) {
-                const auto percent=static_cast<int>(std::min<std::uint64_t>(100,done*100/total));
-                ui.rect(280,668,940,4,RGBA8_MAXALPHA(64,76,95));
-                if (percent) ui.rect(280,668,940*percent/100,4,accent);
-            }
+            drawInstallStrip(ui);
+        } else if (!installNotice.empty()) {
+            const auto color=installNoticeError?RGBA8_MAXALPHA(250,145,123):accent;
+            ui.rect(274,632,970,46,panel);
+            ui.rect(274,632,4,46,color);
+            ui.filename(292,646,installNotice,17,color,936);
         } else {
             ui.text(280,650,historyError ? "下载历史保存失败，请检查 SD 卡" : notice,16,muted,950);
         }
