@@ -3,6 +3,7 @@
 #include <ntream/cloud_auth.hpp>
 #include <ntream/share_link.hpp>
 #include <nlohmann/json.hpp>
+#include <sys/select.h>
 #include <algorithm>
 #include <array>
 #include <chrono>
