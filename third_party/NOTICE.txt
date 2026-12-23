@@ -30,3 +30,8 @@ Quark file-download authorization endpoint and request/response layout reference
 NCZ (NSZ) decompression uses zstd 1.5.6, Copyright (c) Meta Platforms, Inc. and affiliates,
 BSD-3-Clause License (dual-licensed with GPL-2.0; used here under BSD-3-Clause).
 See ZSTD.LICENSE in the build artifact.
+
+Quark share-save endpoint layout (sharepage/token, sharepage/detail, sharepage/save
+and task polling) references jackwener/OpenCLI commit 49907e53dc,
+Copyright 2025 jackwener, Apache-2.0. See OPENCLI.LICENSE.
+Ntream implements its own bounded client, parsers and native UI.

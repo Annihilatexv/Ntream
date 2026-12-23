@@ -2,7 +2,7 @@
 
 面向 Nintendo Switch 1 的纯本地聚合搜索、夸克网盘与下载客户端。
 
-**开发状态：v0.0.60 支持 NSP、NSZ 与 XCZ（NCZ 解压 + AES-CTR 重加密）应用内安装。**
+**开发状态：v0.0.61 新增 Gamer520 详情中的夸克网盘分享链接转存功能。**
 
 其他 Agent 接手请先阅读 [开发交接与当前进度](docs/HANDOFF.md)。
 
@@ -26,6 +26,7 @@ v0.0.13 的已核验构建为 [main #23](https://github.com/Annihilatexv/Ntream/
 
 - [Piz-liu/switch-cloud-quark](https://github.com/Piz-liu/switch-cloud-quark) — 感谢 Piz 开源 Nintendo Switch 夸克网盘客户端，为 Ntream 的夸克目录协议、分页、扫码登录及文件下载授权方案提供参考。参考版本：[992ca33](https://github.com/Piz-liu/switch-cloud-quark/tree/992ca330c2d99729abedbfeef9f672c40e8d14fa)，MIT License，Copyright (c) 2026 Piz。原许可证见 [SWITCH_CLOUD_QUARK.LICENSE](third_party/SWITCH_CLOUD_QUARK.LICENSE)。Ntream 的原生界面、任务调度和安全网络层为独立实现，并非该项目的 fork。
 - 感谢 [quirc](https://github.com/dlbeer/quirc)、[nlohmann/json](https://github.com/nlohmann/json)、[libwebp](https://github.com/webmproject/libwebp)、FreeType 和 devkitPro/libnx 等开源项目；许可证及版权见 [third_party/NOTICE.txt](third_party/NOTICE.txt)。
+- [jackwener/OpenCLI](https://github.com/jackwener/OpenCLI) — 夸克分享转存接口（token/detail/save/task）协议参考，版本 [49907e53dc](https://github.com/jackwener/OpenCLI/tree/49907e53dc)，Apache-2.0，Copyright 2025 jackwener，许可证见 [OPENCLI.LICENSE](third_party/OPENCLI.LICENSE)；Ntream 的客户端、解析器与原生界面为独立实现。
 
 - [Project Nayuki / QR Code generator](https://www.nayuki.io/page/qr-code-generator-library) — 原生登录二维码生成库，MIT License，保留源文件版权及 [许可证](third_party/qrcodegen/LICENSE)。
 
@@ -186,3 +187,10 @@ NSP/XCI：新增只读容器结构预检，在下载管理任务菜单选择「�
 - XCZ 扩展名纳入下载、网盘「下载并安装」、任务菜单「安装游戏」与结构预检。XCZ 与 XCI 同为 HEAD 卡头 + 根 HFS0 分区表 + secure HFS0 文件表的容器，差异在于 secure 分区可包含 `.ncz` 压缩 NCA（也可与 `.nca` 混合）；安装器沿用 XCI 容器解析，并按 CNMT 内容 ID 优先匹配未压缩 `.nca`，否则通过 `ncz_reader.hpp` 解压 `.ncz`（含 `.cnmt.ncz`）并 AES-CTR 重加密写入内容占位。
 - 预检现在同时校验 secure 分区的 HFS0 文件表（条目边界、名称、重复与区间重叠），要求至少一个 `.nca` 或 `.ncz` 内容条目；XCZ/含 NCZ 的 XCI 逐项校验 `NCZSECTN`/`NCZBLOCK` 边界。修复此前 XCI 预检摘要仍写「本应用不安装 XCI」的过时文案。
 - 主机测试新增合成 XCZ 有效/无效 NCZ 夹具与 XCZ 安装条目解析用例。NSP 分片（超过 4 GiB 的拆分容器）仍未实现。
+
+## v0.0.61 Gamer520 夸克分享转存
+
+- Gamer520 游戏详情页识别出的夸克分享链接（含 `?pwd=` 提取码或公开分享）新增「转存」入口：按 X 或点击带 `[X 转存]` 标记的资源行打开转存菜单，选择链接后按 A 确认即可将分享转存到本人夸克网盘根目录；未登录时按 A 跳转「我的网盘」扫码登录。此版仅接入 Gamer520，其他来源暂不提供转存入口。
+- 转存流程为原生 HTTPS 请求：提取 `pwd_id`/提取码 → 换取分享 `stoken` → 读取分享文件列表 → 提交转存任务并轮询任务状态直到完成。保留现有证书校验、禁止重定向、原 Cookie 域隔离与账号会话检查；只向界面显示数字状态/错误码及经过清理的结果信息，不打印分享链接、提取码或凭据。
+- 新增 `core/source/share_save.cpp` 与 `tests/run_share_save.py`；主机测试覆盖链接解析、URL/请求体构造、令牌/列表/任务状态解析、授权失效与取消，接入 Actions host-tests。
+- 真机转存结果依赖用户本人夸克账号与分享权限，需实机验收；转存后可在「我的网盘」下载或下载并安装。

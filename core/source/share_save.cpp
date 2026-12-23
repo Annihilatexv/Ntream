@@ -1,0 +1,500 @@
+#include <ntream/share_save.hpp>
+#include <ntream/cloud.hpp>
+#include <ntream/cloud_auth.hpp>
+#include <ntream/share_link.hpp>
+#include <nlohmann/json.hpp>
+#include <algorithm>
+#include <array>
+#include <chrono>
+#include <ctime>
+#include <limits>
+#include <memory>
+#include <set>
+#include <thread>
+#include <curl/curl.h>
+#ifdef NTREAM_SWITCH
+#include <switch.h>
+#endif
+
+namespace ntream {
+namespace {
+using Json = nlohmann::json;
+constexpr std::size_t responseLimit = 2 * 1024 * 1024;
+constexpr const char* shareApi = "https://drive-h.quark.cn/1/clouddrive/share/sharepage";
+constexpr const char* taskApi = "https://drive-pc.quark.cn/1/clouddrive/task";
+constexpr const char* userAgent =
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+    "(KHTML, like Gecko) quark-cloud-drive/2.5.20 Chrome/100.0.5496.160 "
+    "Electron/18.3.5.4-b478491100 Safari/537.36 Channel/pckk_other_ch";
+
+bool asciiId(char c) {
+    return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+           (c >= '0' && c <= '9') || c == '_' || c == '-';
+}
+
+std::string encode(const std::string& value) {
+    static constexpr char hex[] = "0123456789ABCDEF";
+    std::string out;
+    out.reserve(value.size());
+    for (unsigned char c : value) {
+        if ((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') ||
+            (c >= '0' && c <= '9') || c == '-' || c == '_' || c == '.' || c == '~')
+            out += static_cast<char>(c);
+        else {
+            out += '%';
+            out += hex[c >> 4];
+            out += hex[c & 15];
+        }
+    }
+    return out;
+}
+
+bool number(const Json& value, std::uint64_t& out) {
+    if (value.is_number_unsigned()) { out = value.get<std::uint64_t>(); return true; }
+    if (!value.is_number_integer()) return false;
+    const auto n = value.get<std::int64_t>();
+    if (n < 0) return false;
+    out = static_cast<std::uint64_t>(n);
+    return true;
+}
+
+bool statusCode(const Json& doc, const char* key, std::uint64_t& out) {
+    const auto it = doc.find(key);
+    if (it == doc.end()) return false;
+    if (number(*it, out)) return true;
+    if (it->is_string()) {
+        const auto text = it->get<std::string>();
+        if (text.empty() || text.size() > 10 ||
+            !std::all_of(text.begin(), text.end(), [](char c) { return c >= '0' && c <= '9'; }))
+            return false;
+        out = std::stoull(text);
+        return true;
+    }
+    return false;
+}
+
+bool boundedText(const Json& doc, const char* key, std::string& out, std::size_t max) {
+    const auto it = doc.find(key);
+    if (it == doc.end() || !it->is_string()) return false;
+    const auto value = it->get<std::string>();
+    if (value.empty() || value.size() > max) return false;
+    for (unsigned char c : value) if (c < 32 || c == 127) return false;
+    out = value;
+    return true;
+}
+
+bool validToken(const std::string& value) {
+    if (value.empty() || value.size() > 1024) return false;
+    for (unsigned char c : value) if (c < 33 || c > 126) return false;
+    return true;
+}
+
+bool validFileName(const std::string& value) {
+    if (value.empty() || value.size() > 512 || value == "." || value == "..") return false;
+    for (unsigned char c : value) if (c < 32 || c == 127) return false;
+    return true;
+}
+
+struct Envelope {
+    std::uint64_t status = 0, code = 0;
+    bool authRejected = false;
+    bool hasData = false;
+    std::string error;
+    Json data;
+    bool ok() const { return error.empty(); }
+};
+
+Envelope parseEnvelope(const std::string& body) {
+    Envelope out;
+    if (body.empty() || body.size() > responseLimit) {
+        out.error = "夸克转存响应无效或超限";
+        return out;
+    }
+    try {
+        const auto doc = Json::parse(body, nullptr, false);
+        if (!doc.is_object()) { out.error = "夸克转存响应不是对象"; return out; }
+        const bool hasStatus = statusCode(doc, "status", out.status);
+        const bool hasCode = statusCode(doc, "code", out.code);
+        if (!hasStatus && !hasCode) { out.error = "夸克转存响应状态缺失"; return out; }
+        if (out.status == 401 || out.status == 403 || out.code == 401 || out.code == 403) {
+            out.authRejected = true;
+            out.error = "夸克账号授权已失效，请重新扫码登录";
+            return out;
+        }
+        if ((hasStatus && out.status != 200) || (hasCode && out.code != 0)) {
+            out.error = "夸克转存服务拒绝 (status " + std::to_string(out.status) +
+                ", code " + std::to_string(out.code) + ")";
+            return out;
+        }
+        const auto data = doc.find("data");
+        if (data == doc.end()) { out.error = "夸克转存响应缺少数据"; return out; }
+        out.data = *data;
+        out.hasData = true;
+        return out;
+    } catch (...) {
+        out.error = "夸克转存响应解析失败";
+        return out;
+    }
+}
+
+struct Buffer { std::string data; bool exceeded = false; };
+std::size_t receive(char* p, std::size_t size, std::size_t count, void* opaque) {
+    auto& b = *static_cast<Buffer*>(opaque);
+    if (size && count > std::numeric_limits<std::size_t>::max() / size) return 0;
+    const auto bytes = size * count;
+    if (bytes > responseLimit - b.data.size()) { b.exceeded = true; return 0; }
+    try { b.data.append(p, bytes); } catch (...) { return 0; }
+    return bytes;
+}
+int progress(void* p, curl_off_t, curl_off_t, curl_off_t, curl_off_t) {
+    return static_cast<const std::atomic<bool>*>(p)->load(std::memory_order_relaxed) ? 1 : 0;
+}
+
+bool requestJson(const std::string& session, const std::string& url, bool post,
+                 const std::string& body, const std::atomic<bool>* cancel,
+                 std::string& out, long& http, bool& authRejected) {
+    out.clear();
+    authRejected = false;
+    http = 0;
+    if (!validQuarkSession(session)) return false;
+    if (cancel && cancel->load()) return false;
+    std::unique_ptr<CURL, decltype(&curl_easy_cleanup)> h(curl_easy_init(), curl_easy_cleanup);
+    if (!h) return false;
+    curl_slist* raw = curl_slist_append(nullptr, "Content-Type: application/json;charset=UTF-8");
+    if (!raw) return false;
+    for (const char* header : {"Accept: application/json, text/plain, */*",
+                               "Accept-Language: zh-CN,zh;q=0.9,en;q=0.8",
+                               "Origin: https://pan.quark.cn",
+                               "Referer: https://pan.quark.cn/"}) {
+        auto* next = curl_slist_append(raw, header);
+        if (!next) { curl_slist_free_all(raw); return false; }
+        raw = next;
+    }
+    std::unique_ptr<curl_slist, decltype(&curl_slist_free_all)> headers(raw, curl_slist_free_all);
+    Buffer b;
+    CURLcode setup = CURLE_OK;
+    auto option = [&](CURLoption k, auto v) { if (setup == CURLE_OK) setup = curl_easy_setopt(h.get(), k, v); };
+    option(CURLOPT_URL, url.c_str());
+#if LIBCURL_VERSION_NUM >= 0x075500
+    option(CURLOPT_PROTOCOLS_STR, "https");
+#else
+    option(CURLOPT_PROTOCOLS, static_cast<long>(CURLPROTO_HTTPS));
+#endif
+    option(CURLOPT_HTTPHEADER, headers.get());
+    if (post) {
+        option(CURLOPT_POST, 1L);
+        option(CURLOPT_POSTFIELDS, body.c_str());
+        option(CURLOPT_POSTFIELDSIZE, static_cast<long>(body.size()));
+    }
+    option(CURLOPT_COOKIEFILE, "");
+    std::size_t start = 0;
+    while (start < session.size()) {
+        const auto end = session.find('\n', start);
+        option(CURLOPT_COOKIELIST, session.substr(start, end - start).c_str());
+        start = end + 1;
+    }
+    option(CURLOPT_SSL_VERIFYPEER, 1L);
+    option(CURLOPT_SSL_VERIFYHOST, 2L);
+    option(CURLOPT_FOLLOWLOCATION, 0L);
+    option(CURLOPT_CONNECTTIMEOUT, 10L);
+    option(CURLOPT_TIMEOUT, 20L);
+    option(CURLOPT_NOSIGNAL, 1L);
+    option(CURLOPT_ACCEPT_ENCODING, "");
+    option(CURLOPT_USERAGENT, userAgent);
+    option(CURLOPT_WRITEFUNCTION, &receive);
+    option(CURLOPT_WRITEDATA, &b);
+    if (cancel) {
+        option(CURLOPT_NOPROGRESS, 0L);
+        option(CURLOPT_XFERINFOFUNCTION, &progress);
+        option(CURLOPT_XFERINFODATA, const_cast<std::atomic<bool>*>(cancel));
+    }
+    const auto rc = setup == CURLE_OK ? curl_easy_perform(h.get()) : setup;
+    curl_easy_getinfo(h.get(), CURLINFO_RESPONSE_CODE, &http);
+    if (cancel && cancel->load()) return false;
+    if (rc != CURLE_OK) return false;
+    if (http == 401 || http == 403) { authRejected = true; return false; }
+    if (http != 200) return false;
+    out = std::move(b.data);
+    return !b.exceeded;
+}
+
+void sleepPoll(const std::atomic<bool>* cancel) {
+    for (int i = 0; i < 10 && (!cancel || !cancel->load()); ++i) {
+#ifdef NTREAM_SWITCH
+        svcSleepThread(50000000);
+#else
+        std::this_thread::sleep_for(std::chrono::milliseconds(50));
+#endif
+    }
+}
+} // namespace
+
+QuarkShareRef parseQuarkShareUrl(const std::string& url) {
+    QuarkShareRef out;
+    const auto valid = quarkShareLink(url);
+    if (valid.empty()) return out;
+    const std::string prefix = QuarkShareCallback;
+    const auto idEnd = valid.find_first_of("?#", prefix.size());
+    auto id = valid.substr(prefix.size(), idEnd == std::string::npos ? idEnd : idEnd - prefix.size());
+    if (!id.empty() && id.back() == '/') id.pop_back();
+    if (!validCloudId(id)) return out;
+    out.pwdId = std::move(id);
+    const auto at = valid.find("pwd=", prefix.size());
+    if (at != std::string::npos) {
+        auto end = valid.find_first_of("&#", at + 4);
+        if (end == std::string::npos) end = valid.size();
+        const auto code = valid.substr(at + 4, end - (at + 4));
+        if (code.empty() || code.size() > 16 ||
+            !std::all_of(code.begin(), code.end(), asciiId)) return {};
+        out.passcode = code;
+    }
+    return out;
+}
+
+std::string quarkShareTokenUrl() {
+    return std::string(shareApi) + "/token?pr=ucpro&fr=pc";
+}
+
+std::string quarkShareDetailUrl(const std::string& pwdId, const std::string& stoken, unsigned page) {
+    if (!validCloudId(pwdId) || !validToken(stoken) || !page || page > 10) return {};
+    return std::string(shareApi) + "/detail?pr=ucpro&fr=pc&ver=2&pwd_id=" + pwdId +
+        "&stoken=" + encode(stoken) + "&pdir_fid=0&force=0&_page=" + std::to_string(page) +
+        "&_size=50&_fetch_total=1";
+}
+
+std::string quarkShareSaveUrl() {
+    return std::string(shareApi) + "/save?pr=ucpro&fr=pc";
+}
+
+std::string quarkTaskUrl(const std::string& taskId, unsigned retryIndex) {
+    if (!validCloudId(taskId)) return {};
+    return std::string(taskApi) + "?pr=ucpro&fr=pc&task_id=" + encode(taskId) +
+        "&retry_index=" + std::to_string(retryIndex);
+}
+
+std::string quarkShareTokenBody(const std::string& pwdId, const std::string& passcode) {
+    if (!validCloudId(pwdId) || passcode.size() > 16 ||
+        !std::all_of(passcode.begin(), passcode.end(), asciiId)) return {};
+    return Json{{"pwd_id", pwdId}, {"passcode", passcode},
+                {"support_visit_limit_private_share", true}}.dump();
+}
+
+std::string quarkShareSaveBody(const std::string& pwdId, const std::string& stoken,
+                               const std::string& toPdirFid,
+                               const std::vector<std::string>& fids,
+                               const std::vector<std::string>& fidTokens) {
+    if (!validCloudId(pwdId) || !validToken(stoken) ||
+        (toPdirFid != "0" && !validCloudId(toPdirFid)) || fids.size() > 100 ||
+        fidTokens.size() > 100) return {};
+    Json body = {{"pwd_id", pwdId}, {"stoken", stoken}, {"pdir_fid", "0"},
+                 {"to_pdir_fid", toPdirFid}, {"fid_list", fids},
+                 {"pdir_save_all", fids.empty()}, {"scene", "link"}};
+    if (!fidTokens.empty()) body["fid_token_list"] = fidTokens;
+    return body.dump();
+}
+
+std::string parseQuarkShareToken(const std::string& body, bool& authRejected) {
+    authRejected = false;
+    const auto env = parseEnvelope(body);
+    authRejected = env.authRejected;
+    if (!env.ok() || !env.hasData || !env.data.is_object()) return {};
+    std::string stoken;
+    if (!boundedText(env.data, "stoken", stoken, 1024)) return {};
+    return stoken;
+}
+
+QuarkShareDetail parseQuarkShareDetail(const std::string& body) {
+    QuarkShareDetail out;
+    const auto env = parseEnvelope(body);
+    if (!env.ok()) { out.error = env.error; out.authRejected = env.authRejected; return out; }
+    if (!env.hasData || !env.data.is_object()) { out.error = "夸克分享详情格式无效"; return out; }
+    const Json* listNode = nullptr;
+    if (env.data.contains("list") && env.data["list"].is_array()) listNode = &env.data["list"];
+    else if (env.data.contains("files") && env.data["files"].is_array()) listNode = &env.data["files"];
+    if (!listNode || listNode->size() > 200) { out.error = "夸克分享文件列表无效"; return out; }
+    std::set<std::string> seen;
+    for (const auto& item : *listNode) {
+        QuarkShareEntry e;
+        if (!item.is_object() || !boundedText(item, "fid", e.fid, 128) || !validCloudId(e.fid) ||
+            !seen.insert(e.fid).second ||
+            (!boundedText(item, "file_name", e.name, 512) &&
+             !boundedText(item, "name", e.name, 512)) || !validFileName(e.name))
+            { out.error = "夸克分享条目无效"; return out; }
+        const auto dir = item.find("dir");
+        if (dir != item.end() && dir->is_boolean()) e.directory = dir->get<bool>();
+        else if (dir != item.end() && number(*dir, e.bytes) && e.bytes <= 1) {
+            e.directory = e.bytes == 1;
+            e.bytes = 0;
+        } else {
+            std::string category;
+            if (boundedText(item, "obj_category", category, 32) ||
+                boundedText(item, "file_type", category, 32)) {
+                if (category == "folder") e.directory = true;
+                else if (category != "file") { out.error = "夸克分享条目类型未知"; return out; }
+            }
+        }
+        const auto size = item.find("size");
+        if (size != item.end() && !e.directory && !number(*size, e.bytes))
+            { out.error = "夸克分享条目大小无效"; return out; }
+        if (size == item.end()) {
+            const auto fileSize = item.find("file_size");
+            if (fileSize != item.end() && !e.directory && !number(*fileSize, e.bytes))
+                { out.error = "夸克分享条目大小无效"; return out; }
+        }
+        boundedText(item, "share_fid_token", e.shareFidToken, 1024);
+        out.entries.push_back(std::move(e));
+    }
+    const auto direct = env.data.find("total");
+    if (direct != env.data.end() && number(*direct, out.total)) return out;
+    const auto meta = env.data.find("metadata");
+    if (meta != env.data.end() && meta->is_object()) {
+        const auto total = meta->find("_total");
+        if (total != meta->end() && number(*total, out.total)) return out;
+    }
+    out.total = out.entries.size();
+    return out;
+}
+
+QuarkSaveResult parseQuarkSaveSubmit(const std::string& body) {
+    QuarkSaveResult out;
+    const auto env = parseEnvelope(body);
+    if (!env.ok()) { out.error = env.error; out.authRejected = env.authRejected; return out; }
+    if (!env.hasData || !env.data.is_object() ||
+        !boundedText(env.data, "task_id", out.taskId, 128) || !validCloudId(out.taskId)) {
+        out.error = "转存响应缺少有效任务号";
+        return out;
+    }
+    return out;
+}
+
+bool parseQuarkTaskStatus(const std::string& body, QuarkSaveResult& result) {
+    const auto env = parseEnvelope(body);
+    if (!env.ok()) {
+        result.error = env.error;
+        result.authRejected = env.authRejected;
+        return false;
+    }
+    if (!env.hasData || !env.data.is_object()) {
+        result.error = "转存任务状态格式无效";
+        return false;
+    }
+    std::uint64_t status = 0;
+    if (!statusCode(env.data, "status", status)) {
+        result.error = "转存任务状态缺失";
+        return false;
+    }
+    if (status == 2) {
+        const auto saveAs = env.data.find("save_as");
+        if (saveAs != env.data.end() && saveAs->is_object()) {
+            std::uint64_t count = 0;
+            const auto sum = saveAs->find("save_as_sum_num");
+            if (sum != saveAs->end() && number(*sum, count) && count <= 100000) result.savedCount = count;
+            std::string folder;
+            if (boundedText(*saveAs, "to_pdir_name", folder, 256)) {
+                std::string clean;
+                for (unsigned char c : folder) if (c >= 32 && c != 127) clean += static_cast<char>(c);
+                if (!clean.empty() && clean.size() <= 256) result.folderName = std::move(clean);
+            }
+        }
+        return true;
+    }
+    if (status == 0 || status == 1) return false;
+    result.error = "转存任务失败 (status " + std::to_string(status) + ")";
+    return false;
+}
+
+QuarkSaveResult saveQuarkShare(const std::string& session, const std::string& shareUrl,
+                               const std::string& toPdirFid, const std::atomic<bool>* cancel) {
+    QuarkSaveResult out;
+    const auto ref = parseQuarkShareUrl(shareUrl);
+    if (ref.pwdId.empty()) { out.error = "不是有效的夸克分享链接或缺少提取码"; return out; }
+    if (!validQuarkSession(session)) { out.error = "夸克未登录或会话无效，请先扫码登录"; return out; }
+    if (toPdirFid != "0" && !validCloudId(toPdirFid)) { out.error = "转存目标目录无效"; return out; }
+    if (cancel && cancel->load()) { out.error = "转存已取消"; return out; }
+
+    std::string body;
+    long http = 0;
+    bool auth = false;
+    const auto tokenBody = quarkShareTokenBody(ref.pwdId, ref.passcode);
+    if (tokenBody.empty() || !requestJson(session, quarkShareTokenUrl(), true, tokenBody,
+                                          cancel, body, http, auth)) {
+        out.authRejected = auth;
+        out.error = auth ? "夸克账号授权已失效，请重新扫码登录" :
+            cancel && cancel->load() ? "转存已取消" : "无法获取分享令牌 (HTTP " + std::to_string(http) + ")";
+        return out;
+    }
+    const auto stoken = parseQuarkShareToken(body, auth);
+    if (stoken.empty()) {
+        out.authRejected = auth;
+        out.error = auth ? "夸克账号授权已失效，请重新扫码登录" : "分享链接无效、提取码错误或已失效";
+        return out;
+    }
+    const auto detailUrl = quarkShareDetailUrl(ref.pwdId, stoken, 1);
+    if (detailUrl.empty() || !requestJson(session, detailUrl, false, {}, cancel, body, http, auth)) {
+        out.authRejected = auth;
+        out.error = auth ? "夸克账号授权已失效，请重新扫码登录" :
+            cancel && cancel->load() ? "转存已取消" : "无法读取分享文件列表 (HTTP " + std::to_string(http) + ")";
+        return out;
+    }
+    const auto detail = parseQuarkShareDetail(body);
+    if (!detail.ok()) { out.error = detail.error; out.authRejected = detail.authRejected; return out; }
+    out.detailCount = detail.total ? static_cast<std::size_t>(std::min<std::uint64_t>(detail.total, 200))
+                                   : detail.entries.size();
+    if (detail.entries.empty() && detail.total != 0) {
+        out.error = "分享文件列表为空或超出支持范围";
+        return out;
+    }
+
+    std::vector<std::string> fids, fidTokens;
+    for (const auto& entry : detail.entries) {
+        if (fids.size() >= 100) break;
+        fids.push_back(entry.fid);
+        if (!entry.shareFidToken.empty() && validToken(entry.shareFidToken))
+            fidTokens.push_back(entry.shareFidToken);
+    }
+    auto submit = quarkShareSaveBody(ref.pwdId, stoken, toPdirFid, {}, {});
+    if (submit.empty() || !requestJson(session, quarkShareSaveUrl(), true, submit,
+                                       cancel, body, http, auth)) {
+        out.authRejected = auth;
+        out.error = auth ? "夸克账号授权已失效，请重新扫码登录" :
+            cancel && cancel->load() ? "转存已取消" : "提交转存失败 (HTTP " + std::to_string(http) + ")";
+        return out;
+    }
+    auto task = parseQuarkSaveSubmit(body);
+    // Fallback for services requiring explicit fid / share_fid_token lists.
+    if (!task.ok() && !task.authRejected && !fids.empty() && fidTokens.size() == fids.size()) {
+        const auto explicitBody = quarkShareSaveBody(ref.pwdId, stoken, toPdirFid, fids, fidTokens);
+        if (!explicitBody.empty() && requestJson(session, quarkShareSaveUrl(), true, explicitBody,
+                                                 cancel, body, http, auth))
+            task = parseQuarkSaveSubmit(body);
+    }
+    if (!task.ok()) { out.error = task.error; out.authRejected = task.authRejected; return out; }
+    out.taskId = task.taskId;
+
+    for (unsigned retry = 0; retry < 60; ++retry) {
+        if (cancel && cancel->load()) { out.error = "转存已取消"; return out; }
+        sleepPoll(cancel);
+        if (cancel && cancel->load()) { out.error = "转存已取消"; return out; }
+        const auto pollUrl = quarkTaskUrl(out.taskId, retry);
+        if (pollUrl.empty() || !requestJson(session, pollUrl, false, {}, cancel, body, http, auth)) {
+            out.authRejected = auth;
+            out.error = auth ? "夸克账号授权已失效，请重新扫码登录" :
+                "转存状态查询失败 (HTTP " + std::to_string(http) + ")";
+            return out;
+        }
+        QuarkSaveResult statusResult;
+        if (parseQuarkTaskStatus(body, statusResult)) {
+            out.savedCount = statusResult.savedCount;
+            out.folderName = statusResult.folderName;
+            return out;
+        }
+        if (!statusResult.error.empty()) {
+            out.error = statusResult.error;
+            out.authRejected = statusResult.authRejected;
+            return out;
+        }
+    }
+    out.error = "转存任务仍在进行，请稍后在「我的网盘」查看";
+    return out;
+}
+}

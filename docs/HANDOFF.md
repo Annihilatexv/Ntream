@@ -314,3 +314,9 @@ Switch 端 AES-CTR 调用 libnx `aes128CtrContextCreate`/`aes128CtrCrypt`（硬�
 XCZ 与 XCI 使用相同的 HEAD 卡头、根 HFS0 与 secure HFS0 容器，区别是 secure 分区条目可为 `.ncz`（也可与 `.nca` 混合）。`package_inspect.hpp` 新增 `Xcz` 格式枚举与 `.xcz` 识别，并补全 XCI/XCZ 预检：校验 secure HFS0 文件表边界、名称唯一性、区间重叠与 `.nca`/`.ncz` 内容存在性，对 `.ncz` 逐项执行 `NCZSECTN`/`NCZBLOCK` 结构校验；停止显示过时的「本应用不安装 XCI」摘要。`game_install.hpp` 将 `.xcz` 纳入 XCI 容器读取路径，安装时复用现有 CNMT 内容 ID 匹配逻辑：优先未压缩 `.nca`，否则对 `.ncz` 调用 `ncz_reader.hpp` 解压与重加密（压缩 CNMT 同样支持）。UI 提示与预检弹层更新为 NSP/NSZ/XCI/XCZ，格式映射新增 XCZ。版本号同步 0.0.60。
 
 主机合成测试覆盖 XCZ 有效/无效 NCZ 预检以及 XCZ secure 分区 `.cnmt.ncz`/`.ncz`/`.nca` 混合条目解析；Actions 构建与真机验证结果待本次提交运行后补充。仍未实现 NSP 分片。
+
+## v0.0.61 Gamer520 夸克分享转存
+
+用户要求开发夸克网盘链接转存，先从 game520（Gamer520）接入。新增 `core/include/ntream/share_save.hpp` 与 `core/source/share_save.cpp`：从经 `quarkShareLink` 校验的 `https://pan.quark.cn/s/<id>` 链接解析 `pwd_id` 和可选 `pwd=` 提取码；按 OpenCLI 49907e53dc（Apache-2.0，已附 third_party/OPENCLI.LICENSE 与致谢）记录的夸克分享接口布局，向 `drive-h.quark.cn/1/clouddrive/share/sharepage/token|detail|save` 与 `drive-pc.quark.cn/1/clouddrive/task` 发起原生 HTTPS 请求，默认转存到网盘根目录 `to_pdir_fid=0`（`pdir_save_all=true`），提交失败且具备 `share_fid_token` 时回退到显式 `fid_list`/`fid_token_list`，随后轮询 `data.status==2` 最多 60 次（每次 0.5 秒，支持取消）。响应解析只输出数字 status/code 和清理后的目录名，不泄露原始响应、URL、提取码或凭据；保留 TLS 校验、禁止重定向与原 Cookie 域。`CloudBrowser::connectedSession()` 与 `DownloadCenter::quarkSession()` 向详情页提供已登录会话。
+
+`app/source/main.cpp` 在 Gamer520 详情中对可转存的夸克分享行显示 `[X 转存]`：按 X 或触屏点击该行打开转存菜单，↑/↓ 选择、A 确认、X 取消运行中任务、B 关闭；未登录时按 A 打开「我的网盘」扫码登录，成功后提示可在「我的网盘」下载。转存任务在后台线程执行并在退出/切换详情时取消回收。主机测试 `tests/run_share_save.py` 覆盖 URL 解析、请求构造、令牌/详情/提交/任务状态解析与授权失效/取消，已接入 Actions。版本号同步 0.0.61。本版不接入其他来源、不自动下载转存文件；真实账号转存与任务轮询需用户真机验收。

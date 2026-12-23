@@ -149,6 +149,7 @@ public:
     void dismissMenu(){closeMenu();}
     std::uint64_t accountGeneration() const { return generation; }
     std::string sessionFor(std::uint64_t epoch) const { return connected&&epoch==generation?session:std::string{}; }
+    std::string connectedSession() const { return connected?session:std::string{}; }
     void show() {
         if(opened)return;
         opened=true;loadSession();
