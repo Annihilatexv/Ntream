@@ -25,7 +25,7 @@
 
 namespace {
 using namespace ntream;
-constexpr const char* Version = "0.0.63";
+constexpr const char* Version = "0.0.64";
 std::string readFile(const std::string& path, std::size_t limit) {
     std::ifstream file(path, std::ios::binary);
     if (!file) throw std::runtime_error("Cannot open configuration/resource file");
@@ -280,7 +280,7 @@ int main() {
     if (!ui.initialize()) {
         ui.close();
         consoleInit(nullptr);
-        std::printf("Ntream v0.0.63: graphics/shared font initialization failed. Press + to exit.\n");
+        std::printf("Ntream v0.0.64: graphics/shared font initialization failed. Press + to exit.\n");
         padConfigureInput(1, HidNpadStyleSet_NpadStandard);
         PadState fallbackPad;
         padInitializeDefault(&fallbackPad);
@@ -500,6 +500,10 @@ int main() {
     std::vector<ntream::CloudEntry> shareDirPath, shareDirEntries;
     bool shareDirLoaded=false, shareDirHasNext=false;
     unsigned shareDirPage=1;
+    int shareDirTouchY=-1;
+    bool shareDirDragged=false;
+    constexpr std::size_t shareDirVisibleRows=5;
+    auto shareDirFirst=[&] { return shareDirSelected/shareDirVisibleRows*shareDirVisibleRows; };
     std::string shareDirStatus;
     struct LinkRowHit { int top, bottom; std::size_t shareIndex; };
     std::vector<LinkRowHit> linkRowHits;
@@ -550,7 +554,7 @@ int main() {
         saveTarget.name=shareDirPath.empty()?"根目录":shareDirPath.back().name;
         saveTarget.remember=true;
         saveTargetFailed=!SaveTargetStore::store(saveTarget);
-        shareDirOpen=false;
+        shareDirOpen=false;shareActionOpen=true;
         message=saveTargetFailed?"保存目录已选定，但记住设置写入失败":"保存目录已设为："+saveTarget.name;
         dirty=true;
     };
@@ -589,7 +593,7 @@ int main() {
         refreshShareLinks();
         if (shareLinks.empty()) return;
         shareChoice=std::min(index,shareLinks.size()-1);
-        shareMenuOpen=true;shareActionOpen=false;shareDirOpen=false;
+        shareMenuOpen=true;shareActionOpen=true;shareDirOpen=false;
         shareActionChoice=0;
         shareJob.error.clear();
         shareJob.status.clear();
@@ -687,22 +691,35 @@ int main() {
             continue;
         }
         if (shareMenuOpen || shareActionOpen || shareDirOpen) {
+            if (!touching && shareDirTouchY>=0) {
+                if(shareDirOpen && !shareDirDragged && !dirJob.active) {
+                    const auto row=shareDirFirst()+static_cast<std::size_t>((shareDirTouchY-224)/48);
+                    if(row<shareDirEntries.size() && shareDirEntries[row].directory) {
+                        shareDirPath.push_back(shareDirEntries[row]);
+                        shareDirSelected=0;
+                        requestShareDir(1);
+                    }
+                }
+                shareDirTouchY=-1;
+            }
+            if (shareDirOpen && touching && touchHeld && shareDirTouchY>=0 && !shareDirEntries.empty()) {
+                const int delta=shareDirTouchY-touch.touches[0].y;
+                if (delta>=40 || delta<=-40) {
+                    shareDirSelected=static_cast<std::size_t>(std::clamp(static_cast<int>(shareDirSelected)+delta/40,0,static_cast<int>(shareDirEntries.size())-1));
+                    shareDirTouchY=touch.touches[0].y;
+                    shareDirDragged=true;
+                    dirty=true;
+                }
+            }
             if (touching && !touchHeld) {
                 const int x=touch.touches[0].x,y=touch.touches[0].y;
                 if (shareDirOpen) {
+                    if(x>=426 && x<994 && y>=224 && y<464) {shareDirTouchY=y;shareDirDragged=false;}
                     if (x>=430 && x<990 && y>=520 && y<570) chooseSaveDir();
-                    else if (x>=426 && x<994 && y>=224 && y<224+static_cast<int>(std::min<std::size_t>(shareDirEntries.size(),8))*48) {
-                        const auto i=shareChoice/5*5+static_cast<std::size_t>((y-224)/48);
-                        if (i==shareDirSelected) {
-                            if (!dirJob.active && shareDirSelected<shareDirEntries.size() &&
-                                shareDirEntries[shareDirSelected].directory) {
-                                shareDirPath.push_back(shareDirEntries[shareDirSelected]);
-                                shareDirSelected=0;shareDirPage=1;requestShareDir(1);
-                            }
-                        } else {shareDirSelected=i;dirty=true;}
-                    } else if (x<380 || x>1040 || y<86 || y>652) {shareDirOpen=false;shareActionOpen=true;dirty=true;}
+                    else if (x<380 || x>1040 || y<86 || y>652) {shareDirOpen=false;shareActionOpen=true;dirty=true;}
                 } else if (shareActionOpen) {
-                    if (x>=426 && x<994 && y>=224 && y<224+4*56) {
+                    if (x>=872 && x<994 && y>=165 && y<211) { openShareDir(); }
+                    else if (x>=426 && x<994 && y>=224 && y<224+2*56) {
                         shareActionChoice=static_cast<std::size_t>((y-224)/56);
                         buttons|=HidNpadButton_A;
                     } else if (x<380 || x>1040 || y<86 || y>652) {shareActionOpen=false;dirty=true;}
@@ -860,14 +877,13 @@ int main() {
             } else if (shareActionOpen) {
                 if (buttons & HidNpadButton_B) {shareActionOpen=false;dirty=true;}
                 else if ((buttons & HidNpadButton_Up) && shareActionChoice>0) {--shareActionChoice;dirty=true;}
-                else if ((buttons & HidNpadButton_Down) && shareActionChoice+1<4) {++shareActionChoice;dirty=true;}
+                else if (buttons & HidNpadButton_ZL) openShareDir();
+                else if ((buttons & HidNpadButton_Down) && shareActionChoice+1<2) {++shareActionChoice;dirty=true;}
                 else if (buttons & HidNpadButton_A) {
                     if (shareActionChoice==0) startShareSave(ShareSaveMode::SaveOnly);
                     else if (shareActionChoice==1) startShareSave(ShareSaveMode::SaveAndInstall);
-                    else if (shareActionChoice==2) openShareDir();
-                    else toggleRemember();
+
                 }
-                else if (buttons & HidNpadButton_Y) toggleRemember();
             } else if (shareMenuOpen) {
                 if (buttons & HidNpadButton_B) closeShareMenu();
                 else if (buttons & HidNpadButton_X) {
@@ -1461,8 +1477,8 @@ int main() {
                     } else if(shareDirEntries.empty()){
                         ui.text(426,260,"当前目录为空，可直接选为保存目录",19,muted,570);
                     } else {
-                        for(std::size_t i=0;i<std::min<std::size_t>(shareDirEntries.size(),8);++i){
-                            const int rowY=224+static_cast<int>(i)*48;
+                        for(std::size_t i=shareDirFirst();i<std::min(shareDirEntries.size(),shareDirFirst()+shareDirVisibleRows);++i){
+                            const int rowY=224+static_cast<int>(i-shareDirFirst())*48;
                             const auto& e=shareDirEntries[i];
                             const bool selected=i==shareDirSelected;
                             ui.rect(426,rowY,568,42,selected?RGBA8_MAXALPHA(36,91,86):RGBA8_MAXALPHA(20,28,44));
@@ -1475,29 +1491,27 @@ int main() {
                     ui.text(450,532,"Y / 点击  选当前目录为保存目录",22,accent,520);
                     ui.text(426,580,"↑/↓ 选择   A 进入文件夹   B 返回",16,muted,560);
                 } else if(shareActionOpen){
-                    ui.text(426,124,"选择转存方式",28,white,570);
-                    ui.filename(426,170,shareChoice<shareLinks.size()?shareLinks[shareChoice]:"",18,white,570);
-                    ui.text(426,196,"保存目录："+saveTarget.name+(saveTarget.remember?" [已记住]":" [仅本次]"),17,
-                        saveTarget.remember?accent:muted,570);
+                    ui.text(426,124,"保存到夸克网盘",28,white,570);
+                    ui.rect(872,165,122,46,RGBA8_MAXALPHA(36,91,86));
+                    ui.text(887,175,"更改  ZL",18,accent,100);
+                    ui.filename(426,175,"保存到  "+saveTarget.name,19,white,428);
                     static constexpr const char* actions[]={
                         "保存到我的网盘",
-                        "保存并下载安装",
-                        "选择保存目录",
-                        "记住此目录：开 / 关"
+                        "保存并下载安装"
                     };
-                    for(std::size_t i=0;i<4;++i){
+                    for(std::size_t i=0;i<2;++i){
                         const int rowY=224+static_cast<int>(i)*56;
                         const bool selected=i==shareActionChoice;
                         ui.rect(426,rowY,568,48,selected?RGBA8_MAXALPHA(36,91,86):RGBA8_MAXALPHA(20,28,44));
                         std::string label=actions[i];
-                        if(i==3)label+=saveTarget.remember?"（当前：开）":"（当前：关）";
                         ui.text(438,rowY+11,label,19,selected?accent:white,544);
                     }
+                    ui.text(438,353,"下载安装后删除网盘文件（暂不可用）",17,muted,544);
                     if(saveTargetFailed)
                         ui.text(426,470,"记住目录写入失败，本次仍有效",17,RGBA8_MAXALPHA(245,174,113),570);
                     ui.rect(430,520,560,50,RGBA8_MAXALPHA(36,91,86));
                     ui.text(450,532,"A 确认",22,accent,520);
-                    ui.text(426,580,"↑/↓ 选择   A 确认   Y 记住开关   B 返回",16,muted,560);
+                    ui.text(426,580,"↑/↓ 选择   A 确认   ZL 更改目录   B 返回",16,muted,560);
                 } else {
                     ui.text(426,124,"保存到夸克网盘",28,white,570);
                     ui.text(426,170,"保存目录："+saveTarget.name+(saveTarget.remember?" [已记住]":" [仅本次]"),18,
