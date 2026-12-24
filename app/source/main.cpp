@@ -521,6 +521,13 @@ int main() {
         const bool value=previewMark(root)!=2;
         for(std::size_t j=root;j<shareJob.selected.size();++j)
             if(inPreviewBranch(j,root)) shareJob.selected[j]=value;
+        for(std::size_t i=shareJob.selected.size();i-->0;) {
+            bool hasChildren=false, any=false;
+            for(std::size_t j=i+1;j<shareJob.selected.size();++j) if(shareJob.preview.nodes[j].parent==i) {
+                hasChildren=true;any=any||shareJob.selected[j];
+            }
+            if(hasChildren)shareJob.selected[i]=any;
+        }
         dirty=true;
     };
     auto resetPreview=[&] {
@@ -790,6 +797,12 @@ int main() {
                             if(x<490)togglePreview(rows[row]);else buttons|=HidNpadButton_A;
                             dirty=true;
                         }
+                    } else if(x>=426 && x<994 && y>=495 && y<520 && !shareJob.active) {
+                        const auto rows=previewRows();
+                        if(x<710 && previewCursor>=5) previewCursor-=5;
+                        else if(x>=710 && previewCursor/5*5+5<rows.size())
+                            previewCursor=previewCursor/5*5+5;
+                        dirty=true;
                     } else if (x>=426 && x<994 && y>=520 && y<570)
                         buttons|=x<710?HidNpadButton_L:HidNpadButton_R;
                     else if (x<380 || x>1040 || y<86 || y>652) buttons|=HidNpadButton_B;
@@ -1613,6 +1626,8 @@ int main() {
                             if(entry.directory) ui.text(965,y+7,">",18,muted,20);
                         }
                         if(rows.empty())ui.text(426,285,"目录为空",17,muted,570);
+                        if(first>0)ui.text(442,494,"‹ 上一页",15,accent,180);
+                        if(first+5<rows.size())ui.text(860,494,"下一页 ›",15,accent,120);
                     }
                     const auto buttonColor=count && !shareJob.active?RGBA8_MAXALPHA(36,91,86):RGBA8_MAXALPHA(38,49,66);
                     ui.rect(426,520,274,50,buttonColor);

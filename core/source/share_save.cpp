@@ -102,7 +102,7 @@ struct Envelope {
     bool authRejected = false;
     bool hasData = false;
     std::string error;
-    Json data;
+    Json data, metadata;
     bool ok() const { return error.empty(); }
 };
 
@@ -131,6 +131,8 @@ Envelope parseEnvelope(const std::string& body) {
         const auto data = doc.find("data");
         if (data == doc.end()) { out.error = "夸克转存响应缺少数据"; return out; }
         out.data = *data;
+        const auto metadata=doc.find("metadata");
+        if(metadata!=doc.end() && metadata->is_object()) out.metadata=*metadata;
         out.hasData = true;
         return out;
     } catch (...) {
@@ -353,7 +355,11 @@ QuarkShareDetail parseQuarkShareDetail(const std::string& body) {
         const auto total = meta->find("_total");
         if (total != meta->end() && number(*total, out.total)) return out;
     }
-    out.total = out.entries.size();
+    if(env.metadata.is_object()) {
+        const auto total=env.metadata.find("_total");
+        if(total!=env.metadata.end() && number(*total,out.total)) return out;
+    }
+    out.total = 0;
     return out;
 }
 
@@ -553,11 +559,12 @@ QuarkSaveResult saveSelectedQuarkShare(const std::string& session,const QuarkSha
         out.error="分享选择或目标目录无效";return out;
     }
     const bool entireShare=!selected.empty() && std::all_of(selected.begin(),selected.end(),[](bool picked){return picked;});
-    std::vector<bool> any=selected, all=selected;
+    std::vector<bool> any=selected, all=selected, hasChildren(selected.size(),false);
     for(std::size_t i=tree.nodes.size();i-->0;) {
         const auto parent=tree.nodes[i].parent;
         if(parent==QuarkShareRoot)continue;
         if(parent>=i){out.error="分享目录关系无效";return out;}
+        if(!hasChildren[parent]) {any[parent]=false;all[parent]=true;hasChildren[parent]=true;}
         any[parent]=any[parent]||any[i];
         all[parent]=all[parent]&&all[i];
     }
