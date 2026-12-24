@@ -25,7 +25,7 @@
 
 namespace {
 using namespace ntream;
-constexpr const char* Version = "0.0.73";
+constexpr const char* Version = "0.0.74";
 std::string readFile(const std::string& path, std::size_t limit) {
     std::ifstream file(path, std::ios::binary);
     if (!file) throw std::runtime_error("Cannot open configuration/resource file");
@@ -279,7 +279,7 @@ int main() {
     if (!ui.initialize()) {
         ui.close();
         consoleInit(nullptr);
-        std::printf("Ntream v0.0.73: graphics/shared font initialization failed. Press + to exit.\n");
+        std::printf("Ntream v0.0.74: graphics/shared font initialization failed. Press + to exit.\n");
         padConfigureInput(1, HidNpadStyleSet_NpadStandard);
         PadState fallbackPad;
         padInitializeDefault(&fallbackPad);
@@ -546,12 +546,9 @@ int main() {
     std::vector<ntream::CloudEntry> shareDirPath, shareDirEntries;
     bool shareDirLoaded=false, shareDirHasNext=false;
     unsigned shareDirPage=1;
-    bool shareDirScrolling=false;
     bool shareDirNameScrolling=false;
     std::size_t shareDirNameSelected=0;
     auto shareDirNameSince=Clock::now();
-    bool scrollSharePath=false;
-    auto lastSharePathFrame=Clock::now();
     int shareDirTouchY=-1;
     bool shareDirDragged=false;
     constexpr std::size_t shareDirVisibleRows=5;
@@ -679,7 +676,9 @@ int main() {
         shareChoice=std::min(index,shareLinks.size()-1);
         downloads.restoreQuarkSession();
         sharePathOpened=Clock::now();
-        shareMenuOpen=true;shareActionOpen=true;shareDirOpen=false;
+        // Go straight to the file picker; do not route through the
+        // intermediate "夸克分享 N" list page.
+        shareMenuOpen=false;shareActionOpen=true;shareDirOpen=false;
         resetPreview();
         shareJob.error.clear();
         shareJob.status.clear();
@@ -818,17 +817,17 @@ int main() {
                     if (x>=430 && x<990 && y>=520 && y<570) chooseSaveDir();
                     else if (x<380 || x>1040 || y<86 || y>652) {shareDirOpen=false;shareActionOpen=true;dirty=true;}
                 } else if (shareActionOpen) {
-                    if (x>=872 && x<994 && y>=165 && y<211) openShareDir();
-                    else if (y>=218 && y<260 && x>=820 && x<994) buttons|=HidNpadButton_Y;
-                    else if (x>=426 && x<994 && y>=270 && y<495 && !shareJob.active) {
+                    if (x>=872 && x<994 && y>=162 && y<212) openShareDir();
+                    else if (y>=218 && y<268 && x>=820 && x<994) buttons|=HidNpadButton_Y;
+                    else if (x>=418 && x<1006 && y>=274 && y<494 && !shareJob.active) {
                         const auto rows=previewRows();
-                        const auto row=previewCursor/5*5+static_cast<std::size_t>((y-270)/45);
+                        const auto row=previewCursor/5*5+static_cast<std::size_t>((y-276)/44);
                         if(row<rows.size()) {
                             previewCursor=row;
-                            if(x<490)togglePreview(rows[row]);else buttons|=HidNpadButton_A;
+                            if(x<464)togglePreview(rows[row]);else buttons|=HidNpadButton_A;
                             dirty=true;
                         }
-                    } else if(x>=426 && x<994 && y>=495 && y<520 && !shareJob.active) {
+                    } else if(x>=418 && x<1006 && y>=492 && y<516 && !shareJob.active) {
                         const auto rows=previewRows();
                         if(x<710 && previewCursor>=5) previewCursor-=5;
                         else if(x>=710 && previewCursor/5*5+5<rows.size())
@@ -995,8 +994,13 @@ int main() {
                 if(buttons & HidNpadButton_B) {
                     if(shareJob.active)shareJob.cancel.store(true);
                     if(previewDirectory!=ntream::QuarkShareRoot){
-                        previewDirectory=shareJob.preview.nodes[previewDirectory].parent;previewCursor=0;
-                    }else shareActionOpen=false;
+                        previewDirectory=shareJob.preview.nodes[previewDirectory].parent;previewCursor=0;previewNameRow=ntream::QuarkShareRoot;
+                        sharePathOpened=Clock::now();
+                        dirty=true;
+                    }else closeShareMenu();
+                } else if(buttons & HidNpadButton_ZR && shareLinks.size()>1) {
+                    shareChoice=(shareChoice+1)%shareLinks.size();
+                    resetPreview();
                     dirty=true;
                 } else if(buttons & HidNpadButton_ZL) openShareDir();
                 else if(!shareJob.active) {
@@ -1016,7 +1020,7 @@ int main() {
                         if(buttons & HidNpadButton_X) togglePreview(row);
                         else if(buttons & HidNpadButton_A) {
                             if(shareJob.preview.nodes[row].entry.directory){
-                                previewDirectory=row;previewCursor=0;dirty=true;
+                                previewDirectory=row;previewCursor=0;previewNameRow=ntream::QuarkShareRoot;dirty=true;
                             }else togglePreview(row);
                         }
                     }
@@ -1609,6 +1613,25 @@ int main() {
             }
             if(shareMenuOpen || shareActionOpen || shareDirOpen) {
                 const auto panelElapsed=std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now()-sharePathOpened).count();
+                const auto card=RGBA8_MAXALPHA(20,28,44),cardAlt=RGBA8_MAXALPHA(28,39,58);
+                const auto lineColor=RGBA8_MAXALPHA(52,68,94);
+                // state: 0 unchecked, 1 partial, 2 checked. Vector-drawn box.
+                auto drawCheckBox=[&](int x,int y,int size,int state,std::uint32_t accent,std::uint32_t inactive) {
+                    const auto border=state?accent:inactive;
+                    ui.rect(x,y,size,size,border);
+                    ui.rect(x+2,y+2,size-4,size-4,state?accent:cardAlt);
+                    if(state==2){
+                        // Draw check mark from axis-aligned pixel segments.
+                        ui.rect(x+4,y+size/2-1,3,2,RGBA8_MAXALPHA(14,24,36));
+                        ui.rect(x+5,y+size/2+1,3,3,RGBA8_MAXALPHA(14,24,36));
+                        ui.rect(x+7,y+size/2,3,3,RGBA8_MAXALPHA(14,24,36));
+                        ui.rect(x+9,y+size/2-2,3,3,RGBA8_MAXALPHA(14,24,36));
+                        ui.rect(x+11,y+size/2-4,3,3,RGBA8_MAXALPHA(14,24,36));
+                        ui.rect(x+12,y+size/2-5,3,3,RGBA8_MAXALPHA(14,24,36));
+                    }else if(state==1){
+                        ui.rect(x+5,y+size/2-1,size-10,3,RGBA8_MAXALPHA(14,24,36));
+                    }
+                };
                 ui.rect(380,86,660,566,RGBA8_MAXALPHA(12,20,33));
                 ui.rect(400,106,620,526,RGBA8_MAXALPHA(39,52,72));
                 ui.rect(402,108,616,522,RGBA8_MAXALPHA(25,35,53));
@@ -1624,78 +1647,102 @@ int main() {
                     ui.text(442,533,"B  返回选择",19,muted,250);
                     ui.text(735,533,"A  确认保存",19,accent,250);
                 } else if(shareDirOpen){
-                    ui.text(426,124,"选择保存目录",28,white,570);
+                    // Header section
+                    ui.rect(414,116,592,86,card);
+                    ui.text(426,124,"选择保存目录",28,white,560);
+                    ui.rect(424,160,572,1,lineColor);
                     std::string crumb;
                     for(const auto& c:shareDirPath){if(!crumb.empty())crumb+=" / ";crumb+=c.name;}
-                    shareDirScrolling=ui.scrollingFilename(426,170,crumb.empty()?"当前位置：根目录":"当前位置："+crumb,18,white,570,panelElapsed);
-                    ui.text(426,196,"第 "+std::to_string(shareDirPage)+" 页"+(shareDirHasNext?"   ZR 下一页":""),16,muted,570);
+                    ui.filename(426,170,crumb.empty()?"当前位置：根目录":"当前位置："+crumb,18,white,570);
+                    ui.text(426,199,"第 "+std::to_string(shareDirPage)+" 页"+(shareDirHasNext?"   ZR 下一页":""),16,muted,570);
+                    // List section
+                    ui.rect(414,216,592,292,card);
                     if(!shareDirLoaded){
                         ui.text(426,260,dirJob.active?"正在读取网盘目录…":"目录未加载",19,muted,570);
                     } else if(shareDirEntries.empty()){
                         ui.text(426,260,"当前目录为空，可直接选为保存目录",19,muted,570);
                     } else {
                         for(std::size_t i=shareDirFirst();i<std::min(shareDirEntries.size(),shareDirFirst()+shareDirVisibleRows);++i){
-                            const int rowY=224+static_cast<int>(i-shareDirFirst())*48;
+                            const int rowY=222+static_cast<int>(i-shareDirFirst())*47;
                             const auto& e=shareDirEntries[i];
                             const bool selected=i==shareDirSelected;
-                            ui.rect(426,rowY,568,42,selected?RGBA8_MAXALPHA(36,91,86):RGBA8_MAXALPHA(20,28,44));
+                            if(selected){
+                                ui.rect(416,rowY,588,43,RGBA8_MAXALPHA(36,91,86));
+                                ui.rect(416,rowY,4,43,accent);
+                            }
+                            if(i>shareDirFirst())ui.rect(426,rowY-2,564,1,RGBA8_MAXALPHA(38,50,72));
                             const std::string label=(e.directory?"[文件夹] ":"[文件] ")+e.name;
                             if(selected){
                                 if(shareDirNameSelected!=i){shareDirNameSelected=i;shareDirNameSince=Clock::now();}
                                 const auto selElapsed=std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now()-shareDirNameSince).count();
-                                shareDirNameScrolling=ui.scrollingFilename(438,rowY+8,label,17,accent,544,selElapsed);
+                                shareDirNameScrolling=ui.scrollingFilename(434,rowY+8,label,17,accent,540,selElapsed);
                             }else{
-                                ui.scrollingFilename(438,rowY+8,label,17,e.directory?white:muted,544,panelElapsed);
+                                ui.filename(434,rowY+8,label,17,e.directory?white:muted,540);
                             }
                         }
                     }
-                    ui.text(426,470,shareDirStatus,17,muted,570);
-                    ui.rect(430,520,560,50,RGBA8_MAXALPHA(36,91,86));
+                    ui.text(426,476,shareDirStatus,17,muted,570);
+                    ui.rect(424,504,572,1,lineColor);
+                    ui.rect(426,520,568,50,RGBA8_MAXALPHA(36,91,86));
                     ui.text(450,532,"Y / 点击  选当前目录为保存目录",22,accent,520);
                     ui.text(426,580,"↑/↓ 选择   A 进入文件夹   B 返回",16,muted,560);
                 } else if(shareActionOpen){
                     ui.text(426,124,"保存到夸克网盘",28,white,570);
-                    ui.rect(872,165,122,46,RGBA8_MAXALPHA(36,91,86));
+                    // Save target card (not an option row, so never scrolls)
+                    ui.rect(418,162,588,50,card);
+                    ui.rect(418,162,4,50,accent);
+                    ui.rect(872,168,122,38,RGBA8_MAXALPHA(36,91,86));
                     ui.text(887,175,"更改  ZL",18,accent,100);
-                    const bool legacyPath=saveTarget.fid!="0" && saveTarget.name.compare(0,std::string("根目录 / ").size(),"根目录 / ")!=0;
+                    const bool legacyPath=saveTarget.fid!=std::string("0") && saveTarget.name.compare(0,std::string("根目录 / ").size(),"根目录 / ")!=0;
                     const auto pathText="保存到  "+saveTarget.name+(legacyPath?"（更改以显示完整路径）":"");
-                    const auto elapsed=std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now()-sharePathOpened).count();
-                    scrollSharePath=ui.scrollingFilename(426,175,pathText,19,white,428,elapsed);
+                    ui.filename(434,175,pathText,19,white,430);
+
+                    // Folder / toolbar card
                     const auto count=std::count(shareJob.selected.begin(),shareJob.selected.end(),true);
-                    if(shareJob.active)ui.text(426,230,"正在读取分享列表…",19,muted,570);
-                    else if(!shareJob.preview.error.empty())ui.filename(426,230,shareJob.preview.error+" · A 重试",17,muted,570);
-                    else if(downloads.quarkSessionPending())ui.text(426,230,"正在验证夸克登录…",19,muted,570);
-                    else if(session.empty())ui.text(426,230,"按 A 前往我的网盘登录",19,muted,570);
+                    ui.rect(418,218,588,50,cardAlt);
+                    ui.text(710,232,"已选 "+std::to_string(count),16,muted,105);
+                    ui.rect(820,224,174,38,RGBA8_MAXALPHA(36,91,86));
+                    ui.text(835,231,"Y 全选 / 清空",17,accent,148);
+                    if(shareJob.active)ui.text(434,232,"正在读取分享列表…",19,muted,380);
+                    else if(!shareJob.preview.error.empty())ui.filename(434,232,shareJob.preview.error+" · A 重试",17,RGBA8_MAXALPHA(245,174,113),380);
+                    else if(downloads.quarkSessionPending())ui.text(434,232,"正在验证夸克登录…",19,muted,380);
+                    else if(session.empty())ui.text(434,232,"按 A 前往我的网盘登录",19,muted,380);
                     else {
                         const auto rows=previewRows();
                         const auto folder=previewDirectory==ntream::QuarkShareRoot?"分享目录":shareJob.preview.nodes[previewDirectory].entry.name;
-                        ui.scrollingFilename(426,228,folder,17,white,276,panelElapsed);
-                        ui.text(710,228,"已选 "+std::to_string(count),16,muted,105);
-                        ui.rect(820,218,174,40,RGBA8_MAXALPHA(36,91,86));
-                        ui.text(835,227,"Y 全选 / 清空",17,accent,148);
+                        const auto folderLabel=(shareLinks.size()>1?folder+"（ZR 切换 "+std::to_string(shareChoice+1)+"/"+std::to_string(shareLinks.size())+"）":folder);
+                        ui.filename(434,232,folderLabel,17,white,270);
+
+                        // File list card with separators and accent bar on focus row
+                        ui.rect(418,274,588,232,card);
                         const auto first=previewCursor/5*5;
                         for(std::size_t i=first;i<std::min(rows.size(),first+5);++i) {
                             const auto row=rows[i];
                             const auto& entry=shareJob.preview.nodes[row].entry;
                             const auto mark=previewMark(row);
-                            const int y=270+static_cast<int>(i-first)*45;
-                            ui.rect(426,y,568,40,i==previewCursor?RGBA8_MAXALPHA(36,91,86):RGBA8_MAXALPHA(20,28,44));
-                            ui.text(442,y+7,mark==2?"[✓]":mark==1?"[−]":"[ ]",19,accent,48);
+                            const int y=276+static_cast<int>(i-first)*44;
+                            if(i==previewCursor){
+                                ui.rect(420,y,584,40,RGBA8_MAXALPHA(36,91,86));
+                                ui.rect(420,y,4,40,accent);
+                            }
+                            if(i>first)ui.rect(432,y-2,562,1,RGBA8_MAXALPHA(38,50,72));
+                            drawCheckBox(436,y+10,20,mark,accent,muted);
                             if(i==previewCursor) {
                                 const auto now=Clock::now();
                                 if(previewNameRow!=row) {previewNameRow=row;previewNameSince=now;}
                                 const auto elapsedName=std::chrono::duration_cast<std::chrono::milliseconds>(now-previewNameSince).count();
-                                previewNameScrolling=ui.scrollingFilename(490,y+8,entry.name,18,white,460,elapsedName);
+                                previewNameScrolling=ui.scrollingFilename(468,y+9,entry.name,18,white,462,elapsedName);
                             } else {
-                                ui.scrollingFilename(490,y+8,entry.name,18,white,460,panelElapsed);
+                                ui.filename(468,y+9,entry.name,18,white,462);
                             }
-                            if(entry.directory) ui.text(965,y+7,">",18,muted,20);
+                            if(entry.directory) ui.text(958,y+9,">",18,muted,20);
                         }
-                        if(rows.empty())ui.text(426,285,"目录为空",17,muted,570);
-                        if(first>0)ui.text(442,494,"‹ 上一页",15,accent,180);
+                        if(rows.empty())ui.text(434,375,"目录为空",17,muted,550);
+                        if(first>0)ui.text(430,494,"‹ 上一页",15,accent,180);
                         if(first+5<rows.size())ui.text(860,494,"下一页 ›",15,accent,120);
                     }
                     const auto buttonColor=count && !shareJob.active?RGBA8_MAXALPHA(36,91,86):RGBA8_MAXALPHA(38,49,66);
+                    ui.rect(424,512,572,1,lineColor);
                     ui.rect(426,520,274,50,buttonColor);
                     ui.rect(720,520,274,50,buttonColor);
                     ui.text(442,533,"L  保存所选项",19,white,250);
@@ -1703,8 +1750,7 @@ int main() {
                     ui.text(426,580,"↑/↓ 选择   X 勾选   A 打开   B 返回",16,muted,560);
                 } else {
                     ui.text(426,124,"保存到夸克网盘",28,white,570);
-                    ui.text(426,170,"保存目录："+saveTarget.name+(saveTarget.remember?" [已记住]":" [仅本次]"),18,
-                        saveTarget.remember?accent:white,570);
+                    ui.text(426,170,"保存目录："+saveTarget.name,18,white,570);
                     ui.text(426,196,downloads.quarkSessionPending()?"正在验证夸克登录…":session.empty()?"按 A 前往我的网盘登录":"ZL 更换目录   Y 记住目录",
                         16,session.empty()?RGBA8_MAXALPHA(245,174,113):muted,570);
                     for(std::size_t i=0;i<std::min<std::size_t>(shareLinks.size(),8);++i) {

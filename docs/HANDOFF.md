@@ -373,6 +373,10 @@ XCZ 与 XCI 使用相同的 HEAD 卡头、根 HFS0 与 secure HFS0 容器，区�
 转存先确认目标和所选条目，运行中锁定选择，结果保留在面板。仅在成功加入下载队列后进入下载管理。下载列表支持 ZL/ZR 与顶部上一页和下一页按钮，文件夹内显示组名和返回提示。真机待复测。
 
 
+## v0.0.74 分享面板交互与视觉整理
+
+openShareMenu 原先把 shareMenuOpen 与 shareActionOpen 同时置 true；返回根目录时按 B 只把 shareActionOpen=false，于是露出了遗留的 shareMenuOpen 列表页（显示「夸克分享 1」）。v0.0.74 让 openShareMenu 只置 shareActionOpen=true、shareMenuOpen=false，根目录按 B 直接调用 closeShareMenu 关闭弹窗；多夸克链接通过 ZR 切换 shareChoice 后 resetPreview。勾选框由 drawCheckBox 用 ui.rect 绘制，不再用文本符号；非光标行恢复 ui.filename。版本号 0.0.74。
+
 ## v0.0.73 分享列表文件名滚动显示
 
 分享文件预览面板（main.cpp `shareActionOpen` 分支）与保存目录选择面板（`shareDirOpen` 分支）此前文件名截断或只让光标行滚动，且 `scrollingFilename` 返回的布尔值从未触发 `dirty` 重绘，导致无按键输入时文字静止。
