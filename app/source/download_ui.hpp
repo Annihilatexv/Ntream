@@ -968,7 +968,7 @@ public:
     }
     void draw(SearchUi& ui) {
         lastPaint=Clock::now();
-        const auto white=RGBA8_MAXALPHA(242,245,252), muted=RGBA8_MAXALPHA(158,171,194),
+        const std::uint32_t white=RGBA8_MAXALPHA(242,245,252), muted=RGBA8_MAXALPHA(158,171,194),
             textTertiary=RGBA8_MAXALPHA(116,130,156),
             accent=RGBA8_MAXALPHA(10,132,255), panel=ntream::theme::card,
             focus=RGBA8_MAXALPHA(36,91,86);
@@ -979,7 +979,7 @@ public:
         ui.roundRect(30,32,42,42,9,RGBA8_MAXALPHA(255,255,255),235);
         ui.text(36,40,"N",30,ntream::theme::accent,32);
         ui.text(90,30,"Ntream",30,white,145);
-        ui.text(90,68,std::string("v")+Version+" · Switch",15,textTertiary,145);
+        ui.text(90,68,"v0.0.81 · Switch",15,textTertiary,145);
         const char* labels[]={"游戏源","聚合搜索","我的网盘","下载管理"};
         const int iconKinds[]={0,1,2,3};
         for (int i=0;i<4;++i) {

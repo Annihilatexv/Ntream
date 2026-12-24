@@ -554,7 +554,7 @@ public:
         ui.text(490,570,"A 确认    B 返回",18,muted,566);
     }
     void draw(SearchUi& ui) {
-        const auto white=RGBA8_MAXALPHA(242,245,252),muted=RGBA8_MAXALPHA(158,171,194),
+        const std::uint32_t white=RGBA8_MAXALPHA(242,245,252),muted=RGBA8_MAXALPHA(158,171,194),
             accent=RGBA8_MAXALPHA(10,132,255),mint=RGBA8_MAXALPHA(85,217,179),
             panel=ntream::theme::card,focus=RGBA8_MAXALPHA(36,91,86);
         ui.rect(274,16,970,92,ntream::theme::sidebar);ui.rect(274,108,970,1,ntream::theme::separator);

@@ -1433,11 +1433,13 @@ int main() {
         }
         if (dirty) {
             ui.begin();
-            const auto white = RGBA8_MAXALPHA(242, 245, 252);
-            const auto muted = RGBA8_MAXALPHA(158, 171, 194);
-            const auto textTertiary = RGBA8_MAXALPHA(116, 130, 156);
-            const auto accent = RGBA8_MAXALPHA(10, 132, 255);
-            const auto mint = RGBA8_MAXALPHA(85, 217, 179);
+            const std::uint32_t white = RGBA8_MAXALPHA(242, 245, 252);
+            const std::uint32_t muted = RGBA8_MAXALPHA(158, 171, 194);
+            const std::uint32_t textSecondary = muted;
+            const std::uint32_t textPrimary = white;
+            const std::uint32_t textTertiary = RGBA8_MAXALPHA(116, 130, 156);
+            const std::uint32_t accent = RGBA8_MAXALPHA(10, 132, 255);
+            const std::uint32_t mint = RGBA8_MAXALPHA(85, 217, 179);
             ui.rect(0, 0, 1280, 720, ntream::theme::backdrop);
             ui.rect(0, 0, ntream::theme::sidebarWidth, 720, ntream::theme::sidebar);
             ui.rect(ntream::theme::sidebarWidth-1, 0, 1, 720, ntream::theme::separator);
