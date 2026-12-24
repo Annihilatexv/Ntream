@@ -25,7 +25,7 @@ class CloudBrowser {
     struct Job {
         std::string session,id,error;
         unsigned page=1;
-        bool login=false,expand=false;
+        bool login=false,expand=false,expandInstall=true;
         std::vector<ntream::CloudEntry> seeds,expanded;
         std::atomic<bool> cancel{false},done{false},qrReady{false};
         std::unique_ptr<qrcodegen::QrCode> qr;
@@ -118,7 +118,12 @@ class CloudBrowser {
         auto& j=*static_cast<Job*>(opaque);
         try {
             if(j.expand){
-                j.expanded=expandInstallables(j.session,j.seeds,&j.cancel,j.error);
+                if(j.expandInstall) j.expanded=expandInstallables(j.session,j.seeds,&j.cancel,j.error);
+                else {
+                    std::vector<std::string> names;
+                    for(const auto& entry:j.seeds) names.push_back(entry.name);
+                    j.expanded=ntream::collectQuarkDownloads(j.session,j.id,names,&j.cancel,j.error);
+                }
                 erase(j.session);
             }else if(j.login){
                 auto login=ntream::quarkQrLogin(j.cancel,[&](const std::string& url){
@@ -154,18 +159,18 @@ class CloudBrowser {
         job=std::move(next);qrDrawn=false;notice=login?"正在获取登录二维码…":"正在请求远程目录…";
     }
     void request(){start(false);}
-    void startExpand(const std::vector<ntream::CloudEntry>& seeds){
+    void startExpand(const std::vector<ntream::CloudEntry>& seeds,bool install=true){
         if(job||seeds.empty()||session.empty())return;
         closeMenu();
         auto next=std::make_unique<Job>();
-        next->expand=true;next->session=session;next->seeds=seeds;
+        next->expand=true;next->expandInstall=install;next->id=path.back().id;next->session=session;next->seeds=seeds;
         if(R_FAILED(threadCreate(&worker,work,next.get(),nullptr,384*1024,0x2c,-2))){
             erase(next->session);notice="无法启动目录展开任务";return;
         }
         if(R_FAILED(threadStart(&worker))){threadClose(&worker);erase(next->session);notice="无法启动目录展开任务";return;}
         job=std::move(next);
         openMenu(Menu::InstallBatch);
-        notice="正在展开文件夹并筛选可安装文件…";
+        notice=install?"正在筛选可安装文件…":"正在读取文件夹内容…";
     }
     void enterFolder(){
         if(job||!loaded||selected>=entries.size()||!entries[selected].directory)return;
@@ -224,8 +229,8 @@ public:
         if(job->expand){
             std::string message;
             if(!job->error.empty())notice=job->error;
-            else if(job->expanded.empty())notice="所选文件夹中没有可安装的 NRO/NSP/NSZ/XCI/XCZ 文件";
-            else if(enqueue&&enqueue(job->expanded,generation,message,true)){notice=message;marked.clear();}
+            else if(job->expanded.empty())notice="所选文件夹没有可用文件";
+            else if(enqueue&&enqueue(job->expanded,generation,message,job->expandInstall)){notice=message;marked.clear();}
             else notice=message.empty()?"无法加入安装队列":message;
             closeMenu();
             erase(job->session);job.reset();return true;
@@ -270,7 +275,7 @@ public:
         if(menu==Menu::Batch)return {"下载所选文件","下载并批量安装","清除选择","取消"};
         if(menu==Menu::File&&selected<entries.size()){
             if(entries[selected].directory){
-                std::vector<std::string> out={"查看属性","下载文件夹并批量安装",
+                std::vector<std::string> out={"查看属性","下载文件夹","下载文件夹并批量安装",
                     marked.count(entries[selected].id)?"取消勾选文件夹":"勾选此文件夹"};
                 if(!marked.empty())out.push_back("批量操作");
                 out.push_back("取消");return out;
@@ -316,6 +321,7 @@ public:
         const auto action=labels[menuIndex];
         if(action=="取消"){closeMenu();return true;}
         if(action=="下载并安装"){openMenu(Menu::Install);return true;}
+        if(action=="下载文件夹") {startExpand({entries[selected]},false);return true;}
         if(action=="下载文件夹并批量安装"){
             if(selected<entries.size()&&entries[selected].directory)startExpand({entries[selected]});
             return true;
@@ -333,6 +339,9 @@ public:
         if(action=="清除选择"){marked.clear();notice="已清除选择";closeMenu();return true;}
         if(action=="下载"||action=="下载所选文件"){
             const auto chosen=action=="下载所选文件"?batch():std::vector<ntream::CloudEntry>{entries[selected]};
+            if(std::any_of(chosen.begin(),chosen.end(),[](const auto& entry){return entry.directory;})) {
+                startExpand(chosen,false);return true;
+            }
             if(enqueue(chosen,generation,notice,false)){
                 for(const auto& item:chosen)marked.erase(item.id);
             }
@@ -408,7 +417,7 @@ public:
             ui.text(490,300,game?"安装后可从系统主菜单启动":"安装后从 Homebrew Menu 启动",20,muted,566);
             ui.rect(490,490,570,54,focus);ui.text(510,504,"确认下载并安装",22,accent,530);
         }else if(menu==Menu::InstallBatch){
-            ui.text(490,252,job?"正在展开文件夹并筛选可安装文件…":"准备安装队列",22,white,566);
+            ui.text(490,252,job?"正在读取文件夹内容…":"准备下载队列",22,white,566);
             ui.text(490,300,"自动包含主程序、升级补丁与 DLC；逐项下载后依次安装",20,muted,566);
             ui.text(490,570,job?"B 取消":"A 确认    B 返回",18,muted,566);
             return;

@@ -24,7 +24,7 @@ class DownloadCenter {
     using Clock = std::chrono::steady_clock;
     enum class State { Waiting, Running, Complete, Failed, Cancelled, Interrupted };
     struct Task {
-        std::string name, error, session;
+        std::string name, error, session, relativeDirectory;
         ntream::CloudEntry cloudFile;
         std::uint64_t accountEpoch=0;
         bool fromCloud=false;
@@ -42,6 +42,32 @@ class DownloadCenter {
         std::uint64_t sampledBytes = 0, currentRate = 0;
     };
     static constexpr const char* root = "sdmc:/downloads";
+    static bool validRelativeDirectory(const std::string& value) {
+        if(value.size()>512 || (!value.empty() && value.back()=='/'))return false;
+        for(std::size_t start=0;start<value.size();) {
+            const auto end=value.find('/',start);
+            if(!ntream::validDownloadName(value.substr(start,end-start)))return false;
+            if(end==std::string::npos)break;
+            start=end+1;
+        }
+        return true;
+    }
+    static std::string taskDirectory(const std::string& relative) {
+        return relative.empty()?root:std::string(root)+"/"+relative;
+    }
+    static bool ensureTaskDirectory(const std::string& relative) {
+        if(!validRelativeDirectory(relative))return false;
+        for(std::size_t start=0;start<relative.size();) {
+            const auto end=relative.find('/',start);
+            const auto path=taskDirectory(relative.substr(0,end));
+            if(mkdir(path.c_str(),0777)!=0 && errno!=EEXIST)return false;
+            struct stat info{};
+            if(stat(path.c_str(),&info)!=0 || !S_ISDIR(info.st_mode))return false;
+            if(end==std::string::npos)break;
+            start=end+1;
+        }
+        return true;
+    }
     std::vector<std::unique_ptr<Task>> tasks;
     std::string notice;
     std::size_t taskSelected = 0;
@@ -70,7 +96,7 @@ class DownloadCenter {
     bool readHistory(const char* path) {
         auto* file = std::fopen(path, "rb");
         if (!file) return false;
-        std::array<char, 16385> data{};
+        std::array<char, 49153> data{};
         const auto size = std::fread(data.data(), 1, data.size(), file);
         const bool readOk = !std::ferror(file);
         std::fclose(file);
@@ -94,6 +120,8 @@ class DownloadCenter {
                 task->name = std::move(name);
                 task->fromCloud = item.value("quark", false);
                 task->historyOnly = true;
+                task->relativeDirectory=item.value("directory",std::string{});
+                if(!validRelativeDirectory(task->relativeDirectory)) return false;
                 const auto batch=item.find("batch");
                 if(batch!=item.end() && batch->is_number_unsigned()) {
                     const auto id=batch->get<std::uint64_t>();
@@ -110,7 +138,7 @@ class DownloadCenter {
                     }
                     if(!task->completedAt) {
                         struct stat info{};
-                        if(stat((std::string(root)+"/"+task->name).c_str(),&info)==0 &&
+                        if(stat((taskDirectory(task->relativeDirectory)+"/"+task->name).c_str(),&info)==0 &&
                            S_ISREG(info.st_mode) && info.st_size>=0 &&
                            static_cast<std::uint64_t>(info.st_size)==total && info.st_mtime>0)
                             task->completedAt=info.st_mtime;
@@ -136,11 +164,11 @@ class DownloadCenter {
                 const char* status = task->state == State::Complete ? "complete" :
                     task->state == State::Failed ? "failed" :
                     task->state == State::Cancelled ? "cancelled" : "interrupted";
-                rows.push_back({{"name", task->name}, {"batch", task->batchId}, {"state", status}, {"quark", task->fromCloud},
+                rows.push_back({{"name", task->name}, {"directory", task->relativeDirectory}, {"batch", task->batchId}, {"state", status}, {"quark", task->fromCloud},
                     {"completedAt", task->state==State::Complete ? task->completedAt : 0}, {"received", task->progress.received.load()}, {"total", task->progress.total.load()}});
             }
             const auto data = nlohmann::json{{"schema", 1}, {"tasks", std::move(rows)}}.dump();
-            if (data.size() > 16384) return false;
+            if (data.size() > 49152) return false;
             auto* file = std::fopen(historyTemp, "wb");
             if (!file) return false;
             const bool written = std::fwrite(data.data(), 1, data.size(), file) == data.size();
@@ -202,7 +230,7 @@ class DownloadCenter {
             notice="仅对大小核对通过的已完成 NSP/NSZ/XCI/XCZ 文件进行预检";return;
         }
         auto next=std::make_unique<InspectionJob>();
-        next->path=std::string(root)+"/"+task.name;
+        next->path=taskDirectory(task.relativeDirectory)+"/"+task.name;
         if (R_FAILED(threadCreate(&inspectionWorker,inspectWork,next.get(),nullptr,128*1024,0x2c,-2))) {
             notice="无法启动安装包预检";return;
         }
@@ -295,11 +323,15 @@ class DownloadCenter {
         auto& t = *static_cast<Task*>(opaque);
         try {
             t.progress.total.store(t.cloudFile.bytes);
+            if(!ensureTaskDirectory(t.relativeDirectory)) {
+                t.result.error="无法创建 SD 下载文件夹";
+            } else {
             auto grant=ntream::requestQuarkDownload(t.session,t.cloudFile,&t.progress.cancel);
             t.authorizing.store(false);
             if(!grant.ok())t.result.error=grant.error;
-            else t.result=ntream::downloadAuthorizedHttps(grant.url,root,t.name,t.progress,grant.session,t.cloudFile.bytes);
+            else t.result=ntream::downloadAuthorizedHttps(grant.url,taskDirectory(t.relativeDirectory),t.name,t.progress,grant.session,t.cloudFile.bytes);
             for(std::size_t i=0;i<grant.session.size();++i)static_cast<volatile char*>(&grant.session[0])[i]=0;
+            }
         }catch(...){t.result.error="Download worker failed";}
         for(std::size_t i=0;i<t.session.size();++i)static_cast<volatile char*>(&t.session[0])[i]=0;
         t.session.clear();t.authorizing.store(false);
@@ -345,23 +377,23 @@ class DownloadCenter {
         if(!ready||files.empty()||epoch!=cloud.accountGeneration()){message="网盘未连接";return false;}
         if(files.size()>32-tasks.size()){message="任务上限 32，请先清理已结束任务";return false;}
         std::set<std::string> names;
-        for(const auto& t:tasks)if(t->state==State::Waiting||t->state==State::Running)names.insert(foldName(t->name));
+        for(const auto& t:tasks)if(t->state==State::Waiting||t->state==State::Running)names.insert(foldName(taskDirectory(t->relativeDirectory)+"/"+t->name));
         for(const auto& e:files){
-            if(e.directory||!ntream::validCloudId(e.id)||!ntream::validDownloadName(e.name)){
+            if(e.directory||!validRelativeDirectory(e.relativeDirectory)||!ntream::validCloudId(e.id)||!ntream::validDownloadName(e.name)){
                 message="所选文件名不符合 SD 卡规则或不是文件";return false;
             }
             if(e.bytes>ntream::MaxDownloadBytes){message="所选文件超过 4 GiB-1；本版暂不支持分片";return false;}
-            if(!names.insert(foldName(e.name)).second){message="存在同名下载任务，请取消重复选择";return false;}
+            if(!names.insert(foldName(taskDirectory(e.relativeDirectory)+"/"+e.name)).second){message="存在同名下载任务，请取消重复选择";return false;}
             struct stat st{};
-            if(stat((std::string(root)+"/"+e.name).c_str(),&st)==0||errno!=ENOENT){
+            if(stat((taskDirectory(e.relativeDirectory)+"/"+e.name).c_str(),&st)==0||errno!=ENOENT){
                 message="目标文件已存在或无法访问，不会覆盖";return false;
             }
         }
         const auto first=tasks.size();
-        const auto batch=files.size()>1 ? ++lastBatch : 0;
+        const auto batch=files.size()>1 || !files.front().relativeDirectory.empty() ? ++lastBatch : 0;
         openBatch=0;
         for(const auto& e:files){
-            auto t=std::make_unique<Task>();t->fromCloud=true;t->cloudFile=e;t->name=e.name;
+            auto t=std::make_unique<Task>();t->fromCloud=true;t->cloudFile=e;t->name=e.name;t->relativeDirectory=e.relativeDirectory;
             t->accountEpoch=epoch;t->batchId=batch;t->installAfterDownload=autoInstall;t->progress.total.store(e.bytes);tasks.push_back(std::move(t));
         }
         taskSelected=first;cloudPage=false;returnToCloud=true;taskDetails=false;
@@ -415,7 +447,7 @@ class DownloadCenter {
     enum class OutputState { Present, Missing, Changed };
     static OutputState outputState(const Task& task) {
         struct stat info{};
-        const auto path=std::string(root)+"/"+task.name;
+        const auto path=taskDirectory(task.relativeDirectory)+"/"+task.name;
         if (stat(path.c_str(), &info)!=0)
             return errno==ENOENT ? OutputState::Missing : OutputState::Changed;
         const auto expected=task.progress.total.load();
@@ -495,7 +527,7 @@ class DownloadCenter {
                 if (state==OutputState::Changed) {
                     notice="下载文件已变更或无法读取，未删除";return;
                 }
-                if (state==OutputState::Present && !deleteLocal(std::string(root)+"/"+task.name, false)) return;
+                if (state==OutputState::Present && !deleteLocal(taskDirectory(task.relativeDirectory)+"/"+task.name, false)) return;
             }
             tasks.erase(tasks.begin()+taskSelected);
             if (taskSelected>=tasks.size()) taskSelected=tasks.empty()?0:tasks.size()-1;
@@ -568,7 +600,7 @@ public:
             running->state=running->result.ok()?State::Complete:
                 running->result.error=="Download cancelled"?State::Cancelled:State::Failed;
             if (running->cancelRequested && running->result.ok() &&
-                deleteLocal(std::string(root)+"/"+running->name, true))
+                deleteLocal(taskDirectory(running->relativeDirectory)+"/"+running->name, true))
                 running->state=State::Cancelled;
             if (running->cancelRequested && running->state==State::Cancelled) {
                 running->progress.received.store(0);
@@ -576,7 +608,7 @@ public:
             }
             if (running->state==State::Complete) running->completedAt=std::time(nullptr);
             if (running->state==State::Complete && running->installAfterDownload && !running->cancelRequested)
-                queueInstall(root,running->name);
+                queueInstall(taskDirectory(running->relativeDirectory),running->name);
             running=nullptr;
             sortCompletedDownloads();
             saveHistory();
@@ -623,7 +655,7 @@ public:
             threadWaitForExit(&worker);threadClose(&worker);
             running->state = running->result.ok() ? State::Complete : State::Interrupted;
             if (running->cancelRequested && running->result.ok() &&
-                deleteLocal(std::string(root)+"/"+running->name, true))
+                deleteLocal(taskDirectory(running->relativeDirectory)+"/"+running->name, true))
                 running->state=State::Cancelled;
             if (running->state==State::Complete) running->completedAt=std::time(nullptr);
             running=nullptr;
@@ -653,7 +685,7 @@ public:
                 confirmInstall=false;
             else if ((buttons&HidNpadButton_A)||(touched&&y>=476&&y<532&&x>=770&&x<1100)) {
                 const auto& task=*tasks[taskSelected];
-                if(outputState(task)==OutputState::Present) queueInstall(root,task.name);
+                if(outputState(task)==OutputState::Present) queueInstall(taskDirectory(task.relativeDirectory),task.name);
                 else notice="下载文件不存在或已变更";
                 confirmInstall=false;actionMenu=false;
             }
@@ -770,7 +802,7 @@ public:
         ui.begin();
         ui.rect(0,0,246,720,RGBA8_MAXALPHA(20,28,44));
         ui.text(28,26,"Ntream",34,white,210);
-        ui.text(30,72,"v0.0.68 / 文件管理",18,muted,210);
+        ui.text(30,72,"v0.0.69 / 文件管理",18,muted,210);
         const char* labels[]={"游戏源","聚合搜索","我的网盘","下载管理"};
         for (int i=0;i<4;++i) {
             const bool active=i==(cloudPage?2:3);
@@ -806,7 +838,7 @@ public:
                     ++count;
                     if(member->state==State::Complete) ++done;
                 }
-                ui.filename(286,y+3,"批量下载 · "+t.name,20,white,674);
+                ui.filename(286,y+3,t.relativeDirectory.empty()?"批量下载 · "+t.name:"文件夹 · "+t.relativeDirectory.substr(0,t.relativeDirectory.find('/')),20,white,674);
                 ui.text(286,y+27,"A 查看文件",15,muted,410);
                 ui.text(966,y+11,std::to_string(done)+" / "+std::to_string(count)+" 已完成",18,accent,262,true);
                 continue;
@@ -859,7 +891,7 @@ public:
             nameScrolling=ui.scrollingFilename(444,222,t.name,22,white,680,elapsed);
             ui.text(444,270,std::string("状态：")+(t.progress.pause.load() && t.state==State::Running ? "已暂停" : t.authorizing.load()?"获取授权":stateText(t.state)),20,accent,680);
             ui.text(444,310,"进度："+ntream::formatDownloadBytes(t.progress.received.load())+" / "+ntream::formatDownloadBytes(t.progress.total.load()),20,muted,680);
-            ui.text(444,350,"保存位置：SD:/downloads/",20,muted,680);
+            ui.filename(444,350,"保存位置：SD:/downloads/"+t.relativeDirectory,20,muted,680);
             if(t.state == State::Running)
                 ui.text(444,392,"当前速度  "+transferStatus(t,t.progress.received.load(),t.progress.total.load()),19,muted,680);
             if(t.historyOnly && t.state != State::Complete)

@@ -52,6 +52,13 @@ int main() {
           saveFids.find("\"fid_token_list\":[\"tok1\"]") != std::string::npos, "explicit fid save body");
 
     // Token parsing.
+    const auto nestedUrl=quarkShareDetailUrl("share1","token1",1,"folder1");
+    check(nestedUrl.find("pdir_fid=folder1")!=std::string::npos,"share folder request retains source parent");
+    const auto selection=quarkShareSaveBody("share1","token1","target1",{"child1"},{"token2"},"folder1");
+    check(selection.find("\"pdir_fid\":\"folder1\"")!=std::string::npos &&
+          selection.find("\"pdir_save_all\":false")!=std::string::npos &&
+          selection.find("\"fid_list\":[\"child1\"]")!=std::string::npos,
+          "selective save sends exact child and parent without full-share flag");
     bool auth = true;
     check(parseQuarkShareToken(R"({"status":200,"code":0,"data":{"stoken":"tok-123"}})", auth) == "tok-123" && !auth,
           "parse share token");

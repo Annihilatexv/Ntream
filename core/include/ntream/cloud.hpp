@@ -11,6 +11,7 @@ struct CloudEntry {
     std::string id, name;
     std::uint64_t bytes = 0;
     bool directory = false;
+    std::string relativeDirectory{};
 };
 struct CloudPage {
     std::vector<CloudEntry> entries;

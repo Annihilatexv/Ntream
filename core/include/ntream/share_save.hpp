@@ -42,14 +42,14 @@ QuarkShareRef parseQuarkShareUrl(const std::string& url);
 
 // Request URL / body constructors (kept independent of network I/O for tests).
 std::string quarkShareTokenUrl();
-std::string quarkShareDetailUrl(const std::string& pwdId, const std::string& stoken, unsigned page);
+std::string quarkShareDetailUrl(const std::string& pwdId, const std::string& stoken, unsigned page,const std::string& parent="0");
 std::string quarkShareSaveUrl();
 std::string quarkTaskUrl(const std::string& taskId, unsigned retryIndex);
 std::string quarkShareTokenBody(const std::string& pwdId, const std::string& passcode);
 std::string quarkShareSaveBody(const std::string& pwdId, const std::string& stoken,
                                const std::string& toPdirFid,
                                const std::vector<std::string>& fids = {},
-                               const std::vector<std::string>& fidTokens = {});
+                               const std::vector<std::string>& fidTokens = {},const std::string& parent="0");
 
 // Bounded response parsers. Only numeric HTTP/service codes and sanitized names
 // are surfaced; response text, URLs and credentials never enter diagnostics.
@@ -63,6 +63,22 @@ bool parseQuarkTaskStatus(const std::string& body, QuarkSaveResult& result);
 QuarkSaveResult saveQuarkShare(const std::string& session, const std::string& shareUrl,
                                const std::string& toPdirFid = "0",
                                const std::atomic<bool>* cancel = nullptr);
+
+inline constexpr std::size_t QuarkShareRoot=static_cast<std::size_t>(-1);
+struct QuarkShareNode {
+    QuarkShareEntry entry;
+    std::size_t parent=QuarkShareRoot;
+};
+struct QuarkShareTree {
+    std::string pwdId, token, error;
+    std::vector<QuarkShareNode> nodes;
+};
+QuarkShareTree previewQuarkShare(const std::string& session,const std::string& url,
+                                const std::atomic<bool>* cancel);
+QuarkSaveResult saveSelectedQuarkShare(const std::string& session,const QuarkShareTree& tree,
+    const std::vector<bool>& selected,const std::string& destination,const std::atomic<bool>* cancel);
+std::vector<CloudEntry> collectQuarkDownloads(const std::string& session,const std::string& parent,
+    const std::vector<std::string>& names,const std::atomic<bool>* cancel,std::string& error);
 
 bool isInstallableCloudName(const std::string& name);
 

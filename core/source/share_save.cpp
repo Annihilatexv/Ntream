@@ -1,5 +1,6 @@
 #include <ntream/share_save.hpp>
 #include <ntream/cloud.hpp>
+#include <ntream/download.hpp>
 #include <ntream/cloud_auth.hpp>
 #include <ntream/share_link.hpp>
 #include <nlohmann/json.hpp>
@@ -256,10 +257,10 @@ std::string quarkShareTokenUrl() {
     return std::string(shareApi) + "/token?pr=ucpro&fr=pc";
 }
 
-std::string quarkShareDetailUrl(const std::string& pwdId, const std::string& stoken, unsigned page) {
-    if (!validCloudId(pwdId) || !validToken(stoken) || !page || page > 10) return {};
+std::string quarkShareDetailUrl(const std::string& pwdId, const std::string& stoken, unsigned page,const std::string& parent) {
+    if (!validCloudId(pwdId) || !validCloudId(parent) || !validToken(stoken) || !page || page > 10) return {};
     return std::string(shareApi) + "/detail?pr=ucpro&fr=pc&ver=2&pwd_id=" + pwdId +
-        "&stoken=" + encode(stoken) + "&pdir_fid=0&force=0&_page=" + std::to_string(page) +
+        "&stoken=" + encode(stoken) + "&pdir_fid=" + encode(parent) + "&force=0&_page=" + std::to_string(page) +
         "&_size=50&_fetch_total=1";
 }
 
@@ -283,11 +284,11 @@ std::string quarkShareTokenBody(const std::string& pwdId, const std::string& pas
 std::string quarkShareSaveBody(const std::string& pwdId, const std::string& stoken,
                                const std::string& toPdirFid,
                                const std::vector<std::string>& fids,
-                               const std::vector<std::string>& fidTokens) {
-    if (!validCloudId(pwdId) || !validToken(stoken) ||
+                               const std::vector<std::string>& fidTokens,const std::string& parent) {
+    if (!validCloudId(pwdId) || !validCloudId(parent) || !validToken(stoken) ||
         (toPdirFid != "0" && !validCloudId(toPdirFid)) || fids.size() > 100 ||
         fidTokens.size() > 100) return {};
-    Json body = {{"pwd_id", pwdId}, {"stoken", stoken}, {"pdir_fid", "0"},
+    Json body = {{"pwd_id", pwdId}, {"stoken", stoken}, {"pdir_fid", parent},
                  {"to_pdir_fid", toPdirFid}, {"fid_list", fids},
                  {"pdir_save_all", fids.empty()}, {"scene", "link"}};
     if (!fidTokens.empty()) body["fid_token_list"] = fidTokens;
@@ -499,6 +500,183 @@ QuarkSaveResult saveQuarkShare(const std::string& session, const std::string& sh
     }
     out.error = "转存任务仍在进行，请稍后在「我的网盘」查看";
     return out;
+}
+
+QuarkShareTree previewQuarkShare(const std::string& session,const std::string& url,
+                                const std::atomic<bool>* cancel) {
+    QuarkShareTree tree;
+    const auto ref=parseQuarkShareUrl(url);
+    tree.pwdId=ref.pwdId;
+    std::string body;
+    long http=0;
+    bool auth=false;
+    if(!validQuarkSession(session) || tree.pwdId.empty() ||
+       !requestJson(session,quarkShareTokenUrl(),true,quarkShareTokenBody(ref.pwdId,ref.passcode),
+                    cancel,body,http,auth)) {
+        tree.error="无法读取分享，请检查登录和分享权限";return tree;
+    }
+    tree.token=parseQuarkShareToken(body,auth);
+    if(tree.token.empty()){tree.error="分享已失效或提取码不正确";return tree;}
+    std::set<std::string> seen;
+    auto read=[&](auto&& self,const std::string& fid,std::size_t parent,unsigned depth)->bool {
+        if(depth>8 || (cancel && cancel->load())) return false;
+        std::size_t count=0;
+        for(unsigned page=1;page<=10;++page) {
+            const auto endpoint=quarkShareDetailUrl(tree.pwdId,tree.token,page,fid);
+            if(endpoint.empty() || !requestJson(session,endpoint,false,{},cancel,body,http,auth)) return false;
+            auto listing=parseQuarkShareDetail(body);
+            if(!listing.ok())return false;
+            count+=listing.entries.size();
+            for(auto& entry:listing.entries) {
+                if(tree.nodes.size()>=200 || !seen.insert(entry.fid).second)return false;
+                const auto index=tree.nodes.size();
+                const auto childId=entry.fid;
+                const bool directory=entry.directory;
+                tree.nodes.push_back({std::move(entry),parent});
+                if(directory && !self(self,childId,index,depth+1))return false;
+            }
+            if(listing.total ? count>=listing.total : listing.entries.size()<50) return true;
+            if(listing.entries.empty()) return false;
+        }
+        return false;
+    };
+    if(!read(read,"0",QuarkShareRoot,0)) tree.error="分享目录读取失败或超过 200 项 / 8 层";
+    return tree;
+}
+
+QuarkSaveResult saveSelectedQuarkShare(const std::string& session,const QuarkShareTree& tree,
+    const std::vector<bool>& selected,const std::string& destination,const std::atomic<bool>* cancel) {
+    QuarkSaveResult out;
+    out.toPdirFid=destination;
+    if(!tree.error.empty() || selected.size()!=tree.nodes.size() || !validCloudId(tree.pwdId) ||
+       !validQuarkSession(session) || !validCloudId(destination) || !validToken(tree.token)) {
+        out.error="分享选择或目标目录无效";return out;
+    }
+    const bool entireShare=!selected.empty() && std::all_of(selected.begin(),selected.end(),[](bool picked){return picked;});
+    std::vector<bool> any=selected, all=selected;
+    for(std::size_t i=tree.nodes.size();i-->0;) {
+        const auto parent=tree.nodes[i].parent;
+        if(parent==QuarkShareRoot)continue;
+        if(parent>=i){out.error="分享目录关系无效";return out;}
+        any[parent]=any[parent]||any[i];
+        all[parent]=all[parent]&&all[i];
+    }
+    std::string body;
+    long http=0;
+    bool auth=false;
+    auto save=[&](auto&& self,std::size_t parent,const std::string& target)->bool {
+        if(cancel && cancel->load()){out.error="转存已取消";return false;}
+        std::vector<std::size_t> children;
+        std::set<std::string> names;
+        for(std::size_t i=0;i<tree.nodes.size();++i) {
+            if(!any[i] || tree.nodes[i].parent!=parent)continue;
+            const auto& entry=tree.nodes[i].entry;
+            if(!validFileName(entry.name) || entry.name.find_first_of("/\\")!=std::string::npos ||
+               !names.insert(entry.name).second || (all[i] && !entireShare && !validToken(entry.shareFidToken))){
+                out.error="所选条目名称重复或缺少转存授权";return false;
+            }
+            children.push_back(i);
+        }
+        if(children.empty()) {out.error="请至少选择一项";return false;}
+        for(unsigned page=1;page<=CloudMaxPage;++page) {
+            const auto existing=listQuarkFolder(session,target,page,cancel);
+            if(!existing.ok()){out.error="无法检查目标目录，请重试";return false;}
+            for(const auto& entry:existing.entries) if(names.count(entry.name)) {
+                out.error="目标已有同名文件或文件夹，请更改保存目录";return false;
+            }
+            if(!existing.hasNext)break;
+            if(page==CloudMaxPage){out.error="目标目录太大，无法检查同名项";return false;}
+        }
+        std::vector<std::string> ids,tokens;
+        const auto source=parent==QuarkShareRoot?"0":tree.nodes[parent].entry.fid;
+        for(const auto i:children) {
+            const auto& entry=tree.nodes[i].entry;
+            if(parent==QuarkShareRoot)out.entryNames.push_back(entry.name);
+            if(all[i]) {
+                ids.push_back(entry.fid);
+                tokens.push_back(entry.shareFidToken);
+                continue;
+            }
+            const auto create=Json{{"pdir_fid",target},{"file_name",entry.name},
+                {"dir_path",""},{"dir_init_lock",false}}.dump();
+            constexpr auto endpoint="https://drive-pc.quark.cn/1/clouddrive/file?pr=ucpro&fr=pc";
+            if(!requestJson(session,endpoint,true,create,cancel,body,http,auth)) {
+                out.error="创建分享父目录失败";return false;
+            }
+            const auto envelope=parseEnvelope(body);
+            std::string created;
+            if(!envelope.ok() || !envelope.hasData ||
+               !boundedText(envelope.data,"fid",created,128) || !validCloudId(created) ||
+               created==target || created=="0"){
+                out.error="夸克未确认新建的父目录";return false;
+            }
+            if(!self(self,i,created))return false;
+        }
+        const bool saveAll=entireShare && parent==QuarkShareRoot;
+        if(saveAll) { ids.clear();tokens.clear(); }
+        const auto submissions=saveAll?std::size_t(1):ids.size();
+        for(std::size_t start=0;start<submissions;start+=100) {
+            const auto end=std::min(ids.size(),start+100);
+            const std::vector<std::string> batchIds(ids.begin()+start,ids.begin()+end);
+            const std::vector<std::string> batchTokens(tokens.begin()+start,tokens.begin()+end);
+            const auto payload=quarkShareSaveBody(tree.pwdId,tree.token,target,batchIds,batchTokens,source);
+            if(payload.empty() || !requestJson(session,quarkShareSaveUrl(),true,payload,cancel,body,http,auth)){
+                out.error="提交所选条目失败";return false;
+            }
+            const auto task=parseQuarkSaveSubmit(body);
+            if(!task.ok()){out.error=task.error;return false;}
+            bool done=false;
+            for(unsigned retry=0;retry<60;++retry) {
+                sleepPoll(cancel);
+                if((cancel && cancel->load()) ||
+                   !requestJson(session,quarkTaskUrl(task.taskId,retry),false,{},cancel,body,http,auth)){
+                    out.error="无法确认所选条目已转存";return false;
+                }
+                QuarkSaveResult result;
+                if(parseQuarkTaskStatus(body,result)){done=true;out.savedCount+=saveAll?children.size():batchIds.size();break;}
+                if(!result.error.empty()){out.error=result.error;return false;}
+            }
+            if(!done){out.error="转存仍在进行，请在我的网盘查看";return false;}
+        }
+        return true;
+    };
+    if(!save(save,QuarkShareRoot,destination) && out.savedCount)
+        out.error+="，部分条目已保存，请在我的网盘查看";
+    return out;
+}
+
+std::vector<CloudEntry> collectQuarkDownloads(const std::string& session,const std::string& parent,
+    const std::vector<std::string>& names,const std::atomic<bool>* cancel,std::string& error) {
+    std::vector<CloudEntry> files;
+    std::set<std::string> visited;
+    auto walk=[&](auto&& self,const std::string& id,const std::string& prefix,unsigned depth)->bool {
+        if(depth>8 || !visited.insert(id).second) return false;
+        std::set<std::string> found;
+        for(unsigned page=1;page<=CloudMaxPage;++page) {
+            if(cancel && cancel->load())return false;
+            auto result=listQuarkFolder(session,id,page,cancel);
+            if(!result.ok()){error=result.error;return false;}
+            for(auto& entry:result.entries) {
+                if(depth==0 && std::find(names.begin(),names.end(),entry.name)==names.end())continue;
+                if(!found.insert(entry.name).second || !validDownloadName(entry.name))return false;
+                if(entry.directory) {
+                    if(!self(self,entry.id,prefix.empty()?entry.name:prefix+"/"+entry.name,depth+1))
+                        return false;
+                } else {
+                    if(files.size()>=32)return false;
+                    entry.relativeDirectory=prefix;
+                    files.push_back(std::move(entry));
+                }
+            }
+            if(!result.hasNext) return depth!=0 || found.size()==names.size();
+        }
+        return false;
+    };
+    if(names.empty() || !walk(walk,parent,"",0)) {
+        if(error.empty())error="无法完整读取下载文件夹，或超过 32 个文件";
+        return {};
+    }
+    return files;
 }
 
 bool isInstallableCloudName(const std::string& name) {
