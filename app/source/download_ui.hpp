@@ -74,8 +74,8 @@ class DownloadCenter {
     std::set<std::size_t> markedTasks;
     std::string notice;
     std::size_t taskSelected = 0;
-    std::uint64_t openBatch=0;
     std::uint64_t lastBatch=0;
+    std::string expandedGame;
     bool visible = false, ready = false;
     CloudBrowser cloud;
     bool cloudPage = true, returnToCloud = false, taskDetails = false;
@@ -449,20 +449,22 @@ class DownloadCenter {
     static constexpr int menuLeft = 888;
     static constexpr int menuWidth = 356;
     static constexpr int menuRowHeight = 40;
+    std::string gameOf(const Task& t) const { return t.gameKey.empty()?gameKeyFor(t.relativeDirectory,t.name):t.gameKey; }
+    bool gameExpanded(const std::string& key) const { return expandedGame==key; }
     std::vector<std::size_t> visibleTaskRows() const {
         std::vector<std::size_t> rows;
-        std::set<std::uint64_t> seen;
+        std::set<std::string> seen;
         for(std::size_t i=0;i<tasks.size();++i) {
-            const auto batch=tasks[i]->batchId;
-            if(openBatch ? batch==openBatch : (!batch || seen.insert(batch).second))
-                rows.push_back(i);
+            const auto key=gameOf(*tasks[i]);
+            if(expandedGame==key){rows.push_back(i);continue;}
+            if(seen.insert(key).second)rows.push_back(i);
         }
         return rows;
     }
     std::size_t selectedRow(const std::vector<std::size_t>& rows) const {
-        const auto batch=taskSelected<tasks.size()?tasks[taskSelected]->batchId:0;
+        const auto key=taskSelected<tasks.size()?gameOf(*tasks[taskSelected]):std::string{};
         for(std::size_t i=0;i<rows.size();++i)
-            if(rows[i]==taskSelected || (!openBatch && batch && tasks[rows[i]]->batchId==batch)) return i;
+            if(rows[i]==taskSelected || (expandedGame.empty() && gameOf(*tasks[rows[i]])==key)) return i;
         return 0;
     }
     int menuTop() const {
@@ -622,7 +624,7 @@ class DownloadCenter {
         const auto id=selectedGroup();
         if(!id)return;
         actionMenu=false;
-        if(action==DownloadAction::Details) {openBatch=id;return;}
+        if(action==DownloadAction::Details) {expandedGame.clear();return;}
         if(action==DownloadAction::Remove) {
             removalBatch=id;removalName=groupLabel(*tasks[taskSelected]);
             confirmRemoval=true;return;
@@ -1077,9 +1079,7 @@ public:
         const bool hasToday=localtime_r(&now,&today)!=nullptr;
         const auto rows=visibleTaskRows();
         const auto current=selectedRow(rows);
-        if(openBatch && !rows.empty()) {
-            const auto& relative=tasks[rows.front()]->relativeDirectory;
-            const auto folder=relative.empty()?"批量下载":relative.substr(0,relative.find('/'));
+        if(!expandedGame.empty() && !rows.empty()) {
             std::uint64_t batchReceived=0,batchTotal=0,batchRate=0;
             unsigned batchDone=0;
             for(const auto idx:rows){
@@ -1091,10 +1091,10 @@ public:
             }
             const int pct=batchTotal?static_cast<int>(std::min<std::uint64_t>(100,batchReceived*100/batchTotal)):
                 (batchDone==rows.size()?100:0);
-            ui.text(286,158,folder+" · "+std::to_string(batchDone)+"/"+std::to_string(rows.size())+" 完成 · "+std::to_string(pct)+"%",16,muted,620);
+            ui.text(286,158,expandedGame+" · "+std::to_string(batchDone)+"/"+std::to_string(rows.size())+" 完成 · "+std::to_string(pct)+"%",16,muted,620);
             if(batchRate)ui.text(920,158,ntream::formatDownloadBytes(batchRate)+"/s",16,accent,310,true);
-            ui.rect(286,179,946,4,RGBA8_MAXALPHA(64,76,95));
-            if(pct)ui.rect(286,179,946*pct/100,4,accent);
+            ui.roundRect(286,179,946,4,2,RGBA8_MAXALPHA(64,76,95));
+            if(pct)ui.roundRect(286,179,946*pct/100,4,2,accent);
         }
         if(rows.size()>8) {
             if(current>=8) {ui.rect(994,119,111,38,focus);ui.text(1004,125,"ZL 上页",16,accent,94);}
@@ -1173,13 +1173,13 @@ public:
         }
         ui.roundRect(274,668,970,44,ntream::theme::radiusSmall,ntream::theme::sidebar,230);
         ui.roundRect(274,680,170,34,ntream::theme::radiusSmall,ntream::theme::card);
-        ui.text(288,685,openBatch?"B 返回下载列表":"B 返回",17,muted,156);
+        ui.text(288,685,expandedGame.empty()?"B 返回":"B 折叠游戏",17,muted,156);
         ui.text(460,685,"X 勾选   Y 全选",17,markedTasks.empty()?muted:accent,290);
         ui.text(770,685,"L/R  切换网盘",17,muted,220);
         if(!rows.empty()) {
             ui.roundRect(1000,680,244,34,ntream::theme::radiusSmall,focus);
-            const bool grouped=!openBatch && tasks[rows[current]]->batchId;
-            ui.text(1016,685,markedTasks.empty()?(grouped?"A 整组操作":"A 操作菜单"):"A 勾选操作",17,accent,214);
+            const bool grouped=!expandedGame.empty();
+            ui.text(1016,685,markedTasks.empty()?(grouped?"A 操作菜单":"A 展开游戏"):"A 勾选操作",17,accent,214);
         }
         if(taskDetails&&taskSelected<tasks.size()){
             const auto& t=*tasks[taskSelected];
