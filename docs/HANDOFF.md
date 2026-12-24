@@ -331,3 +331,8 @@ XCZ 与 XCI 使用相同的 HEAD 卡头、根 HFS0 与 secure HFS0 容器，区�
 主界面：`app/source/save_target.hpp` 以 `fid\tname\n` 持久化记住目录（`save-target.dat`，关闭记住时删除文件）；`main.cpp` 增加 `ShareDirJob` 目录浏览与三层弹层（链接选择 / 转存方式 / 保存目录选择），支持按键与触屏；转存方式含「仅转存」与「转存并下载安装」，后者在转存任务完成后调用 `collectQuarkInstallables` 并通过 `DownloadCenter::enqueueCloud` 与 `accountGeneration()` 自动加入下载安装队列。
 
 下载中心：`CloudBrowser` 允许勾选文件夹、`batch()` 包含目录、新增 `Menu::InstallBatch` 与后台 `expandInstallables` 展开筛选；`Menu::Batch` 增加「下载并批量安装」，文件夹菜单增加「下载文件夹并批量安装」；`DownloadCenter::enqueueCloudImpl` 取消单文件安装限制，多文件均设 `installAfterDownload`，由既有 `installQueue` 逐个安装；`tick()` 向 `cloud.tick()` 传入 enqueue 回调。版本号同步 0.0.62。首次 Actions #99（51513474775）构建失败：download_ui.hpp 中两行校验语句在批量替换命名空间时被误写成 lambda 行，修复后 [Actions #100](https://github.com/Annihilatexv/Ntream/actions/runs/51514431097)（提交 `6f057309e8`）host-tests 与 build 均 success，产物 Ntream-v0.0.62 （artifact ID 17738362589），NRO 3,925,140 字节，SHA-256 `4e5114ff57bb626c0530953966f2f151b0d0408913781daaf355cb7ba070f057`，与 checksums.sha256 一致。部署时 Switch 192.168.1.186:5000 无响应（ARP 表无该主机，22/5000 均超时），待设备唤醒并确认 FTP 服务后上传换入；真机验收待用户完成。
+
+
+## v0.0.63 资源分享界面
+
+资源区将转存操作显示为按钮，成功识别分享时隐藏技术诊断。分享选择使用简洁名称，点按条目直接进入保存方式。原有转存、目录选择及安装流程保留。真机交互待验证。

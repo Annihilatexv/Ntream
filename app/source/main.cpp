@@ -25,7 +25,7 @@
 
 namespace {
 using namespace ntream;
-constexpr const char* Version = "0.0.62";
+constexpr const char* Version = "0.0.63";
 std::string readFile(const std::string& path, std::size_t limit) {
     std::ifstream file(path, std::ios::binary);
     if (!file) throw std::runtime_error("Cannot open configuration/resource file");
@@ -280,7 +280,7 @@ int main() {
     if (!ui.initialize()) {
         ui.close();
         consoleInit(nullptr);
-        std::printf("Ntream v0.0.62: graphics/shared font initialization failed. Press + to exit.\n");
+        std::printf("Ntream v0.0.63: graphics/shared font initialization failed. Press + to exit.\n");
         padConfigureInput(1, HidNpadStyleSet_NpadStandard);
         PadState fallbackPad;
         padInitializeDefault(&fallbackPad);
@@ -692,7 +692,7 @@ int main() {
                 if (shareDirOpen) {
                     if (x>=430 && x<990 && y>=520 && y<570) chooseSaveDir();
                     else if (x>=426 && x<994 && y>=224 && y<224+static_cast<int>(std::min<std::size_t>(shareDirEntries.size(),8))*48) {
-                        const auto i=static_cast<std::size_t>((y-224)/48);
+                        const auto i=shareChoice/5*5+static_cast<std::size_t>((y-224)/48);
                         if (i==shareDirSelected) {
                             if (!dirJob.active && shareDirSelected<shareDirEntries.size() &&
                                 shareDirEntries[shareDirSelected].directory) {
@@ -707,10 +707,12 @@ int main() {
                         buttons|=HidNpadButton_A;
                     } else if (x<380 || x>1040 || y<86 || y>652) {shareActionOpen=false;dirty=true;}
                 } else if (shareMenuOpen) {
-                    if (x>=426 && x<994 && y>=224 && y<224+static_cast<int>(std::min<std::size_t>(shareLinks.size(),8))*48) {
+                    if (x>=426 && x<994 && y>=224 && y<224+static_cast<int>(std::min<std::size_t>(shareLinks.size()-(shareChoice/5*5),5))*48) {
                         const auto i=static_cast<std::size_t>((y-224)/48);
-                        if (i==shareChoice) {shareActionOpen=true;shareActionChoice=0;dirty=true;}
-                        else {shareChoice=i;dirty=true;}
+                        shareChoice=i;
+                        if(shareJob.active) {message="转存进行中";}\r\n                        else if(downloads.quarkSession().empty()) {message="请先在「我的网盘」扫码登录夸克";downloads.show(true);shareMenuOpen=false;}
+                        else {shareActionOpen=true;shareActionChoice=0;}
+                        dirty=true;
                     } else if (x>=430 && x<990 && y>=520 && y<570) {
                         if (shareJob.active) {shareJob.cancel.store(true);shareJob.status="正在取消…";}
                         else {shareActionOpen=true;shareActionChoice=0;}
@@ -1270,7 +1272,7 @@ int main() {
                 accountButtonTop=-1000;
                 const bool resourceNote=!accountAvailable && !detailData.links.empty() &&
                     (resourceLoading || !detailData.resourceStatus.empty());
-                const bool diagnostic=!accountAvailable && listing.sourceId=="gamer520" && !detailLoading;
+                const bool diagnostic=!accountAvailable && listing.sourceId=="gamer520" && !detailLoading && detailData.links.empty();
                 const auto diagnosticLines=diagnostic?detailLines(detailData.resourceDiagnostics.empty()?
                     (detailData.error.empty()?"详情未返回资源诊断":detailData.error):detailData.resourceDiagnostics,88):std::vector<std::string>{};
                 int linksHeight=accountAvailable?142:detailData.links.empty()?92:54;
@@ -1315,7 +1317,7 @@ int main() {
                     ui.text(x+24,y+105,detailLoading?"正在获取游戏截图…":"来源未提供可识别的截图",21,muted,900);
                 }
                 y+=224;
-                ui.text(x+12,y+3,"游戏资源 / 网盘分享链接",24,white,700);
+                ui.text(x+12,y+3,"游戏资源",24,white,700);
                 y+=40;
                 if(diagnostic) {
                     for(const auto& line:diagnosticLines) {ui.text(x+14,y,line,17,muted,920);y+=24;}
@@ -1344,7 +1346,11 @@ int main() {
                         const bool transferable=listing.sourceId=="gamer520" &&
                             !quarkShareLink(link.url).empty() && !parseQuarkShareUrl(link.url).pwdId.empty();
                         ui.rect(x,y,w,height,panel);
-                        ui.text(x+14,y+4,link.label+(transferable?"   [X 转存]":""),20,accent,920);
+                        ui.text(x+14,y+4,link.label,20,white,650);
+                        if(transferable) {
+                            ui.rect(x+w-156,y+3,140,28,RGBA8_MAXALPHA(36,91,86));
+                            ui.text(x+w-144,y+6,"转存到网盘",16,accent,120);
+                        }
                         for(std::size_t j=0;j<lines.size();++j)
                             ui.text(x+14,y+30+static_cast<int>(j)*23,lines[j],17,white,920);
                         if(transferable) {
@@ -1473,8 +1479,8 @@ int main() {
                     ui.text(426,196,"保存目录："+saveTarget.name+(saveTarget.remember?" [已记住]":" [仅本次]"),17,
                         saveTarget.remember?accent:muted,570);
                     static constexpr const char* actions[]={
-                        "仅转存到我的网盘",
-                        "转存并下载安装（含升级 / DLC）",
+                        "保存到我的网盘",
+                        "保存并下载安装",
                         "选择保存目录",
                         "记住此目录：开 / 关"
                     };
@@ -1492,7 +1498,7 @@ int main() {
                     ui.text(450,532,"A 确认",22,accent,520);
                     ui.text(426,580,"↑/↓ 选择   A 确认   Y 记住开关   B 返回",16,muted,560);
                 } else {
-                    ui.text(426,124,"转存夸克分享（Gamer520）",28,white,570);
+                    ui.text(426,124,"保存到夸克网盘",28,white,570);
                     ui.text(426,170,"保存目录："+saveTarget.name+(saveTarget.remember?" [已记住]":" [仅本次]"),18,
                         saveTarget.remember?accent:white,570);
                     ui.text(426,196,session.empty()?"尚未登录夸克，按 A 前往扫码登录":"ZL 更换目录   Y 记住目录",
@@ -1501,14 +1507,14 @@ int main() {
                         const int rowY=224+static_cast<int>(i)*48;
                         const bool selected=i==shareChoice;
                         ui.rect(426,rowY,568,42,selected?RGBA8_MAXALPHA(36,91,86):RGBA8_MAXALPHA(20,28,44));
-                        ui.text(438,rowY+8,std::to_string(i+1)+". "+shareLinks[i],17,selected?accent:white,544);
+                        ui.text(438,rowY+8,"夸克分享 "+std::to_string(i+1),17,selected?accent:white,544);
                     }
                     const std::string status=!shareJob.error.empty()?shareJob.error:shareJob.status;
                     if(!status.empty())
                         ui.text(426,470,status,17,shareJob.error.empty()?accent:RGBA8_MAXALPHA(245,174,113),570);
                     ui.rect(430,520,560,50,shareJob.active?RGBA8_MAXALPHA(38,49,66):RGBA8_MAXALPHA(36,91,86));
                     ui.text(450,532,shareJob.active?"正在转存…（X 取消）":
-                        session.empty()?"A  前往夸克扫码登录":"A  选择转存方式",22,shareJob.active?muted:accent,520);
+                        session.empty()?"A  前往夸克扫码登录":"A  选择保存方式",22,shareJob.active?muted:accent,520);
                     ui.text(426,580,"↑/↓ 选择   ZL 保存目录   Y 记住   B 关闭",16,muted,560);
                 }
             }
