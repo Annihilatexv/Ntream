@@ -375,7 +375,7 @@ XCZ 与 XCI 使用相同的 HEAD 卡头、根 HFS0 与 secure HFS0 容器，区�
 
 ## v0.0.90 自动安装、分组行信息、浅色弹窗与资源布局修复
 
-main.cpp 转存完成回调 autoInstall 改为 shareJob.mode==SaveAndDownload 且全为可安装文件；download_ui.hpp 组行第二行显示 groupRate/完成日期；分享/筛选/登录弹窗改用 theme::card/cardElevated/separator/focus/imageAlpha 等；资源面板 rx=x+326 rw=w-338、链接文本宽 rw-116、按钮 80px 右对齐、截图计数右对齐。版本号 0.0.90。
+main.cpp 转存完成回调 autoInstall 改为 shareJob.mode==SaveAndDownload 且全为可安装文件；download_ui.hpp 组行第二行显示 groupRate/完成日期；分享/筛选/登录弹窗改用 theme::card/cardElevated/separator/focus/imageAlpha 等；资源面板 rx=x+326 rw=w-338、链接文本宽 rw-116、按钮 80px 右对齐、截图计数右对齐。版本号 0.0.90。 CI run 51654665647（提交 55c580d）build+host-tests 均 success，ZIP sha256 `f9a3b0a08b689c5c4d7f766bf2436b49a8492167a7860a0ad650029257659c33`，NRO sha256 `2f06694e81ae7dbe03f9e5c9a57788a0f1123db42be750917ea3533990fb2c32`（4027868 B）。已部署至 192.168.1.171（回读一致，备份 Ntream-before-v0.0.90.nro）。
 
 ## v0.0.89 分享保存提示、间距收紧、对比度与详情布局修复
 
