@@ -68,7 +68,7 @@ $(BUILD)/share_link.o: core/source/share_link.cpp core/include/ntream/share_link
 
 $(BUILD)/cover.o: app/source/cover.cpp app/source/cover.hpp core/include/ntream/http.hpp third_party/stb_image.h
 	mkdir -p $(BUILD)
-	$(CXX) $(CXXFLAGS) -c $< -o $@
+	$(CXX) $(CXXFLAGS) -DNTREAM_SWITCH -c $< -o $@
 
 QUIRC_OBJECTS := $(addprefix $(BUILD)/quirc_,$(addsuffix .o,quirc identify decode version_db))
 $(BUILD)/quirc_%.o: third_party/quirc/%.c third_party/quirc/quirc.h third_party/quirc/quirc_internal.h
