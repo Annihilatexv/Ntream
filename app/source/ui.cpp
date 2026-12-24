@@ -62,6 +62,41 @@ bool SearchUi::scrollingFilename(int x, int y, std::string_view value, int size,
     return overflow>0;
 }
 
+void SearchUi::fileIcon(int x, int y, int kind, bool focused) {
+    if(kind==0){
+        const auto gold=RGBA8_MAXALPHA(224,184,93);
+        rect(x+1,y+3,10,4,gold);
+        rect(x,y+6,22,15,gold);
+        rect(x+2,y+8,18,11,RGBA8_MAXALPHA(244,206,116));
+    }else if(kind==1){
+        const auto body=RGBA8_MAXALPHA(85,217,179);
+        rect(x+2,y+1,18,21,body);
+        rect(x+5,y+3,12,10,RGBA8_MAXALPHA(22,52,54));
+        rect(x+4,y+16,14,3,RGBA8_MAXALPHA(214,246,238));
+    }else if(kind==2){
+        rect(x+2,y+3,18,18,RGBA8_MAXALPHA(102,176,255));
+        rect(x+5,y+6,12,12,focused?RGBA8_MAXALPHA(36,91,86):RGBA8_MAXALPHA(20,28,44));
+    }else{
+        const auto paper=RGBA8_MAXALPHA(128,148,178);
+        rect(x+3,y+1,14,22,paper);
+        rect(x+5,y+5,10,2,RGBA8_MAXALPHA(42,56,78));
+        rect(x+5,y+10,10,2,RGBA8_MAXALPHA(42,56,78));
+        rect(x+5,y+15,7,2,RGBA8_MAXALPHA(42,56,78));
+    }
+}
+
+void SearchUi::checkBox(int x, int y, int size, bool checked, std::uint32_t accent) {
+    if(!checked)return;
+    rect(x,y,size,size,accent);
+    const auto ink=RGBA8_MAXALPHA(12,26,30);
+    rect(x+3,y+size/2-1,3,2,ink);
+    rect(x+4,y+size/2+1,3,3,ink);
+    rect(x+6,y+size/2,3,3,ink);
+    rect(x+8,y+size/2-2,3,3,ink);
+    rect(x+10,y+size/2-4,3,3,ink);
+    rect(x+11,y+size/2-5,3,3,ink);
+}
+
 int SearchUi::layoutText(int x, int y, std::string_view value, int size, std::uint32_t color,
                          int maxWidth, bool alignRight, bool measure, int scroll) {
     if (fonts.empty() || (!measure && (!pixels || y+size+8<clipTop || y>=clipBottom))) return 0;

@@ -373,6 +373,10 @@ XCZ 与 XCI 使用相同的 HEAD 卡头、根 HFS0 与 secure HFS0 容器，区�
 转存先确认目标和所选条目，运行中锁定选择，结果保留在面板。仅在成功加入下载队列后进入下载管理。下载列表支持 ZL/ZR 与顶部上一页和下一页按钮，文件夹内显示组名和返回提示。真机待复测。
 
 
+## v0.0.79 下载管理图标与多选、浏览与布局优化
+
+ui.hpp/ui.cpp 新增 fileIcon(x,y,kind,focused) 与 checkBox(x,y,size,checked,accent)，main.cpp 分享列表与 download_ui.hpp 下载列表共用。DownloadCenter 新增 markedTasks、toggleMark/toggleMarkAll/openMarkedMenu/applyMarkedAction 与 DownloadAction::Marked*；X/Y/A 与触屏左区(x<310)接入多选。main.cpp 移除 !sourceFocus && Up && selected%6<3 自动 sourceFocus，改为 StickLUp/点击来源栏；L/R 翻页加 !busy() 与 mode!=Search、空页提示与页码上限；顶部标题栏与底部提示加色块分隔。版本号 0.0.79。
+
 ## v0.0.78 文件夹汇总进度条与分段下载提速
 
 download_ui.hpp：openBatch 视图顶部按 rows 汇总 received/total/currentRate 绘制 946×4 进度条与百分比；组行（t.batchId && !openBatch）同样汇总并在 y+44 绘制进度条。download.cpp：CURLOPT_BUFFERSIZE 256KB、TCP_NODELAY、#ifdef CURLOPT_TCP_FASTOPEN、curl_multi_poll 20ms、RangeSpeeds parts 与 complete 数组扩到 6、attempt(bytes>=8MiB?6:4) 回退 2；download-speed.log 模式文案补 six ranges。tests/run_http.py 与 tests/http_test.cpp 新增 /range-six、/range-etag-mismatch。版本号 0.0.78。 CI #128（run 51611177047，提交 0632372）build+host-tests 均 success，ZIP sha256 `853f74df377d773f156832d6acba0575d8651dfcf8ac4b3852a5882afe585c2c`，NRO sha256 `a277a61004a789d2686319b2bbbe871daac98f15a996c31273ebde8b5b5f609b`（3991004 B）。已部署至 192.168.1.171（回读一致，备份 Ntream-before-v0.0.78.nro）。部署前基线 download-speed.log（v0.0.77, four ranges）Total B/s 3261056；v0.0.78 实机下载速度待用户验证。

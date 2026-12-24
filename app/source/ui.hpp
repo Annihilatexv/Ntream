@@ -24,6 +24,11 @@ public:
     void filename(int x, int y, std::string_view value, int size, std::uint32_t color, int width);
     bool scrollingFilename(int x, int y, std::string_view value, int size,
                            std::uint32_t color, int width, std::int64_t elapsedMs);
+    // Shared native pixel icons for file lists (share dialog and downloads).
+    // kind: 0 directory, 1 game package, 2 NRO homebrew, 3 generic file.
+    void fileIcon(int x, int y, int kind, bool focused = false);
+    // Check box: unchecked draws nothing; checked draws a filled box with a check.
+    void checkBox(int x, int y, int size, bool checked, std::uint32_t accent);
 private:
     int layoutText(int x, int y, std::string_view value, int size, std::uint32_t color,
                    int width, bool alignRight, bool measure, int scroll);

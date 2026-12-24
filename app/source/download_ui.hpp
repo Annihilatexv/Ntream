@@ -69,6 +69,7 @@ class DownloadCenter {
         return true;
     }
     std::vector<std::unique_ptr<Task>> tasks;
+    std::set<std::size_t> markedTasks;
     std::string notice;
     std::size_t taskSelected = 0;
     std::uint64_t openBatch=0;
@@ -80,8 +81,9 @@ class DownloadCenter {
     Thread worker{};
     Task* removalTask = nullptr;
     std::uint64_t removalBatch=0, pendingBatchDeletion=0;
-    enum class DownloadAction { Details, Retry, Pause, ResumeBatch, InspectPackage, Install, Remove };
+    enum class DownloadAction { Details, Retry, Pause, ResumeBatch, InspectPackage, Install, Remove, MarkedPause, MarkedResume, MarkedRetry, MarkedRemove };
     bool actionMenu = false;
+    bool markedMenu = false;
     std::size_t selectedAction = 0;
     std::vector<DownloadAction> actions;
     bool confirmRemoval = false;
@@ -458,6 +460,76 @@ class DownloadCenter {
     std::uint64_t selectedGroup() const {
         return !openBatch && taskSelected<tasks.size() ? tasks[taskSelected]->batchId : 0;
     }
+    void toggleMark(std::size_t index) {
+        if(index>=tasks.size())return;
+        if(!markedTasks.erase(index))markedTasks.insert(index);
+        notice="已选择 "+std::to_string(markedTasks.size())+" 项";
+    }
+    void toggleMarkAll(const std::vector<std::size_t>& rows) {
+        const bool all=std::all_of(rows.begin(),rows.end(),[&](std::size_t idx){return markedTasks.count(idx)!=0;});
+        markedTasks.clear();
+        if(!all)for(std::size_t idx:rows)markedTasks.insert(idx);
+        notice=all?"已清空选择":"已选择 "+std::to_string(markedTasks.size())+" 项";
+    }
+    void openMarkedMenu() {
+        bool canPause=false,canResume=false,canRetry=false;
+        for(std::size_t idx:markedTasks){
+            if(idx>=tasks.size())continue;
+            const auto& t=*tasks[idx];
+            if(t.state==State::Running||t.state==State::Waiting){
+                if(t.progress.pause.load())canResume=true;else canPause=true;
+            }
+            if(!t.historyOnly&&(t.state==State::Failed||t.state==State::Cancelled))canRetry=true;
+        }
+        actions.clear();
+        if(canPause)actions.push_back(DownloadAction::MarkedPause);
+        if(canResume)actions.push_back(DownloadAction::MarkedResume);
+        if(canRetry)actions.push_back(DownloadAction::MarkedRetry);
+        actions.push_back(DownloadAction::MarkedRemove);
+        selectedAction=0;markedMenu=true;actionMenu=true;
+    }
+    void applyMarkedAction(DownloadAction action) {
+        markedMenu=false;actionMenu=false;
+        const std::vector<std::size_t> chosen(markedTasks.begin(),markedTasks.end());
+        markedTasks.clear();
+        if(action==DownloadAction::MarkedPause||action==DownloadAction::MarkedResume){
+            const bool pause=action==DownloadAction::MarkedPause;
+            std::size_t count=0;
+            for(std::size_t idx:chosen){
+                if(idx>=tasks.size())continue;
+                auto& t=*tasks[idx];
+                if(t.state==State::Running||t.state==State::Waiting){
+                    if(!pause||!t.progress.pause.load()){
+                        t.progress.pause.store(pause);
+                        t.currentRate=0;t.sampledAt=Clock::now();t.sampledBytes=t.progress.received.load();
+                        ++count;
+                    }
+                }
+            }
+            notice=pause?"已暂停 "+std::to_string(count)+" 项":"已继续 "+std::to_string(count)+" 项";
+        }else if(action==DownloadAction::MarkedRetry){
+            std::size_t count=0;
+            for(std::size_t idx:chosen)if(idx<tasks.size()&&retryTask(*tasks[idx]))++count;
+            if(count)saveHistory();
+            notice="已重新排队 "+std::to_string(count)+" 项";
+        }else{
+            std::size_t count=0;
+            for(std::size_t idx:chosen){
+                if(idx>=tasks.size())continue;
+                auto& t=*tasks[idx];
+                if(t.state==State::Running){
+                    t.cancelRequested=true;t.progress.cancel.store(true);++count;
+                }else if(t.state==State::Waiting){
+                    t.state=State::Cancelled;++count;
+                }else{
+                    const auto path=taskDirectory(t.relativeDirectory)+"/"+t.name;
+                    if(t.state==State::Complete&&outputState(t)==OutputState::Present&&deleteLocal(path,false))++count;
+                }
+            }
+            saveHistory();
+            notice="已删除/取消 "+std::to_string(count)+" 项";
+        }
+    }
     std::string groupLabel(const Task& task) const {
         if(task.relativeDirectory.empty()) return "批量下载 · "+task.name;
         return "文件夹 · "+task.relativeDirectory.substr(0,task.relativeDirectory.find('/'));
@@ -505,6 +577,7 @@ class DownloadCenter {
         notice=count?"已重新排队 "+std::to_string(count)+" 项":"没有可重试的任务，旧会话请从网盘重新添加";
     }
     void openActionMenu() {
+        if(!markedTasks.empty()){openMarkedMenu();return;}
         if(const auto id=selectedGroup()) {
             if(id==pendingBatchDeletion) {notice="正在停止该组下载并清理文件";return;}
             actions={DownloadAction::Details};
@@ -541,6 +614,7 @@ class DownloadCenter {
         actionMenu = true;
     }
     void selectAction() {
+        if(markedMenu){applyMarkedAction(actions[selectedAction]);return;}
         if(selectedGroup()) {applyBatchAction(actions[selectedAction]);return;}
         if (actions[selectedAction] == DownloadAction::InspectPackage) {
             actionMenu=false;
@@ -660,7 +734,7 @@ public:
     bool enqueueCloud(const std::vector<ntream::CloudEntry>& files,std::uint64_t epoch,std::string& message,bool autoInstall){
         return enqueueCloudImpl(files,epoch,message,autoInstall);
     }
-    void show(bool tasksTab) { visible=true;openBatch=0;cloudPage=!tasksTab;returnToCloud=false;taskDetails=false;actionMenu=false;confirmRemoval=false;confirmInstall=false;showInspection=false;notice.clear();if(cloudPage&&ready)cloud.show(); }
+    void show(bool tasksTab) { visible=true;openBatch=0;markedTasks.clear();cloudPage=!tasksTab;returnToCloud=false;taskDetails=false;actionMenu=false;markedMenu=false;confirmRemoval=false;confirmInstall=false;showInspection=false;notice.clear();if(cloudPage&&ready)cloud.show(); }
     // Always call, even while showing the game browser.
     bool tick() {
         bool changed=cloud.tick([&](const auto& files,auto epoch,auto& message,bool install){
@@ -773,7 +847,7 @@ public:
                 const auto& task=*tasks[taskSelected];
                 if(outputState(task)==OutputState::Present) queueInstall(taskDirectory(task.relativeDirectory),task.name);
                 else notice="下载文件不存在或已变更";
-                confirmInstall=false;actionMenu=false;
+                confirmInstall=false;actionMenu=false;markedMenu=false;
             }
             return;
         }
@@ -785,20 +859,20 @@ public:
             return;
         }
         if (actionMenu) {
-            if (buttons & HidNpadButton_B) {actionMenu=false;return;}
+            if (buttons & HidNpadButton_B) {actionMenu=false;markedMenu=false;return;}
             if ((buttons & HidNpadButton_Up) && selectedAction>0) --selectedAction;
             if ((buttons & HidNpadButton_Down) && selectedAction+1<actions.size()) ++selectedAction;
             if (touched) {
                 const int top=menuTop();
                 if (x<menuLeft || x>=menuLeft+menuWidth || y<top || y>=top+menuHeight()) {
-                    actionMenu=false;
+                    actionMenu=false;markedMenu=false;
                 } else if (y>=top+61) {
                     const auto offset=y-top-61;
                     const auto row=static_cast<std::size_t>(offset/menuRowHeight);
                     if (row<actions.size() && offset%menuRowHeight<35) {
                         selectedAction=row;
                         selectAction();
-                    } else if (row>=actions.size()) actionMenu=false;
+                    } else if (row>=actions.size()) {actionMenu=false;markedMenu=false;}
                 }
             } else if (buttons & HidNpadButton_A) selectAction();
             return;
@@ -840,9 +914,15 @@ public:
             else if (y>=184 && y<624) {
                 const auto row=static_cast<std::size_t>((y-184)/55);
                 const auto index=rowSelection/8*8+row;
-                if (index<rows.size()) {rowSelection=index;buttons|=HidNpadButton_A;}
+                if (index<rows.size()) {
+                    rowSelection=index;
+                    if(x<310)buttons|=HidNpadButton_X;
+                    else buttons|=HidNpadButton_A;
+                }
             } else if (y>=674) {
-                if (x>=274 && x<513) buttons|=HidNpadButton_B;
+                if (x>=274 && x<420) buttons|=HidNpadButton_B;
+                else if (x>=430 && x<600) buttons|=HidNpadButton_X;
+                else if (x>=610 && x<780) buttons|=HidNpadButton_Y;
                 else if (x>=1000 && x<1244) buttons|=HidNpadButton_A;
             }
         }
@@ -859,9 +939,9 @@ public:
         if ((buttons & HidNpadButton_Up) && rowSelection>0) --rowSelection;
         if ((buttons & HidNpadButton_Down) && rowSelection+1<rows.size()) ++rowSelection;
         taskSelected=rows[rowSelection];
-        if (buttons & HidNpadButton_A) {
-            openActionMenu();
-        }
+        if (buttons & HidNpadButton_X) { toggleMark(taskSelected); return; }
+        if (buttons & HidNpadButton_Y) { toggleMarkAll(rows); return; }
+        if (buttons & HidNpadButton_A) openActionMenu();
     }
     void drawInstallStrip(SearchUi& ui) {
         if (!installing) return;
@@ -892,7 +972,7 @@ public:
         ui.begin();
         ui.rect(0,0,246,720,RGBA8_MAXALPHA(20,28,44));
         ui.text(28,26,"Ntream",34,white,210);
-        ui.text(30,72,"v0.0.78 / 文件管理",18,muted,210);
+        ui.text(30,72,"v0.0.79 / 文件管理",18,muted,210);
         const char* labels[]={"游戏源","聚合搜索","我的网盘","下载管理"};
         for (int i=0;i<4;++i) {
             const bool active=i==(cloudPage?2:3);
@@ -905,6 +985,8 @@ public:
             if(installing && !cloud.modalOpen()) drawInstallStrip(ui);
             ui.end();return;
         }
+        ui.rect(274,16,970,92,RGBA8_MAXALPHA(20,28,44));
+        ui.rect(274,16,4,92,accent);
         ui.text(280,26,"下载管理",32,white,940);
         ui.text(280,76,"Ntream 下载任务与历史",20,muted,940);
         ui.rect(274,116,970,44,panel);
@@ -965,7 +1047,13 @@ public:
             }
             const auto received=t.progress.received.load(), total=t.progress.total.load();
             const bool completed=t.state==State::Complete;
-            ui.filename(286,y+(completed?12:3),(t.fromCloud?"[夸克] ":"")+t.name,20,white,674);
+            const bool isGroup=t.batchId && !openBatch;
+            ui.checkBox(286,y+16,18,markedTasks.count(rows[i])!=0,accent);
+            const auto fmt=ntream::gamePackageFormat(t.name);
+            const int iconKind=isGroup?0:fmt!=ntream::GamePackageFormat::Unsupported?1:
+                ntream::isNroName(t.name)?2:3;
+            ui.fileIcon(314,y+13,iconKind,i==current);
+            ui.filename(348,y+(completed?12:3),t.name,20,markedTasks.count(rows[i])?accent:white,612);
             if (completed) {
                 std::tm finished{};
                 const auto date=hasToday && t.completedAt>0 && localtime_r(&t.completedAt,&finished)
@@ -1001,13 +1089,14 @@ public:
         } else {
             ui.text(280,650,historyError ? "下载历史保存失败，请检查 SD 卡" : notice,16,muted,950);
         }
-        ui.rect(274,680,235,34,panel);
-        ui.text(288,685,openBatch?"B 返回下载列表":"B 返回",17,muted,210);
-        ui.text(540,685,"L/R  切换网盘",17,muted,400);
+        ui.rect(274,680,170,34,panel);
+        ui.text(288,685,openBatch?"B 返回下载列表":"B 返回",17,muted,156);
+        ui.text(460,685,"X 勾选   Y 全选",17,markedTasks.empty()?muted:accent,290);
+        ui.text(770,685,"L/R  切换网盘",17,muted,220);
         if(!rows.empty()) {
             ui.rect(1000,680,244,34,focus);
             const bool grouped=!openBatch && tasks[rows[current]]->batchId;
-            ui.text(1016,685,grouped?"A 整组操作":"A 操作菜单",17,accent,214);
+            ui.text(1016,685,markedTasks.empty()?(grouped?"A 整组操作":"A 操作菜单"):"A 勾选操作",17,accent,214);
         }
         if(taskDetails&&taskSelected<tasks.size()){
             const auto& t=*tasks[taskSelected];
@@ -1035,16 +1124,19 @@ public:
             ui.rect(menuLeft-2,top-2,menuWidth+4,menuHeight()+4,focus);
             ui.rect(menuLeft,top,menuWidth,menuHeight(),panel);
             const bool group=selectedGroup()!=0;
-            ui.text(menuLeft+12,top+8,group?"整组下载操作":"下载任务操作",20,white,menuWidth-24);
-            ui.filename(menuLeft+12,top+34,group?groupLabel(*tasks[taskSelected]):tasks[taskSelected]->name,16,muted,menuWidth-24);
+            ui.text(menuLeft+12,top+8,markedMenu?"勾选项目操作":group?"整组下载操作":"下载任务操作",20,white,menuWidth-24);
+            ui.filename(menuLeft+12,top+34,markedMenu?("已选 "+std::to_string(markedTasks.size())+" 项"):(group?groupLabel(*tasks[taskSelected]):tasks[taskSelected]->name),16,muted,menuWidth-24);
             const auto danger=RGBA8_MAXALPHA(250,145,123);
             for (std::size_t i=0;i<actions.size();++i) {
                 const int y=top+61+static_cast<int>(i)*menuRowHeight;
                 const auto action=actions[i];
                 if (i==selectedAction) ui.rect(menuLeft+8,y,menuWidth-16,35,focus);
-                const bool cancel=tasks[taskSelected]->state==State::Waiting ||
-                    tasks[taskSelected]->state==State::Running;
-                const char* label=group ?
+                const bool cancel=!markedMenu && tasks[taskSelected]->state==State::Waiting ||
+                    !markedMenu && tasks[taskSelected]->state==State::Running;
+                const char* label=markedMenu?
+                    (action==DownloadAction::MarkedPause?"暂停所选":action==DownloadAction::MarkedResume?"继续所选":
+                     action==DownloadAction::MarkedRetry?"重试所选":"删除/取消所选") :
+                    group ?
                     (action==DownloadAction::Details?"查看文件":action==DownloadAction::Pause?"暂停整组":
                      action==DownloadAction::ResumeBatch?"继续整组":action==DownloadAction::Retry?"重试整组":"删除整组") :
                     action==DownloadAction::Details?"查看详情":

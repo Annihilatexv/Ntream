@@ -25,7 +25,7 @@
 
 namespace {
 using namespace ntream;
-constexpr const char* Version = "0.0.78";
+constexpr const char* Version = "0.0.79";
 std::string readFile(const std::string& path, std::size_t limit) {
     std::ifstream file(path, std::ios::binary);
     if (!file) throw std::runtime_error("Cannot open configuration/resource file");
@@ -279,7 +279,7 @@ int main() {
     if (!ui.initialize()) {
         ui.close();
         consoleInit(nullptr);
-        std::printf("Ntream v0.0.78: graphics/shared font initialization failed. Press + to exit.\n");
+        std::printf("Ntream v0.0.79: graphics/shared font initialization failed. Press + to exit.\n");
         padConfigureInput(1, HidNpadStyleSet_NpadStandard);
         PadState fallbackPad;
         padInitializeDefault(&fallbackPad);
@@ -1113,7 +1113,7 @@ int main() {
                 index = sourceIndex();
             }
             if (buttons & HidNpadButton_ZR) switchSource((index + 1) % sources.size());
-            if (!sourceFocus && (buttons & HidNpadButton_Up) && (games.empty() || selected % 6 < 3)) {
+            if (!sourceFocus && (buttons & HidNpadButton_StickLUp)) {
                 sourceFocus = true; dirty = true;
                 buttons &= ~HidNpadButton_Up;
             }
@@ -1121,7 +1121,7 @@ int main() {
                 index = sourceIndex();
                 if (buttons & HidNpadButton_Left) switchSource((index + sources.size() - 1) % sources.size());
                 if (buttons & HidNpadButton_Right) switchSource((index + 1) % sources.size());
-                if (buttons & (HidNpadButton_Down | HidNpadButton_A | HidNpadButton_B)) {
+                if (buttons & (HidNpadButton_Down | HidNpadButton_A | HidNpadButton_B | HidNpadButton_StickLDown)) {
                     sourceFocus = false; dirty = true;
                 }
                 buttons &= ~(HidNpadButton_Left | HidNpadButton_Right | HidNpadButton_Up |
@@ -1139,8 +1139,11 @@ int main() {
                 }
                 reload = true;
             }
-            if ((buttons & HidNpadButton_R) && !detail && page < (mode == BrowseMode::Search || !nativeBrowse() ? 100U : 10000U)) { ++page; reload = true; }
-            if ((buttons & HidNpadButton_L) && !detail && page > 1) { --page; reload = true; }
+            if ((buttons & HidNpadButton_R) && !detail && !busy() && mode != BrowseMode::Search &&
+                page < (nativeBrowse() ? 10000U : 100U)) { ++page; selected=0; sourceFocus=false; reload = true; }
+            if ((buttons & HidNpadButton_L) && !detail && !busy() && mode != BrowseMode::Search && page > 1) {
+                --page; selected=0; sourceFocus=false; reload = true;
+            }
             if (buttons & HidNpadButton_Minus) {
                 SwkbdConfig keyboard;
                 if (R_SUCCEEDED(swkbdCreate(&keyboard, 0))) {
@@ -1389,12 +1392,15 @@ int main() {
             }
             ui.text(28, 410, "按右摇杆：网盘/任务", 18, accent, 210);
             ui.text(28, 606, "+ 退出", 18, muted, 210);
+            ui.rect(274,16,970,92,RGBA8_MAXALPHA(20,28,44));
+            ui.rect(274,16,4,92,accent);
             ui.text(280, 26, detail ? "游戏详情" : labels[active], 32, white, 670);
             ui.text(280, 76, detail ? "左右切换截图  上下滚动  Y 重试" :
                 mode == BrowseMode::Search ? "关键词  " + query :
                 "ZL/ZR 切源  X 筛选  " + std::to_string(games.size()) + " 项" +
                 (busy() ? " / 正在加载..." : ""), 19, muted, 950);
-            if(!detail) ui.text(1010, 34, "第 " + std::to_string(page) + " 页", 20, muted, 230);
+            if(!detail) ui.text(1010, 34, "第 " + std::to_string(page) + " 页", 20, accent, 230);
+            ui.rect(274,108,970,1,RGBA8_MAXALPHA(52,68,94));
             if (!detail && mode != BrowseMode::Search) {
                 const auto current = sourceIndex();
                 for (std::size_t i = 0; i < sources.size(); ++i) {
@@ -1558,15 +1564,18 @@ int main() {
                 if (games.empty() && !busy()) {
                     ui.text(300, 300, "暂无结果", 28, white, 900);
                     ui.text(300, 350, !loaded.empty() && !loaded.front().error.empty() ?
-                        loaded.front().error : "请检查来源状态或修改筛选", 21, muted, 900);
+                        loaded.front().error : page>1 ? "本页暂无结果，按 L 返回上一页" : "请检查来源状态或修改筛选", 21, muted, 900);
                 }
             }
             ui.text(280, 650, preferenceSaveFailed ? "来源选择保存失败，请检查 SD 卡；本次选择仍有效" : message, 15, muted, 950);
-            ui.text(280, 684,
+            ui.rect(274,668,970,44,RGBA8_MAXALPHA(20,28,44));
+            ui.rect(274,668,4,44,accent);
+            ui.text(290,680,
                 detail ? (shareLinks.empty() ?
                     "←/→ 截图   ↑/↓ 滚动   L/R 来源   A 登录   Y 重试   B 返回" :
                     "X 转存夸克分享   ←/→ 截图   ↑/↓ 滚动   L/R 来源   Y 重试   B 返回") :
-                "上一页 L                 下一页 R                 刷新 Y", 17, muted, 950);
+                mode == BrowseMode::Search ? "L/R 切源   X 返回最新   Y 刷新   A 打开详情" :
+                "L/R 翻页   ZL/ZR 切源   X 筛选   Y 刷新   A 打开详情", 16, muted, 940);
             if (filterOpen) {
                 const auto filters=currentFilters();
                 if (filterGroup<filters.size()) {
@@ -1618,42 +1627,7 @@ int main() {
                 const auto panelElapsed=std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now()-sharePathOpened).count();
                 const auto card=RGBA8_MAXALPHA(20,28,44),cardAlt=RGBA8_MAXALPHA(28,39,58);
                 const auto lineColor=RGBA8_MAXALPHA(52,68,94);
-                // Checked rows get a green box with a dark check mark; unchecked
-                // rows are left completely blank (no X, no placeholder box).
-                auto drawCheckBox=[&](int x,int y,int size,int state,std::uint32_t accent,std::uint32_t /*inactive*/) {
-                    if(!state)return;
-                    ui.rect(x,y,size,size,accent);
-                    const auto ink=RGBA8_MAXALPHA(12,26,30);
-                    ui.rect(x+3,y+size/2-1,3,2,ink);
-                    ui.rect(x+4,y+size/2+1,3,3,ink);
-                    ui.rect(x+6,y+size/2,3,3,ink);
-                    ui.rect(x+8,y+size/2-2,3,3,ink);
-                    ui.rect(x+10,y+size/2-4,3,3,ink);
-                    ui.rect(x+11,y+size/2-5,3,3,ink);
-                };
-                auto drawRowIcon=[&](int x,int y,bool dir,ntream::GamePackageFormat fmt,bool nro,bool focused) {
-                    if(dir){
-                        const auto gold=RGBA8_MAXALPHA(224,184,93);
-                        ui.rect(x+1,y+3,10,4,gold);
-                        ui.rect(x,y+6,22,15,gold);
-                        ui.rect(x+2,y+8,18,11,RGBA8_MAXALPHA(244,206,116));
-                    }else if(fmt!=ntream::GamePackageFormat::Unsupported){
-                        // Game cartridge with label and contact strip.
-                        const auto body=RGBA8_MAXALPHA(85,217,179);
-                        ui.rect(x+2,y+1,18,21,body);
-                        ui.rect(x+5,y+3,12,10,RGBA8_MAXALPHA(22,52,54));
-                        ui.rect(x+4,y+16,14,3,RGBA8_MAXALPHA(214,246,238));
-                    }else if(nro){
-                        ui.rect(x+2,y+3,18,18,RGBA8_MAXALPHA(102,176,255));
-                        ui.rect(x+5,y+6,12,12,focused?RGBA8_MAXALPHA(36,91,86):RGBA8_MAXALPHA(20,28,44));
-                    }else{
-                        const auto paper=RGBA8_MAXALPHA(128,148,178);
-                        ui.rect(x+3,y+1,14,22,paper);
-                        ui.rect(x+5,y+5,10,2,RGBA8_MAXALPHA(42,56,78));
-                        ui.rect(x+5,y+10,10,2,RGBA8_MAXALPHA(42,56,78));
-                        ui.rect(x+5,y+15,7,2,RGBA8_MAXALPHA(42,56,78));
-                    }
-                };
+                // Shared icons and checkbox are drawn via SearchUi::fileIcon/checkBox.
                 ui.rect(380,86,660,566,RGBA8_MAXALPHA(12,20,33));
                 ui.rect(400,106,620,526,RGBA8_MAXALPHA(39,52,72));
                 ui.rect(402,108,616,522,RGBA8_MAXALPHA(25,35,53));
@@ -1748,10 +1722,10 @@ int main() {
                                 ui.rect(420,y,4,40,accent);
                             }
                             if(i>first)ui.rect(432,y-2,562,1,RGBA8_MAXALPHA(38,50,72));
-                            drawCheckBox(432,y+12,18,mark?2:0,accent,muted);
+                            ui.checkBox(432,y+12,18,mark!=0,accent);
                             const auto fmt=ntream::gamePackageFormat(entry.name);
                             const bool nro=!entry.directory && fmt==ntream::GamePackageFormat::Unsupported && ntream::isNroName(entry.name);
-                            drawRowIcon(460,y+9,entry.directory,fmt,nro,i==previewCursor);
+                            ui.fileIcon(460,y+9,entry.directory?0:fmt!=ntream::GamePackageFormat::Unsupported?1:nro?2:3,i==previewCursor);
                             const char* kindLabel=entry.directory?"目录":
                                 fmt==ntream::GamePackageFormat::Nsp?"NSP":
                                 fmt==ntream::GamePackageFormat::Nsz?"NSZ":
