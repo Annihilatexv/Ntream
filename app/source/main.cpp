@@ -25,7 +25,7 @@
 
 namespace {
 using namespace ntream;
-constexpr const char* Version = "0.0.69";
+constexpr const char* Version = "0.0.70";
 std::string readFile(const std::string& path, std::size_t limit) {
     std::ifstream file(path, std::ios::binary);
     if (!file) throw std::runtime_error("Cannot open configuration/resource file");
@@ -279,7 +279,7 @@ int main() {
     if (!ui.initialize()) {
         ui.close();
         consoleInit(nullptr);
-        std::printf("Ntream v0.0.69: graphics/shared font initialization failed. Press + to exit.\n");
+        std::printf("Ntream v0.0.70: graphics/shared font initialization failed. Press + to exit.\n");
         padConfigureInput(1, HidNpadStyleSet_NpadStandard);
         PadState fallbackPad;
         padInitializeDefault(&fallbackPad);
@@ -496,7 +496,8 @@ int main() {
     bool shareMenuOpen=false, shareActionOpen=false, shareDirOpen=false;
     std::size_t shareChoice=0, shareDirSelected=0;
     std::size_t previewDirectory=ntream::QuarkShareRoot, previewCursor=0;
-    bool previewRequested=false;
+    bool previewRequested=false, confirmShareSave=false;
+    ShareSaveMode confirmedShareMode=ShareSaveMode::SaveOnly;
     auto previewRows=[&]{
         std::vector<std::size_t> rows;
         for(std::size_t i=0;i<shareJob.selected.size();++i)
@@ -531,7 +532,7 @@ int main() {
         dirty=true;
     };
     auto resetPreview=[&] {
-        previewRequested=false;previewCursor=0;previewDirectory=ntream::QuarkShareRoot;
+        confirmShareSave=false;previewRequested=false;previewCursor=0;previewDirectory=ntream::QuarkShareRoot;
         shareJob.selected.clear();shareJob.preview={};
     };
     std::vector<std::string> shareLinks;
@@ -652,6 +653,14 @@ int main() {
         if (started && R_FAILED(threadStart(&shareJob.thread))) {threadClose(&shareJob.thread);started=false;}
         if (started) shareJob.active=true;
         else {shareJob.error="无法启动转存任务";shareJob.status.clear();}
+        dirty=true;
+    };
+    auto confirmSaveOptions=[&](ShareSaveMode mode) {
+        if(downloads.quarkSession().empty()) {startShareSave(mode);return;}
+        if(shareJob.active || !shareJob.preview.error.empty() ||
+           std::none_of(shareJob.selected.begin(),shareJob.selected.end(),[](bool picked){return picked;})) return;
+        confirmedShareMode=mode;
+        confirmShareSave=true;
         dirty=true;
     };
     auto openShareMenu=[&](std::size_t index) {
@@ -782,7 +791,10 @@ int main() {
             }
             if (touching && !touchHeld) {
                 const int x=touch.touches[0].x,y=touch.touches[0].y;
-                if (shareDirOpen) {
+                if (confirmShareSave) {
+                    if(y>=520 && y<570 && x>=426 && x<994)
+                        buttons|=x<710?HidNpadButton_B:HidNpadButton_A;
+                } else if (shareDirOpen) {
                     if(x>=426 && x<994 && y>=224 && y<464) {shareDirTouchY=y;shareDirDragged=false;}
                     if (x>=430 && x<990 && y>=520 && y<570) chooseSaveDir();
                     else if (x<380 || x>1040 || y<86 || y>652) {shareDirOpen=false;shareActionOpen=true;dirty=true;}
@@ -814,7 +826,8 @@ int main() {
                         else {shareActionOpen=true;resetPreview();}
                         dirty=true;
                     } else if (x>=430 && x<990 && y>=520 && y<570) {
-                        if (shareJob.active) {shareJob.cancel.store(true);shareJob.status="正在取消…";}
+                        if (!shareJob.active && shareJob.result.ok() && !shareJob.result.taskId.empty()) closeShareMenu();
+                        else if (shareJob.active) {shareJob.cancel.store(true);shareJob.status="正在取消…";}
                         else {shareActionOpen=true;resetPreview();}
                         dirty=true;
                     } else if (x<380 || x>1040 || y<86 || y>652) {closeShareMenu();}
@@ -937,7 +950,10 @@ int main() {
             }
             buttons=0;
         } else if (detail && !games.empty()) {
-            if (shareDirOpen) {
+            if(confirmShareSave) {
+                if(buttons & HidNpadButton_B) {confirmShareSave=false;dirty=true;}
+                else if(buttons & HidNpadButton_A) {confirmShareSave=false;startShareSave(confirmedShareMode);}
+            } else if (shareDirOpen) {
                 if (buttons & HidNpadButton_B) {
                     if (dirJob.active) {dirJob.cancel.store(true);shareDirStatus="正在取消…";}
                     else if (!shareDirPath.empty()) {shareDirPath.pop_back();requestShareDir(1);}
@@ -966,8 +982,8 @@ int main() {
                 } else if(buttons & HidNpadButton_ZL) openShareDir();
                 else if(!shareJob.active) {
                     const auto rows=previewRows();
-                    if(buttons & HidNpadButton_L) startShareSave(ShareSaveMode::SaveOnly);
-                    else if(buttons & HidNpadButton_R) startShareSave(ShareSaveMode::SaveAndDownload);
+                    if(buttons & HidNpadButton_L) confirmSaveOptions(ShareSaveMode::SaveOnly);
+                    else if(buttons & HidNpadButton_R) confirmSaveOptions(ShareSaveMode::SaveAndDownload);
                     else if((buttons & HidNpadButton_Up) && previewCursor>0){--previewCursor;dirty=true;}
                     else if((buttons & HidNpadButton_Down) && previewCursor+1<rows.size()){++previewCursor;dirty=true;}
                     else if(buttons & HidNpadButton_Y) {
@@ -997,7 +1013,10 @@ int main() {
                 else if (buttons & HidNpadButton_Y) toggleRemember();
                 else if ((buttons & HidNpadButton_Up) && shareChoice>0) {--shareChoice;dirty=true;}
                 else if ((buttons & HidNpadButton_Down) && shareChoice+1<shareLinks.size()) {++shareChoice;dirty=true;}
-                else if (buttons & HidNpadButton_A) {shareActionOpen=true;resetPreview();dirty=true;}
+                else if (buttons & HidNpadButton_A) {
+                    if(shareJob.result.ok() && !shareJob.status.empty()) closeShareMenu();
+                    else {shareActionOpen=true;resetPreview();dirty=true;}
+                }
             } else if(buttons & HidNpadButton_B) {detail=false;resetDetail();}
             else {
                 if(buttons & HidNpadButton_X) {
@@ -1149,13 +1168,16 @@ int main() {
                 message="夸克转存失败："+shareJob.error;
                 shareJob.status.clear();
             } else if(!shareJob.downloadFiles.empty()) {
-                downloads.show(true);
                 std::string queueMessage;
-                if(downloads.enqueueCloud(shareJob.downloadFiles,shareJob.accountEpoch,queueMessage,false))
+                if(downloads.enqueueCloud(shareJob.downloadFiles,shareJob.accountEpoch,queueMessage,false)) {
+                    downloads.show(true);
                     message=queueMessage;
-                else message="转存成功，但加入下载队列失败："+queueMessage;
+                    shareMenuOpen=false;shareActionOpen=false;
+                } else {
+                    shareJob.status="文件已保存，下载入队失败："+queueMessage;
+                    message=shareJob.status;
+                }
                 shareJob.downloadFiles.clear();
-                shareMenuOpen=false;shareActionOpen=false;
             } else if(!shareJob.status.empty()) message=shareJob.status;
             dirty=true;
         }
@@ -1571,7 +1593,17 @@ int main() {
                 ui.rect(400,106,620,526,RGBA8_MAXALPHA(39,52,72));
                 ui.rect(402,108,616,522,RGBA8_MAXALPHA(25,35,53));
                 const auto session=downloads.quarkSession();
-                if(shareDirOpen){
+                if(confirmShareSave) {
+                    const auto picked=std::count(shareJob.selected.begin(),shareJob.selected.end(),true);
+                    ui.text(426,124,"确认保存",28,white,570);
+                    ui.text(426,185,confirmedShareMode==ShareSaveMode::SaveOnly?"保存所选项":"保存并下载所选项",22,accent,570);
+                    ui.text(426,243,"已选 "+std::to_string(picked)+" 项",20,white,570);
+                    ui.filename(426,291,"保存到  "+saveTarget.name,20,white,570);
+                    ui.rect(426,520,274,50,RGBA8_MAXALPHA(38,49,66));
+                    ui.rect(720,520,274,50,RGBA8_MAXALPHA(36,91,86));
+                    ui.text(442,533,"B  返回选择",19,muted,250);
+                    ui.text(735,533,"A  确认保存",19,accent,250);
+                } else if(shareDirOpen){
                     ui.text(426,124,"选择保存目录",28,white,570);
                     std::string crumb;
                     for(const auto& c:shareDirPath){if(!crumb.empty())crumb+=" / ";crumb+=c.name;}
@@ -1652,6 +1684,7 @@ int main() {
                         ui.text(426,470,status,17,shareJob.error.empty()?accent:RGBA8_MAXALPHA(245,174,113),570);
                     ui.rect(430,520,560,50,shareJob.active?RGBA8_MAXALPHA(38,49,66):RGBA8_MAXALPHA(36,91,86));
                     ui.text(450,532,shareJob.active?"正在转存…（X 取消）":
+                        !shareJob.status.empty() && shareJob.result.ok()?"A  完成":
                         session.empty()?"A  前往夸克扫码登录":"A  选择保存方式",22,shareJob.active?muted:accent,520);
                     ui.text(426,580,"↑/↓ 选择   ZL 保存目录   Y 记住   B 关闭",16,muted,560);
                 }

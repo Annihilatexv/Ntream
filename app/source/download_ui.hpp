@@ -749,13 +749,15 @@ public:
         const auto rows=visibleTaskRows();
         auto rowSelection=selectedRow(rows);
         if (touched && x>=246) {
-            if (y>=184 && y<624) {
+            if(y>=116 && y<160 && x>=994 && x<1244)
+                buttons|=x<1110?HidNpadButton_ZL:HidNpadButton_ZR;
+            else if (y>=184 && y<624) {
                 const auto row=static_cast<std::size_t>((y-184)/55);
                 const auto index=rowSelection/8*8+row;
                 if (index<rows.size()) {rowSelection=index;buttons|=HidNpadButton_A;}
             } else if (y>=674) {
-                if (x<520) buttons|=HidNpadButton_B;
-                else if (x>=850) buttons|=HidNpadButton_A;
+                if (x>=274 && x<513) buttons|=HidNpadButton_B;
+                else if (x>=1000 && x<1244) buttons|=HidNpadButton_A;
             }
         }
         if (buttons & HidNpadButton_B) {
@@ -765,6 +767,9 @@ public:
             return;
         }
         if(rows.empty()) return;
+        if ((buttons & HidNpadButton_ZL) && rowSelection>=8) rowSelection-=8;
+        if ((buttons & HidNpadButton_ZR) && rowSelection/8*8+8<rows.size())
+            rowSelection=std::min(rowSelection+8,rows.size()-1);
         if ((buttons & HidNpadButton_Up) && rowSelection>0) --rowSelection;
         if ((buttons & HidNpadButton_Down) && rowSelection+1<rows.size()) ++rowSelection;
         taskSelected=rows[rowSelection];
@@ -802,7 +807,7 @@ public:
         ui.begin();
         ui.rect(0,0,246,720,RGBA8_MAXALPHA(20,28,44));
         ui.text(28,26,"Ntream",34,white,210);
-        ui.text(30,72,"v0.0.69 / 文件管理",18,muted,210);
+        ui.text(30,72,"v0.0.70 / 文件管理",18,muted,210);
         const char* labels[]={"游戏源","聚合搜索","我的网盘","下载管理"};
         for (int i=0;i<4;++i) {
             const bool active=i==(cloudPage?2:3);
@@ -826,8 +831,16 @@ public:
         const bool hasToday=localtime_r(&now,&today)!=nullptr;
         const auto rows=visibleTaskRows();
         const auto current=selectedRow(rows);
-        if(openBatch)
-            ui.text(286,164,"批量下载 / "+std::to_string(rows.size())+" 个文件",16,muted,800);
+        if(openBatch && !rows.empty()) {
+            const auto& relative=tasks[rows.front()]->relativeDirectory;
+            const auto folder=relative.empty()?"批量下载":relative.substr(0,relative.find('/'));
+            ui.filename(286,164,folder+" · "+std::to_string(rows.size())+" 个文件",16,muted,690);
+        }
+        if(rows.size()>8) {
+            if(current>=8) {ui.rect(994,119,111,38,focus);ui.text(1004,125,"ZL 上页",16,accent,94);}
+            if(current/8*8+8<rows.size()) {ui.rect(1117,119,123,38,focus);ui.text(1129,125,"ZR 下页",16,accent,98);}
+            ui.text(890,125,std::to_string(current/8+1)+"/"+std::to_string((rows.size()+7)/8),16,muted,100);
+        }
         const auto base=current/8*8;
         for(std::size_t i=base;i<std::min(base+8,rows.size());++i) {
             const auto& t=*tasks[rows[i]];const int y=184+static_cast<int>(i-base)*55;
@@ -881,7 +894,14 @@ public:
         } else {
             ui.text(280,650,historyError ? "下载历史保存失败，请检查 SD 卡" : notice,16,muted,950);
         }
-        ui.text(280,684,"B 返回   L/R 切换   A 操作菜单",17,muted,950);
+        ui.rect(274,680,235,34,panel);
+        ui.text(288,685,openBatch?"B 返回下载列表":"B 返回",17,muted,210);
+        ui.text(540,685,"L/R  切换网盘",17,muted,400);
+        if(!rows.empty()) {
+            ui.rect(1000,680,244,34,focus);
+            const bool grouped=!openBatch && tasks[rows[current]]->batchId;
+            ui.text(1016,685,grouped?"A 查看文件":"A 操作菜单",17,accent,214);
+        }
         if(taskDetails&&taskSelected<tasks.size()){
             const auto& t=*tasks[taskSelected];
             ui.rect(400,130,770,470,RGBA8_MAXALPHA(12,20,33));
