@@ -51,6 +51,15 @@ int main(int argc, char** argv) {
     check(ntream::filenameScrollOffset(90,1200)==0 && ntream::filenameScrollOffset(90,2200)==45 &&
           ntream::filenameScrollOffset(90,3300)==90 && ntream::filenameScrollOffset(90,4400)==0,
           "filename scroll pauses at each end");
+    std::tm today{};
+    today.tm_year=126; today.tm_mon=11; today.tm_mday=24; today.tm_yday=357;
+    auto finished=today;
+    finished.tm_hour=9; finished.tm_min=5;
+    check(ntream::formatDownloadDate(finished,today)=="09:05", "same-day completion time");
+    finished.tm_yday--; finished.tm_mday--;
+    check(ntream::formatDownloadDate(finished,today)=="12-23", "same-year completion date");
+    finished.tm_year--;
+    check(ntream::formatDownloadDate(finished,today)=="2025-12-23", "previous-year completion date");
     const std::string dir=argv[3];
     ntream::DownloadProgress transfer;
     auto exists=[&](const std::string& name){struct stat s{};return stat((dir+"/"+name).c_str(),&s)==0;};

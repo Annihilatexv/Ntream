@@ -29,6 +29,7 @@ class DownloadCenter {
         std::uint64_t accountEpoch=0;
         bool fromCloud=false;
         bool historyOnly=false;
+        std::time_t completedAt=0;
         bool installAfterDownload=false;
         bool cancelRequested=false;
         std::atomic<bool> authorizing{false};
@@ -92,7 +93,21 @@ class DownloadCenter {
                 task->historyOnly = true;
                 task->progress.received.store(received);
                 task->progress.total.store(total);
-                if (status == "complete") task->state = State::Complete;
+                if (status == "complete") {
+                    task->state = State::Complete;
+                    const auto completedAt=item.find("completedAt");
+                    if(completedAt!=item.end() && completedAt->is_number_integer()) {
+                        const auto seconds=completedAt->get<std::int64_t>();
+                        if(seconds>0 && seconds<=253402300799LL) task->completedAt=static_cast<std::time_t>(seconds);
+                    }
+                    if(!task->completedAt) {
+                        struct stat info{};
+                        if(stat((std::string(root)+"/"+task->name).c_str(),&info)==0 &&
+                           S_ISREG(info.st_mode) && info.st_size>=0 &&
+                           static_cast<std::uint64_t>(info.st_size)==total && info.st_mtime>0)
+                            task->completedAt=info.st_mtime;
+                    }
+                }
                 else if (status == "failed") task->state = State::Failed;
                 else if (status == "cancelled") task->state = State::Cancelled;
                 else if (status == "interrupted") task->state = State::Interrupted;
@@ -113,7 +128,7 @@ class DownloadCenter {
                     task->state == State::Failed ? "failed" :
                     task->state == State::Cancelled ? "cancelled" : "interrupted";
                 rows.push_back({{"name", task->name}, {"state", status}, {"quark", task->fromCloud},
-                    {"received", task->progress.received.load()}, {"total", task->progress.total.load()}});
+                    {"completedAt", task->state==State::Complete ? task->completedAt : 0}, {"received", task->progress.received.load()}, {"total", task->progress.total.load()}});
             }
             const auto data = nlohmann::json{{"schema", 1}, {"tasks", std::move(rows)}}.dump();
             if (data.size() > 16384) return false;
@@ -516,6 +531,7 @@ public:
                 running->progress.received.store(0);
                 notice="任务已取消，临时文件已清理";
             }
+            if (running->state==State::Complete) running->completedAt=std::time(nullptr);
             if (running->state==State::Complete && running->installAfterDownload && !running->cancelRequested)
                 queueInstall(root,running->name);
             running=nullptr;
@@ -565,6 +581,7 @@ public:
             if (running->cancelRequested && running->result.ok() &&
                 deleteLocal(std::string(root)+"/"+running->name, true))
                 running->state=State::Cancelled;
+            if (running->state==State::Complete) running->completedAt=std::time(nullptr);
             running=nullptr;
             saveHistory();
         }
@@ -701,7 +718,7 @@ public:
         ui.begin();
         ui.rect(0,0,246,720,RGBA8_MAXALPHA(20,28,44));
         ui.text(28,26,"Ntream",34,white,210);
-        ui.text(30,72,"v0.0.65 / 文件管理",18,muted,210);
+        ui.text(30,72,"v0.0.66 / 文件管理",18,muted,210);
         const char* labels[]={"游戏源","聚合搜索","我的网盘","下载管理"};
         for (int i=0;i<4;++i) {
             const bool active=i==(cloudPage?2:3);
@@ -720,6 +737,9 @@ public:
         const auto completed = std::count_if(tasks.begin(), tasks.end(),
             [](const auto& task) { return task->state == State::Complete; });
         ui.text(286,124,"已完成 "+std::to_string(completed)+"    全部 "+std::to_string(tasks.size())+"/32",19,white,690);
+        const auto now=std::time(nullptr);
+        std::tm today{};
+        const bool hasToday=localtime_r(&now,&today)!=nullptr;
         const auto base=taskSelected/8*8;
         for(std::size_t i=base;i<std::min(base+8,tasks.size());++i) {
             const auto& t=*tasks[i];const int y=184+static_cast<int>(i-base)*55;
@@ -728,7 +748,11 @@ public:
             const bool completed=t.state==State::Complete;
             ui.filename(286,y+(completed?12:3),(t.fromCloud?"[夸克] ":"")+t.name,20,white,674);
             if (completed) {
-                ui.text(966,y+11,ntream::formatDownloadBytes(total?total:received),21,white,262,true);
+                std::tm finished{};
+                const auto date=hasToday && t.completedAt>0 && localtime_r(&t.completedAt,&finished)
+                    ? ntream::formatDownloadDate(finished,today) : std::string{};
+                ui.text(966,y+(date.empty()?11:3),ntream::formatDownloadBytes(total?total:received),20,white,262,true);
+                if(!date.empty()) ui.text(966,y+27,date,15,muted,262,true);
                 continue;
             }
             const auto status=t.progress.pause.load() && t.state==State::Running ? "已暂停" :

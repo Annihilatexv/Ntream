@@ -1,9 +1,17 @@
 #pragma once
 
 #include <cstdint>
+#include <ctime>
 #include <string>
 
 namespace ntream {
+inline std::string formatDownloadDate(const std::tm& completed, const std::tm& today) {
+    const char* format = completed.tm_year != today.tm_year ? "%Y-%m-%d" :
+        completed.tm_yday == today.tm_yday ? "%H:%M" : "%m-%d";
+    char label[24]{};
+    return std::strftime(label, sizeof(label), format, &completed) ? label : "";
+}
+
 inline std::string formatDownloadBytes(std::uint64_t bytes) {
     constexpr std::uint64_t mib = 1024ULL * 1024;
     constexpr std::uint64_t gib = mib * 1024;
