@@ -731,6 +731,7 @@ public:
     void restoreQuarkSession() { if(ready) cloud.restoreSessionForShare(); }
     bool quarkSessionPending() const { return cloud.sessionCheckPending(); }
     std::string quarkSession() const { return cloud.connectedSession(); }
+    bool cloudTouchDrag(int step) { return cloudPage ? cloud.touchDrag(step) : false; }
     bool enqueueCloud(const std::vector<ntream::CloudEntry>& files,std::uint64_t epoch,std::string& message,bool autoInstall){
         return enqueueCloudImpl(files,epoch,message,autoInstall);
     }
@@ -972,7 +973,7 @@ public:
         ui.begin();
         ui.rect(0,0,246,720,RGBA8_MAXALPHA(20,28,44));
         ui.text(28,26,"Ntream",34,white,210);
-        ui.text(30,72,"v0.0.79 / 文件管理",18,muted,210);
+        ui.text(30,72,"v0.0.80 / 文件管理",18,muted,210);
         const char* labels[]={"游戏源","聚合搜索","我的网盘","下载管理"};
         for (int i=0;i<4;++i) {
             const bool active=i==(cloudPage?2:3);

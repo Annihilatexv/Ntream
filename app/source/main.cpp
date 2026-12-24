@@ -25,7 +25,7 @@
 
 namespace {
 using namespace ntream;
-constexpr const char* Version = "0.0.79";
+constexpr const char* Version = "0.0.80";
 std::string readFile(const std::string& path, std::size_t limit) {
     std::ifstream file(path, std::ios::binary);
     if (!file) throw std::runtime_error("Cannot open configuration/resource file");
@@ -279,7 +279,7 @@ int main() {
     if (!ui.initialize()) {
         ui.close();
         consoleInit(nullptr);
-        std::printf("Ntream v0.0.79: graphics/shared font initialization failed. Press + to exit.\n");
+        std::printf("Ntream v0.0.80: graphics/shared font initialization failed. Press + to exit.\n");
         padConfigureInput(1, HidNpadStyleSet_NpadStandard);
         PadState fallbackPad;
         padInitializeDefault(&fallbackPad);
@@ -549,8 +549,24 @@ int main() {
     bool shareDirNameScrolling=false;
     std::size_t shareDirNameSelected=0;
     auto shareDirNameSince=Clock::now();
-    int shareDirTouchY=-1;
-    bool shareDirDragged=false;
+    // Unified touch gesture state for share dialog and cloud directory.
+    struct TouchGesture {
+        bool active=false, dragged=false;
+        int startX=0, startY=0, lastX=0, lastY=0;
+        int accumY=0;
+        static constexpr int threshold=26;
+        void begin(int x,int y){active=true;dragged=false;startX=lastX=x;startY=lastY=y;accumY=0;}
+        bool move(int x,int y){
+            if(!active)return false;
+            const int dy=y-lastY,dx=x-lastX;
+            lastX=x;lastY=y;
+            if(!dragged && std::abs(y-startY)>=threshold && std::abs(y-startY)>std::abs(x-startX))
+                dragged=true;
+            if(dragged)accumY+=dy;
+            return dragged;
+        }
+        void end(){active=false;dragged=false;accumY=0;}
+    } shareTouch, cloudTouch;
     constexpr std::size_t shareDirVisibleRows=5;
     auto shareDirFirst=[&] { return shareDirSelected/shareDirVisibleRows*shareDirVisibleRows; };
     std::string shareDirStatus;
@@ -779,79 +795,117 @@ int main() {
         }
         if (downloads.open()) {
             if (buttons & HidNpadButton_Plus) break;
-            if (buttons || newTouch) downloads.input(buttons,newTouch,touchX,touchY);
+            if (touching && !touchHeld) cloudTouch.begin(touch.touches[0].x,touch.touches[0].y);
+            else if (touching && touchHeld && cloudTouch.active) {
+                cloudTouch.move(touch.touches[0].x,touch.touches[0].y);
+                if (cloudTouch.dragged && cloudTouch.accumY!=0) {
+                    const int step=cloudTouch.accumY/55;
+                    if(step!=0) {
+                        cloudTouch.accumY-=step*55;
+                        if(downloads.cloudTouchDrag(step)) dirty=true;
+                    }
+                }
+            }
+            const bool cloudDrag=!touching && cloudTouch.active && cloudTouch.dragged;
+            if (!touching && cloudTouch.active) cloudTouch.end();
+            if (!cloudDrag && (buttons || newTouch)) downloads.input(buttons,newTouch,touchX,touchY);
             touchHeld=touching;
             if (!downloads.open()) dirty=true;
-            else if (buttons || newTouch || downloadChanged) downloads.draw(ui);
+            else if (buttons || newTouch || downloadChanged || cloudDrag) downloads.draw(ui);
             svcSleepThread(16000000);
             continue;
         }
         if (shareMenuOpen || shareActionOpen || shareDirOpen) {
-            if (!touching && shareDirTouchY>=0) {
-                if(shareDirOpen && !shareDirDragged && !dirJob.active) {
-                    const auto row=shareDirFirst()+static_cast<std::size_t>((shareDirTouchY-224)/48);
-                    if(row<shareDirEntries.size() && shareDirEntries[row].directory) {
-                        shareDirPath.push_back(shareDirEntries[row]);
-                        shareDirSelected=0;
-                        requestShareDir(1);
+            // Continuous drag tracking: only a tap (no drag) triggers actions.
+            if (touching && !touchHeld) {
+                const int x=touch.touches[0].x, y=touch.touches[0].y;
+                shareTouch.begin(x,y);
+                cloudTouch.begin(x,y);
+            } else if (touching && touchHeld && shareTouch.active) {
+                shareTouch.move(touch.touches[0].x, touch.touches[0].y);
+                if (shareTouch.dragged && shareTouch.accumY!=0) {
+                    const int step=shareTouch.accumY/44;
+                    if (step!=0) {
+                        shareTouch.accumY-=step*44;
+                        if (shareDirOpen && !shareDirEntries.empty()) {
+                            shareDirSelected=static_cast<std::size_t>(std::clamp(
+                                static_cast<int>(shareDirSelected)+step,0,static_cast<int>(shareDirEntries.size())-1));
+                            dirty=true;
+                        } else if (shareActionOpen && !shareJob.active) {
+                            const auto rows=previewRows();
+                            if (!rows.empty()) {
+                                const auto next=static_cast<std::size_t>(std::clamp(
+                                    static_cast<int>(previewCursor)+step,0,static_cast<int>(rows.size())-1));
+                                if (next/5!=previewCursor/5) {
+                                    // Auto page turn on drag across the 5-row window.
+                                    if (next/5>previewCursor/5 && previewCursor/5*5+5<rows.size()) previewCursor=previewCursor/5*5+5;
+                                    else if (next/5<previewCursor/5 && previewCursor>=5) previewCursor-=5;
+                                } else previewCursor=next;
+                                dirty=true;
+                            }
+                        }
                     }
                 }
-                shareDirTouchY=-1;
             }
-            if (shareDirOpen && touching && touchHeld && shareDirTouchY>=0 && !shareDirEntries.empty()) {
-                const int delta=shareDirTouchY-touch.touches[0].y;
-                if (delta>=40 || delta<=-40) {
-                    shareDirSelected=static_cast<std::size_t>(std::clamp(static_cast<int>(shareDirSelected)+delta/40,0,static_cast<int>(shareDirEntries.size())-1));
-                    shareDirTouchY=touch.touches[0].y;
-                    shareDirDragged=true;
-                    dirty=true;
-                }
-            }
-            if (touching && !touchHeld) {
-                const int x=touch.touches[0].x,y=touch.touches[0].y;
-                if (confirmShareSave) {
-                    if(y>=520 && y<570 && x>=426 && x<994)
-                        buttons|=x<710?HidNpadButton_B:HidNpadButton_A;
-                } else if (shareDirOpen) {
-                    if(x>=426 && x<994 && y>=224 && y<464) {shareDirTouchY=y;shareDirDragged=false;}
-                    if (x>=430 && x<990 && y>=520 && y<570) chooseSaveDir();
-                    else if (x<380 || x>1040 || y<86 || y>652) {shareDirOpen=false;shareActionOpen=true;dirty=true;}
-                } else if (shareActionOpen) {
-                    if (x>=872 && x<994 && y>=162 && y<212) openShareDir();
-                    else if (y>=218 && y<268 && x>=820 && x<994) buttons|=HidNpadButton_Y;
-                    else if (x>=418 && x<1006 && y>=274 && y<494 && !shareJob.active) {
-                        const auto rows=previewRows();
-                        const auto row=previewCursor/5*5+static_cast<std::size_t>((y-276)/44);
-                        if(row<rows.size()) {
-                            previewCursor=row;
-                            if(x<548)togglePreview(rows[row]);else {
-                                if(shareJob.preview.nodes[rows[row]].entry.directory) buttons|=HidNpadButton_A;
-                                else togglePreview(rows[row]);
+            if (!touching && shareTouch.active) {
+                const bool dragged=shareTouch.dragged;
+                const int x=shareTouch.startX, y=shareTouch.startY;
+                shareTouch.end();
+                if (!dragged) {
+                    if (confirmShareSave) {
+                        if(y>=520 && y<570 && x>=426 && x<994)
+                            buttons|=x<710?HidNpadButton_B:HidNpadButton_A;
+                    } else if (shareDirOpen) {
+                        // Row geometry matches draw(): y=222 + i*47, height 43.
+                        if(x>=426 && x<994 && y>=222 && y<222+static_cast<int>(shareDirVisibleRows)*47) {
+                            const auto rel=static_cast<std::size_t>((y-222)/47);
+                            const auto row=shareDirFirst()+rel;
+                            if(row<shareDirEntries.size()){
+                                shareDirSelected=row;
+                                if(shareDirEntries[row].directory) {
+                                    shareDirPath.push_back(shareDirEntries[row]);
+                                    shareDirSelected=0;requestShareDir(1);
+                                }
                             }
+                        } else if (x>=430 && x<990 && y>=520 && y<570) chooseSaveDir();
+                        else if (x<380 || x>1040 || y<86 || y>652) {shareDirOpen=false;shareActionOpen=true;dirty=true;}
+                    } else if (shareActionOpen) {
+                        if (x>=872 && x<994 && y>=162 && y<212) openShareDir();
+                        else if (y>=218 && y<268 && x>=820 && x<994) buttons|=HidNpadButton_Y;
+                        else if (x>=418 && x<1006 && y>=276 && y<276+5*44 && !shareJob.active) {
+                            const auto rows=previewRows();
+                            const auto row=previewCursor/5*5+static_cast<std::size_t>((y-276)/44);
+                            if(row<rows.size()) {
+                                previewCursor=row;
+                                if(x<548)togglePreview(rows[row]);else {
+                                    if(shareJob.preview.nodes[rows[row]].entry.directory) buttons|=HidNpadButton_A;
+                                    else togglePreview(rows[row]);
+                                }
+                                dirty=true;
+                            }
+                        } else if(x>=418 && x<1006 && y>=492 && y<516 && !shareJob.active) {
+                            const auto rows=previewRows();
+                            if(x<710 && previewCursor>=5) previewCursor-=5;
+                            else if(x>=710 && previewCursor/5*5+5<rows.size())
+                                previewCursor=previewCursor/5*5+5;
                             dirty=true;
-                        }
-                    } else if(x>=418 && x<1006 && y>=492 && y<516 && !shareJob.active) {
-                        const auto rows=previewRows();
-                        if(x<710 && previewCursor>=5) previewCursor-=5;
-                        else if(x>=710 && previewCursor/5*5+5<rows.size())
-                            previewCursor=previewCursor/5*5+5;
-                        dirty=true;
-                    } else if (x>=426 && x<994 && y>=520 && y<570)
-                        buttons|=x<710?HidNpadButton_L:HidNpadButton_R;
-                    else if (x<380 || x>1040 || y<86 || y>652) buttons|=HidNpadButton_B;
-                } else if (shareMenuOpen) {
-                    if (x>=426 && x<994 && y>=224 && y<224+static_cast<int>(std::min<std::size_t>(shareLinks.size()-(shareChoice/5*5),5))*48) {
-                        const auto i=static_cast<std::size_t>((y-224)/48);
-                        shareChoice=i;
-                        if(shareJob.active) {message="转存进行中";}
-                        else {shareActionOpen=true;resetPreview();}
-                        dirty=true;
-                    } else if (x>=430 && x<990 && y>=520 && y<570) {
-                        if (!shareJob.active && shareJob.result.ok() && !shareJob.status.empty()) closeShareMenu();
-                        else if (shareJob.active) {shareJob.cancel.store(true);shareJob.status="正在取消…";}
-                        else {shareActionOpen=true;resetPreview();}
-                        dirty=true;
-                    } else if (x<380 || x>1040 || y<86 || y>652) {closeShareMenu();}
+                        } else if (x>=426 && x<994 && y>=520 && y<570)
+                            buttons|=x<710?HidNpadButton_L:HidNpadButton_R;
+                        else if (x<380 || x>1040 || y<86 || y>652) buttons|=HidNpadButton_B;
+                    } else if (shareMenuOpen) {
+                        if (x>=426 && x<994 && y>=224 && y<224+static_cast<int>(std::min<std::size_t>(shareLinks.size()-(shareChoice/5*5),5))*48) {
+                            const auto i=static_cast<std::size_t>((y-224)/48);
+                            shareChoice=i;
+                            if(shareJob.active) {message="转存进行中";}
+                            else {shareActionOpen=true;resetPreview();}
+                            dirty=true;
+                        } else if (x>=430 && x<990 && y>=520 && y<570) {
+                            if (!shareJob.active && shareJob.result.ok() && !shareJob.status.empty()) closeShareMenu();
+                            else if (shareJob.active) {shareJob.cancel.store(true);shareJob.status="正在取消…";}
+                            else {shareActionOpen=true;resetPreview();}
+                            dirty=true;
+                        } else if (x<380 || x>1040 || y<86 || y>652) {closeShareMenu();}
+                    }
                 }
                 buttons=0;
             }
@@ -1192,7 +1246,7 @@ int main() {
             shareJob.active=false;
             if(shareJob.previewOnly) {
                 if(!shareJob.cancel.load() && shareJob.preview.error.empty())
-                    shareJob.selected.assign(shareJob.preview.nodes.size(),true);
+                    shareJob.selected.assign(shareJob.preview.nodes.size(),false);
             } else if(!shareJob.error.empty()) {
                 message="夸克转存失败："+shareJob.error;
                 shareJob.status.clear();

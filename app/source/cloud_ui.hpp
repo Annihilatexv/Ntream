@@ -434,31 +434,47 @@ public:
         }
         closeMenu();return true;
     }
+    // Touch gesture support: drag moves the selection / turns pages; only a tap
+    // (no drag) triggers open / mark / menu actions.
+    bool touchDrag(int dy) {
+        if(menu!=Menu::None || entries.empty())return false;
+        const int step=dy/55;
+        if(!step)return false;
+        const int next=static_cast<int>(std::clamp(static_cast<int>(selected)+step,0,static_cast<int>(entries.size())-1));
+        if(next==static_cast<int>(selected))return false;
+        // Auto page turn when dragging past the visible 8-row window.
+        if(next/8>selected/8 && hasNext && !job){++page;restoreSelected=0;selected=0;request();return true;}
+        if(next/8<selected/8 && page>1 && !job){--page;restoreSelected=0;selected=0;request();return true;}
+        selected=static_cast<std::size_t>(next);
+        return true;
+    }
+    void touchTap(int x,int y,u64& buttons) {
+        if(menu!=Menu::None)return;
+        if(y>=116&&y<160&&x>=985){
+            if(connected&&loaded&&!job){
+                if(!marked.empty())openMenu(Menu::Batch);
+                else if(selected<entries.size())openMenu(Menu::File);
+                return;
+            }
+            buttons|=HidNpadButton_X;
+        }else if(y>=184&&y<624&&loaded){
+            auto i=selected/8*8+static_cast<std::size_t>((y-184)/55);
+            if(i<entries.size()){
+                selected=i;
+                if(x<345)buttons|=HidNpadButton_X;
+                else buttons|=HidNpadButton_A;
+            }
+        }else if(y>=674){
+            if(x<470)buttons|=HidNpadButton_B;
+            else if(x<670)buttons|=HidNpadButton_Y;
+            else if(x<845)buttons|=HidNpadButton_ZL;
+            else if(x<1020)buttons|=HidNpadButton_ZR;
+            else buttons|=HidNpadButton_Minus;
+        }
+    }
     bool input(u64 buttons,bool touched,int x,int y,const Enqueue& enqueue) {
         if(menu!=Menu::None)return menuInput(buttons,touched,x,y,enqueue);
-        if(touched){
-            if(y>=116&&y<160&&x>=985){
-                if(connected&&loaded&&!job){
-                    if(!marked.empty())openMenu(Menu::Batch);
-                    else if(selected<entries.size())openMenu(Menu::File);
-                    return true;
-                }
-                buttons|=HidNpadButton_X;
-            }else if(y>=184&&y<624&&loaded){
-                auto i=selected/8*8+static_cast<std::size_t>((y-184)/55);
-                if(i<entries.size()){
-                    selected=i;
-                    if(x<345)buttons|=HidNpadButton_X;
-                    else buttons|=HidNpadButton_A;
-                }
-            }else if(y>=674){
-                if(x<470)buttons|=HidNpadButton_B;
-                else if(x<670)buttons|=HidNpadButton_Y;
-                else if(x<845)buttons|=HidNpadButton_ZL;
-                else if(x<1020)buttons|=HidNpadButton_ZR;
-                else buttons|=HidNpadButton_Minus;
-            }
-        }
+        if(touched)touchTap(x,y,buttons);
         if(buttons&HidNpadButton_Minus){logout();return true;}
         if(buttons&HidNpadButton_B){
             if(job){job->cancel.store(true);notice="正在取消；按 X 可重新扫码";return true;}

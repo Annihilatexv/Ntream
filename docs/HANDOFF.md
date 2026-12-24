@@ -373,6 +373,10 @@ XCZ 与 XCI 使用相同的 HEAD 卡头、根 HFS0 与 secure HFS0 容器，区�
 转存先确认目标和所选条目，运行中锁定选择，结果保留在面板。仅在成功加入下载队列后进入下载管理。下载列表支持 ZL/ZR 与顶部上一页和下一页按钮，文件夹内显示组名和返回提示。真机待复测。
 
 
+## v0.0.80 分享默认不勾选与目录触屏滑动手势
+
+main.cpp previewOnly 完成分支由 selected.assign(n,true) 改为 false。新增 TouchGesture（threshold=26，按像素累积 accumY）处理分享面板与网盘目录触摸；shareDirOpen 行坐标对齐 draw() 的 222+i*47，松手 !dragged 才执行进入/勾选。CloudBrowser 新增 touchDrag(step)/touchTap(x,y,buttons)，DownloadCenter 转发 cloudTouchDrag，main.cpp 仅在非拖动时调用 downloads.input。版本号 0.0.80。
+
 ## v0.0.79 下载管理图标与多选、浏览与布局优化
 
 ui.hpp/ui.cpp 新增 fileIcon(x,y,kind,focused) 与 checkBox(x,y,size,checked,accent)，main.cpp 分享列表与 download_ui.hpp 下载列表共用。DownloadCenter 新增 markedTasks、toggleMark/toggleMarkAll/openMarkedMenu/applyMarkedAction 与 DownloadAction::Marked*；X/Y/A 与触屏左区(x<310)接入多选。main.cpp 移除 !sourceFocus && Up && selected%6<3 自动 sourceFocus，改为 StickLUp/点击来源栏；L/R 翻页加 !busy() 与 mode!=Search、空页提示与页码上限；顶部标题栏与底部提示加色块分隔。版本号 0.0.79。 CI #129（run 51613687836，提交 d90adfd）build+host-tests 均 success，ZIP sha256 `2daf872c1dab0580c48deb8b56e8ad811fc0b1ec1680b580a6ef2d6e467b1c50`，NRO sha256 `ac73484bf1422e63fc769a75b7951672b839189b1879ce624967eb7a7c88f907`（3999196 B）。已部署至 192.168.1.171（回读一致，备份 Ntream-before-v0.0.79.nro）。
