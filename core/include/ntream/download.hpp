@@ -4,9 +4,9 @@
 #include <string>
 
 namespace ntream {
-// First-stage direct HTTPS file transfer. No credentials are persisted.
-// A FAT32-compatible single-file ceiling; split/resume are future work.
-constexpr std::uint64_t MaxDownloadBytes = 0xffffffffULL;
+// Single-file ceiling for exFAT SD cards (Switch with Atmosphere).
+// Ranged downloads use 64-bit offsets; no split-file assembly is performed.
+constexpr std::uint64_t MaxDownloadBytes = 64ULL * 1024 * 1024 * 1024;
 struct DownloadProgress {
     std::atomic<std::uint64_t> received{0}, total{0};
     std::atomic<bool> cancel{false}, pause{false};

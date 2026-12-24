@@ -373,6 +373,10 @@ XCZ 与 XCI 使用相同的 HEAD 卡头、根 HFS0 与 secure HFS0 容器，区�
 转存先确认目标和所选条目，运行中锁定选择，结果保留在面板。仅在成功加入下载队列后进入下载管理。下载列表支持 ZL/ZR 与顶部上一页和下一页按钮，文件夹内显示组名和返回提示。真机待复测。
 
 
+## v0.0.91 大文件上限、同名跳过、行距与剩余时间
+
+download.hpp MaxDownloadBytes 0xffffffff → 64GiB；download_ui.hpp enqueueCloudImpl 逐项跳过已存在/重复文件并计数；main.cpp 两处已选计数排除目录；download_ui.hpp 行高 62/步距 66/每页 7 行（menuTop/分页/触摸热区 y<646/rowSelection 全部同步），组行与组头部显示 formatDownloadEta 剩余时间。版本号 0.0.91。
+
 ## v0.0.90 自动安装、分组行信息、浅色弹窗与资源布局修复
 
 main.cpp 转存完成回调 autoInstall 改为 shareJob.mode==SaveAndDownload 且全为可安装文件；download_ui.hpp 组行第二行显示 groupRate/完成日期；分享/筛选/登录弹窗改用 theme::card/cardElevated/separator/focus/imageAlpha 等；资源面板 rx=x+326 rw=w-338、链接文本宽 rw-116、按钮 80px 右对齐、截图计数右对齐。版本号 0.0.90。 CI run 51654665647（提交 55c580d）build+host-tests 均 success，ZIP sha256 `f9a3b0a08b689c5c4d7f766bf2436b49a8492167a7860a0ad650029257659c33`，NRO sha256 `2f06694e81ae7dbe03f9e5c9a57788a0f1123db42be750917ea3533990fb2c32`（4027868 B）。已部署至 192.168.1.171（回读一致，备份 Ntream-before-v0.0.90.nro）。

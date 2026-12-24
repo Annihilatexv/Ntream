@@ -27,7 +27,7 @@
 
 namespace {
 using namespace ntream;
-constexpr const char* Version = "0.0.90";
+constexpr const char* Version = "0.0.91";
 std::string readFile(const std::string& path, std::size_t limit) {
     std::ifstream file(path, std::ios::binary);
     if (!file) throw std::runtime_error("Cannot open configuration/resource file");
@@ -281,7 +281,7 @@ int main() {
     if (!ui.initialize()) {
         ui.close();
         consoleInit(nullptr);
-        std::printf("Ntream v0.0.90: graphics/shared font initialization failed. Press + to exit.\n");
+        std::printf("Ntream v0.0.91: graphics/shared font initialization failed. Press + to exit.\n");
         padConfigureInput(1, HidNpadStyleSet_NpadStandard);
         PadState fallbackPad;
         padInitializeDefault(&fallbackPad);
@@ -1786,7 +1786,8 @@ int main() {
                 ui.roundRect(402,108,616,522,ntream::theme::radiusCard-1,ntream::theme::card);
                 const auto session=downloads.quarkSession();
                 if(confirmShareSave) {
-                    const auto picked=std::count(shareJob.selected.begin(),shareJob.selected.end(),true);
+                    const auto picked=[&]{std::size_t n=0;for(std::size_t i=0;i<shareJob.selected.size();++i)
+                        if(shareJob.selected[i] && i<shareJob.preview.nodes.size() && !shareJob.preview.nodes[i].entry.directory)++n;return n;}();
                     ui.text(426,124,"确认保存",28,white,570);
                     ui.text(426,185,confirmedShareMode==ShareSaveMode::SaveOnly?"保存所选项":"保存并下载所选项",22,accent,570);
                     ui.text(426,243,"已选 "+std::to_string(picked)+" 项",20,white,570);
@@ -1847,7 +1848,8 @@ int main() {
                     ui.filename(434,175,pathText,19,white,430);
 
                     // Folder / toolbar card
-                    const auto count=std::count(shareJob.selected.begin(),shareJob.selected.end(),true);
+                    const auto count=[&]{std::size_t n=0;for(std::size_t i=0;i<shareJob.selected.size();++i)
+                        if(shareJob.selected[i] && i<shareJob.preview.nodes.size() && !shareJob.preview.nodes[i].entry.directory)++n;return n;}();
                     ui.rect(418,218,588,50,cardAlt);
                     ui.text(710,232,"已选 "+std::to_string(count),16,muted,105);
                     ui.rect(820,224,174,38,ntream::theme::focus);
