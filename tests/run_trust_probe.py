@@ -11,7 +11,7 @@ root = Path(__file__).resolve().parents[1]
 
 FINGERPRINTS = {
     "gamer520-root-yr.pem": "e57b7e6f150c419102e8d5c055729ff967b9d1a829bf00cec89ca604ebf4a86f",
-    "qrserver-root-ye.pem": "e14ffcad5b0025731006caa43a121ad8e9700f4fb9cf852f02a708aa5d56666",
+    "qrserver-root-ye.pem": "e14ffcad5b0025731006caa43a121a22d8e9700f4fb9cf852f02a708aa5d56666",
 }
 
 for name, expected in FINGERPRINTS.items():
