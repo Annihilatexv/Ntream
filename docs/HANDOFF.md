@@ -375,7 +375,7 @@ XCZ 与 XCI 使用相同的 HEAD 卡头、根 HFS0 与 secure HFS0 容器，区�
 
 ## v0.0.88 图标解码修复、顶部重排与截图查看器闪屏修复
 
-themedIcon 改为 data[py*24+px] 单 hex 字符解码（v0.0.87 误按每字节 2 像素解码导致图标错位）；icons.hpp 增加 file/package/archive；download_ui 类型映射改为 分组=文件夹(2)、游戏包=archive(14)、NRO=package(13)、普通=file(12)。main.cpp 顶部：来源胶囊 y=16、主题按钮 (1178,14)、筛选 y=110（宽 360）、页码 (1024,110)，网格 y=160 步长 158 高 150。详情 x=293 w=940；资源条目高 56 含 link.url；截图查看器移入同帧绘制避免二次提交闪屏。版本号 0.0.88。
+themedIcon 改为 data[py*24+px] 单 hex 字符解码（v0.0.87 误按每字节 2 像素解码导致图标错位）；icons.hpp 增加 file/package/archive；download_ui 类型映射改为 分组=文件夹(2)、游戏包=archive(14)、NRO=package(13)、普通=file(12)。main.cpp 顶部：来源胶囊 y=16、主题按钮 (1178,14)、筛选 y=110（宽 360）、页码 (1024,110)，网格 y=160 步长 158 高 150。详情 x=293 w=940；资源条目高 56 含 link.url；截图查看器移入同帧绘制避免二次提交闪屏。版本号 0.0.88。 CI run 51646662624（提交 4602c8a）build+host-tests 均 success，ZIP sha256 `f1fdec95421e422c0f9eb031e75b95deb842bf75709a02585bd393d4f974260e`，NRO sha256 `fdceb84096498e113031fcab36d8ea166c129c82d8c4c9da3f1d2d966b8d8cbc`（4027868 B）。部署时设备报 Device or resource busy（Ntream 运行中锁定 NRO），用户退出应用后完成换入，已部署至 192.168.1.171（回读一致，备份 Ntream-before-v0.0.88.nro）。
 
 ## v0.0.87 开源图标、精简资源区、截图放大与紧凑卡片
 
