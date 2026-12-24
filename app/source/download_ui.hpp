@@ -78,7 +78,6 @@ class DownloadCenter {
     std::uint64_t lastBatch=0;
     bool visible = false, ready = false;
     bool* settingsOpenPtr = nullptr;
-    void bindSettingsFlag(bool& flag) { settingsOpenPtr=&flag; }
     CloudBrowser cloud;
     bool cloudPage = true, returnToCloud = false, taskDetails = false;
     Task* running = nullptr;
@@ -776,6 +775,7 @@ public:
         taskSelected=0;
     }
     bool open() const { return visible; }
+    void bindSettingsFlag(bool& flag) { settingsOpenPtr=&flag; }
     std::uint64_t accountGeneration() const { return cloud.accountGeneration(); }
     void restoreQuarkSession() { if(ready) cloud.restoreSessionForShare(); }
     bool quarkSessionPending() const { return cloud.sessionCheckPending(); }
