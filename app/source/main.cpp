@@ -1,6 +1,7 @@
 #include <switch.h>
 #include "ui.hpp"
 #include "theme.hpp"
+#include "settings.hpp"
 #include "download_ui.hpp"
 #include "save_target.hpp"
 #include <map>
@@ -26,7 +27,7 @@
 
 namespace {
 using namespace ntream;
-constexpr const char* Version = "0.0.81";
+constexpr const char* Version = "0.0.82";
 std::string readFile(const std::string& path, std::size_t limit) {
     std::ifstream file(path, std::ios::binary);
     if (!file) throw std::runtime_error("Cannot open configuration/resource file");
@@ -280,7 +281,7 @@ int main() {
     if (!ui.initialize()) {
         ui.close();
         consoleInit(nullptr);
-        std::printf("Ntream v0.0.81: graphics/shared font initialization failed. Press + to exit.\n");
+        std::printf("Ntream v0.0.82: graphics/shared font initialization failed. Press + to exit.\n");
         padConfigureInput(1, HidNpadStyleSet_NpadStandard);
         PadState fallbackPad;
         padInitializeDefault(&fallbackPad);
@@ -301,6 +302,8 @@ int main() {
     const bool networkReady = R_SUCCEEDED(sockets) && initializeHttp();
     const bool romfsReady = R_SUCCEEDED(romfsInit());
     DownloadCenter downloads(networkReady);
+    bool settingsOpen = false;
+    downloads.bindSettingsFlag(settingsOpen);
     std::vector<SearchSource> sources;
     std::vector<SourceResult> loaded;
     std::vector<std::unique_ptr<Job>> jobs;
@@ -311,6 +314,7 @@ int main() {
     bool detail = false, dirty = true, configurationReady = false;
     bool sourceFocus = false, pendingLoad = false, preferenceSaveFailed = false;
     BrowsePreferences prefs;
+    theme::setMode(settings::load().mode);
     bool filterOpen = false;
     std::size_t filterGroup = 0, filterChoice = 0;
     try { prefs = parseBrowsePreferences(readFile(BrowseConfig, 4096)); }
@@ -710,6 +714,23 @@ int main() {
         dirty=true;
     };
     auto closeLogin=[&] { if(loginJob.active) loginJob.cancel.store(true);loginOpen=false;loginCode.clear();loginQr={};dirty=true; };
+    auto drawSettingsDialog=[&](SearchUi& ui) {
+        const auto white=ntream::theme::textPrimary, muted=ntream::theme::textSecondary,
+            accent=ntream::theme::accent;
+        ui.beginOverlay();
+        ui.blendRect(380,160,660,460,RGBA8_MAXALPHA(12,20,33),120);
+        ui.roundRect(410,190,600,400,ntream::theme::radiusCard,ntream::theme::card);
+        ui.text(440,212,"设置",30,white,540);
+        ui.rect(430,262,560,1,ntream::theme::separator);
+        ui.text(440,290,"界面模式",22,white,300);
+        ui.roundRect(430,340,560,60,ntream::theme::radiusSmall,ntream::theme::cardElevated);
+        const bool dark=ntream::theme::current()==ntream::theme::Mode::Dark;
+        ui.text(452,358,dark?"暗色模式  ☾":"亮色模式  ☀",22,accent,420);
+        ui.text(465,402,"A / 点击切换",15,muted,300);
+        ui.roundRect(430,520,560,50,ntream::theme::radiusSmall,ntream::theme::focus);
+        ui.text(452,532,"B / 点击  完成",21,accent,420);
+        ui.end();
+    };
     auto moveShot=[&](int direction) {
         const auto n=detailData.screenshots.size();
         if(n) {
@@ -796,6 +817,29 @@ int main() {
         }
         if (downloads.open()) {
             if (buttons & HidNpadButton_Plus) break;
+            if (newTouch && touchX>=1180 && touchX<1238 && touchY>=24 && touchY<76) {
+                settingsOpen=true;dirty=true;touchHeld=touching;svcSleepThread(16000000);continue;
+            }
+            if (settingsOpen) {
+                if (buttons & HidNpadButton_B) settingsOpen=false;
+                if (buttons & HidNpadButton_A) {
+                    ntream::theme::setMode(ntream::theme::current()==ntream::theme::Mode::Dark ?
+                        ntream::theme::Mode::Light : ntream::theme::Mode::Dark);
+                    settings::save(ntream::theme::current());
+                }
+                if (newTouch && touchY>=290 && touchY<360 && touchX>=430 && touchX<1050) {
+                    ntream::theme::setMode(ntream::theme::current()==ntream::theme::Mode::Dark ?
+                        ntream::theme::Mode::Light : ntream::theme::Mode::Dark);
+                    settings::save(ntream::theme::current());
+                }
+                if (newTouch && ((touchX<410 || touchX>1070 || touchY<170 || touchY>600) ||
+                                 (touchY>=520 && touchY<570 && touchX>=430 && touchX<1050)))
+                    settingsOpen=false;
+                downloads.draw(ui);
+                touchHeld=touching;
+                svcSleepThread(16000000);
+                continue;
+            }
             if (touching && !touchHeld) cloudTouch.begin(touch.touches[0].x,touch.touches[0].y);
             else if (touching && touchHeld && cloudTouch.active) {
                 cloudTouch.move(touch.touches[0].x,touch.touches[0].y);
@@ -817,6 +861,7 @@ int main() {
             continue;
         }
         if (shareMenuOpen || shareActionOpen || shareDirOpen) {
+            if (settingsOpen) { shareTouch.end(); dirty=true; svcSleepThread(16000000); continue; }
             // Continuous drag tracking: only a tap (no drag) triggers actions.
             if (touching && !touchHeld) {
                 const int x=touch.touches[0].x, y=touch.touches[0].y;
@@ -947,7 +992,18 @@ int main() {
             }
         } else if (touching && !touchHeld) {
             const int x = touch.touches[0].x, y = touch.touches[0].y;
-            if (filterOpen) {
+            if (settingsOpen) {
+                if (y>=290 && y<360 && x>=430 && x<1050) {
+                    ntream::theme::setMode(ntream::theme::current()==ntream::theme::Mode::Dark ?
+                        ntream::theme::Mode::Light : ntream::theme::Mode::Dark);
+                    settings::save(ntream::theme::current());
+                    dirty=true;
+                } else if (y>=520 && y<570 && x>=430 && x<1050) settingsOpen=false;
+                else if (x<410 || x>1070 || y<170 || y>600) settingsOpen=false;
+                buttons=0;
+            } else if (x>=1180 && x<1238 && y>=24 && y<76) {
+                settingsOpen=true;dirty=true;buttons=0;
+            } else if (filterOpen) {
                 const auto filters=currentFilters();
                 if (filterGroup<filters.size()) {
                     const auto count=filters[filterGroup].options.size();
@@ -996,6 +1052,16 @@ int main() {
             }
         }
         touchHeld = touching;
+        if (settingsOpen) {
+            if (buttons & HidNpadButton_B) settingsOpen=false;
+            if (buttons & HidNpadButton_A) {
+                ntream::theme::setMode(ntream::theme::current()==ntream::theme::Mode::Dark ?
+                    ntream::theme::Mode::Light : ntream::theme::Mode::Dark);
+                settings::save(ntream::theme::current());
+            }
+            if (buttons) dirty=true;
+            buttons=0;
+        }
         if (buttons & HidNpadButton_Plus) break;
         if(loginOpen) {
             if(buttons & HidNpadButton_B) closeLogin();
@@ -1433,13 +1499,13 @@ int main() {
         }
         if (dirty) {
             ui.begin();
-            const std::uint32_t white = RGBA8_MAXALPHA(242, 245, 252);
-            const std::uint32_t muted = RGBA8_MAXALPHA(158, 171, 194);
+            const std::uint32_t white = ntream::theme::textPrimary;
+            const std::uint32_t muted = ntream::theme::textSecondary;
             const std::uint32_t textSecondary = muted;
             const std::uint32_t textPrimary = white;
-            const std::uint32_t textTertiary = RGBA8_MAXALPHA(116, 130, 156);
-            const std::uint32_t accent = RGBA8_MAXALPHA(10, 132, 255);
-            const std::uint32_t mint = RGBA8_MAXALPHA(85, 217, 179);
+            const std::uint32_t textTertiary = ntream::theme::textTertiary;
+            const std::uint32_t accent = ntream::theme::accent;
+            const std::uint32_t mint = ntream::theme::mint;
             ui.rect(0, 0, 1280, 720, ntream::theme::backdrop);
             ui.rect(0, 0, ntream::theme::sidebarWidth, 720, ntream::theme::sidebar);
             ui.rect(ntream::theme::sidebarWidth-1, 0, 1, 720, ntream::theme::separator);
@@ -1473,8 +1539,22 @@ int main() {
                 "ZL/ZR 切源  X 筛选  " + std::to_string(games.size()) + " 项" +
                 (busy() ? " / 正在加载..." : ""), 19, textSecondary, 950);
             if(!detail) {
-                ui.roundRect(1070, 34, 150, 34, ntream::theme::radiusPill, ntream::theme::card, 220);
-                ui.text(1094, 41, "第 " + std::to_string(page) + " 页", 18, mint, 128);
+                ui.roundRect(1010, 34, 156, 34, ntream::theme::radiusPill, ntream::theme::card, 220);
+                ui.text(1034, 41, "第 " + std::to_string(page) + " 页", 18, mint, 128);
+            }
+            // Top-right theme toggle (sun / moon icon) — opens Settings on tap.
+            ui.roundRect(1180, 28, 58, 44, ntream::theme::radiusSmall, ntream::theme::card, 230);
+            if (ntream::theme::current() == ntream::theme::Mode::Dark) {
+                // Crescent moon
+                ui.roundRect(1202, 36, 18, 18, 9, ntream::theme::gold);
+                ui.roundRect(1208, 34, 16, 18, 9, ntream::theme::card);
+            } else {
+                // Sun with rays
+                ui.roundRect(1202, 40, 14, 14, 7, ntream::theme::gold);
+                ui.rect(1208, 34, 2, 4, ntream::theme::gold);
+                ui.rect(1208, 56, 2, 4, ntream::theme::gold);
+                ui.rect(1196, 46, 4, 2, ntream::theme::gold);
+                ui.rect(1218, 46, 4, 2, ntream::theme::gold);
             }
             if (!detail && mode != BrowseMode::Search) {
                 const auto current = sourceIndex();
@@ -1519,8 +1599,8 @@ int main() {
                 refreshShareLinks();
                 linkRowHits.clear();
                 const int top=110,bottom=650,x=274,w=970;
-                const auto panel=0xd236241cu;      // #1C2436 @ 82%
-                const auto imagePanel=0xd7281a12u;  // #121A28 @ 84%
+                const auto panel=ntream::theme::panelAlpha;
+                const auto imagePanel=ntream::theme::imageAlpha;
                 std::vector<std::vector<std::string>> linkLines;
                 for(const auto& link:detailData.links) linkLines.push_back(detailLines(link.url,76));
                 const auto intro=detailLines(!detailData.introduction.empty()?detailData.introduction:
@@ -1866,6 +1946,7 @@ int main() {
                 }
             }
             ui.end();
+            if (settingsOpen) drawSettingsDialog(ui);
             dirty = false;
         }
         svcSleepThread(16000000);

@@ -373,6 +373,10 @@ XCZ 与 XCI 使用相同的 HEAD 卡头、根 HFS0 与 secure HFS0 容器，区�
 转存先确认目标和所选条目，运行中锁定选择，结果保留在面板。仅在成功加入下载队列后进入下载管理。下载列表支持 ZL/ZR 与顶部上一页和下一页按钮，文件夹内显示组名和返回提示。真机待复测。
 
 
+## v0.0.82 下载勾选操作与亮/暗色主题切换
+
+theme.hpp 改为 inline 可变 std::uint32_t 变量 + setMode(Mode)，settings.hpp 存 settings.json（schema:1, theme: light/dark）。main.cpp 启动 theme::setMode(settings::load().mode)，settingsOpen 绑定到 DownloadCenter::bindSettingsFlag 用于在 download_ui.hpp 内 end() 后叠加 beginOverlay() 弹窗；右上角太阳/月亮圆角按钮 x=1180 绘制。DownloadCenter 新增 MarkedInstall/MarkedClear、confirmMarkedRemove 与 finishMarkedRemove。版本号 0.0.82。
+
 ## v0.0.81 iOS App Store 风格界面重构
 
 theme.hpp 统一配色/圆角/间距；ui.cpp 新增 blendRect/roundRect/shadowRect/blurredCover（CPU 两遍盒式模糊，缓存键 cover.url+尺寸，避免逐帧重算）。main.cpp 详情页在 ui.begin() 后、绘制内容前调用 ui.blurredCover(0,0,1280,720,bgIt->second) + ui.blendRect(...,170) 暗色遮罩，面板改为半透明 0xd236241c / 0xd7281a12 圆角卡片；首页卡片与左侧栏、download_ui.hpp、cloud_ui.hpp 全部套用圆角玻璃风格。所有触摸坐标、交互与功能保持不变。版本号 0.0.81。 CI run 51617950784（提交 464e11d，首轮 5171556 因 auto 类型推导与 color alias 编译失败）build+host-tests 均 success，ZIP sha256 `12f5885090615aada1ec0d3fce5d432dbb9e1a4816d7924cfe5bf6850c5498bb`，NRO sha256 `440094dec8c68cdbf53a2bcf9387618c40b1e5b41c4e561bfb84013ccae2d06c`（4007388 B）。已部署至 192.168.1.171（回读一致，备份 Ntream-before-v0.0.81.nro）。

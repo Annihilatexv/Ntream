@@ -1,5 +1,6 @@
 #include "filename_layout.hpp"
 #include "ui.hpp"
+#include "theme.hpp"
 #include <algorithm>
 
 bool SearchUi::initialize() {
@@ -30,10 +31,13 @@ void SearchUi::close() {
     library = nullptr; framebufferReady = false; plReady = false;
 }
 void SearchUi::begin() {
+    beginOverlay();
+    rect(0, 0, 1280, 720, ntream::theme::backdrop);
+}
+void SearchUi::beginOverlay() {
     pixels = static_cast<std::uint32_t*>(framebufferBegin(&framebuffer, &stride));
     stride /= sizeof(std::uint32_t);
     resetClip();
-    rect(0, 0, 1280, 720, RGBA8_MAXALPHA(14, 19, 31));
 }
 void SearchUi::clipVertical(int top,int bottom) { clipTop=std::clamp(top,0,720); clipBottom=std::clamp(bottom,clipTop,720); }
 void SearchUi::resetClip() { clipTop=0; clipBottom=720; }
@@ -160,20 +164,21 @@ void SearchUi::fileIcon(int x, int y, int kind, bool focused) {
         rect(x+4,y+16,14,3,RGBA8_MAXALPHA(214,246,238));
     }else if(kind==2){
         rect(x+2,y+3,18,18,RGBA8_MAXALPHA(102,176,255));
-        rect(x+5,y+6,12,12,focused?RGBA8_MAXALPHA(36,91,86):RGBA8_MAXALPHA(20,28,44));
+        rect(x+5,y+6,12,12,ntream::theme::backdrop);
     }else{
         const auto paper=RGBA8_MAXALPHA(128,148,178);
         rect(x+3,y+1,14,22,paper);
-        rect(x+5,y+5,10,2,RGBA8_MAXALPHA(42,56,78));
-        rect(x+5,y+10,10,2,RGBA8_MAXALPHA(42,56,78));
-        rect(x+5,y+15,7,2,RGBA8_MAXALPHA(42,56,78));
+        rect(x+5,y+5,10,2,ntream::theme::backdrop);
+        rect(x+5,y+10,10,2,ntream::theme::backdrop);
+        rect(x+5,y+15,7,2,ntream::theme::backdrop);
     }
 }
 
 void SearchUi::checkBox(int x, int y, int size, bool checked, std::uint32_t accent) {
     if(!checked)return;
     rect(x,y,size,size,accent);
-    const auto ink=RGBA8_MAXALPHA(12,26,30);
+    const auto ink=ntream::theme::mode==ntream::theme::Mode::Dark ?
+        RGBA8_MAXALPHA(12,26,30) : RGBA8_MAXALPHA(255,255,255);
     rect(x+3,y+size/2-1,3,2,ink);
     rect(x+4,y+size/2+1,3,3,ink);
     rect(x+6,y+size/2,3,3,ink);

@@ -15,6 +15,7 @@ public:
     void close();
     void coverImage(int x, int y, const Cover& cover);
     void begin();
+    void beginOverlay();
     void clipVertical(int top, int bottom);
     void resetClip();
     void end();

@@ -1,22 +1,33 @@
 #pragma once
+#include <switch.h>
 #include <cstdint>
 
 namespace ntream::theme {
-// iOS App Store inspired dark palette (RGBA8888 little-endian).
-inline constexpr std::uint32_t backdrop    = RGBA8_MAXALPHA(10, 14, 24);
-inline constexpr std::uint32_t sidebar     = RGBA8_MAXALPHA(16, 22, 36);
-inline constexpr std::uint32_t card        = RGBA8_MAXALPHA(28, 36, 54);
-inline constexpr std::uint32_t cardElevated= RGBA8_MAXALPHA(36, 46, 68);
-inline constexpr std::uint32_t glass       = RGBA8_MAXALPHA(30, 38, 56);
-inline constexpr std::uint32_t separator   = RGBA8_MAXALPHA(56, 68, 92);
-inline constexpr std::uint32_t accent      = RGBA8_MAXALPHA(10, 132, 255);   // iOS system blue
-inline constexpr std::uint32_t mint        = RGBA8_MAXALPHA(85, 217, 179);
-inline constexpr std::uint32_t gold        = RGBA8_MAXALPHA(224, 184, 93);
-inline constexpr std::uint32_t danger      = RGBA8_MAXALPHA(250, 145, 123);
-inline constexpr std::uint32_t textPrimary = RGBA8_MAXALPHA(242, 245, 252);
-inline constexpr std::uint32_t textSecondary=RGBA8_MAXALPHA(158, 171, 194);
-inline constexpr std::uint32_t textTertiary= RGBA8_MAXALPHA(116, 130, 156);
-inline constexpr std::uint32_t shadow      = 0x70000000u; // semi-transparent black
+enum class Mode { Dark, Light };
+inline Mode mode = Mode::Dark;
+
+// Runtime palette: all references to ntream::theme::* automatically follow the
+// active light/dark mode after setMode() is called.
+inline std::uint32_t backdrop     = RGBA8_MAXALPHA(10, 14, 24);
+inline std::uint32_t sidebar      = RGBA8_MAXALPHA(16, 22, 36);
+inline std::uint32_t card         = RGBA8_MAXALPHA(28, 36, 54);
+inline std::uint32_t cardElevated = RGBA8_MAXALPHA(36, 46, 68);
+inline std::uint32_t glass        = RGBA8_MAXALPHA(30, 38, 56);
+inline std::uint32_t separator    = RGBA8_MAXALPHA(56, 68, 92);
+inline std::uint32_t accent       = RGBA8_MAXALPHA(10, 132, 255);
+inline std::uint32_t mint         = RGBA8_MAXALPHA(85, 217, 179);
+inline std::uint32_t gold         = RGBA8_MAXALPHA(224, 184, 93);
+inline std::uint32_t danger       = RGBA8_MAXALPHA(250, 145, 123);
+inline std::uint32_t textPrimary  = RGBA8_MAXALPHA(242, 245, 252);
+inline std::uint32_t textSecondary= RGBA8_MAXALPHA(158, 171, 194);
+inline std::uint32_t textTertiary = RGBA8_MAXALPHA(116, 130, 156);
+inline std::uint32_t focus        = RGBA8_MAXALPHA(36, 91, 86);
+inline std::uint32_t cardFocused  = RGBA8_MAXALPHA(34, 46, 70);
+inline std::uint32_t rowSelected  = RGBA8_MAXALPHA(36, 91, 86);
+inline std::uint32_t panelAlpha   = 0xd236241cu;     // dark glass card
+inline std::uint32_t imageAlpha   = 0xd7281a12u;     // dark glass image well
+inline std::uint32_t veil         = 0xaa0a0e18u;     // dark veil over blurred cover
+inline std::uint32_t rowDanger    = RGBA8_MAXALPHA(94, 42, 40);
 
 inline constexpr int radiusCard   = 14;
 inline constexpr int radiusPill   = 18;
@@ -25,4 +36,34 @@ inline constexpr int sidebarWidth = 246;
 inline constexpr int contentX     = 274;
 inline constexpr int contentW     = 970;
 inline constexpr int pad          = 16;
+
+inline void setMode(Mode m) {
+    mode = m;
+    if (m == Mode::Dark) {
+        backdrop=RGBA8_MAXALPHA(10,14,24); sidebar=RGBA8_MAXALPHA(16,22,36);
+        card=RGBA8_MAXALPHA(28,36,54); cardElevated=RGBA8_MAXALPHA(36,46,68);
+        glass=RGBA8_MAXALPHA(30,38,56); separator=RGBA8_MAXALPHA(56,68,92);
+        accent=RGBA8_MAXALPHA(10,132,255); mint=RGBA8_MAXALPHA(85,217,179);
+        gold=RGBA8_MAXALPHA(224,184,93); danger=RGBA8_MAXALPHA(250,145,123);
+        textPrimary=RGBA8_MAXALPHA(242,245,252); textSecondary=RGBA8_MAXALPHA(158,171,194);
+        textTertiary=RGBA8_MAXALPHA(116,130,156);
+        focus=RGBA8_MAXALPHA(36,91,86); cardFocused=RGBA8_MAXALPHA(34,46,70);
+        rowSelected=RGBA8_MAXALPHA(36,91,86);
+        panelAlpha=0xd236241cu; imageAlpha=0xd7281a12u; veil=0xaa0a0e18u;
+        rowDanger=RGBA8_MAXALPHA(94,42,40);
+    } else {
+        backdrop=RGBA8_MAXALPHA(242,244,248); sidebar=RGBA8_MAXALPHA(232,236,243);
+        card=RGBA8_MAXALPHA(255,255,255); cardElevated=RGBA8_MAXALPHA(246,248,252);
+        glass=0xe6ffffffu; separator=RGBA8_MAXALPHA(205,212,224);
+        accent=RGBA8_MAXALPHA(0,108,235); mint=RGBA8_MAXALPHA(20,148,112);
+        gold=RGBA8_MAXALPHA(184,134,32); danger=RGBA8_MAXALPHA(215,62,56);
+        textPrimary=RGBA8_MAXALPHA(22,30,44); textSecondary=RGBA8_MAXALPHA(90,102,122);
+        textTertiary=RGBA8_MAXALPHA(134,146,166);
+        focus=RGBA8_MAXALPHA(212,234,255); cardFocused=RGBA8_MAXALPHA(232,242,255);
+        rowSelected=RGBA8_MAXALPHA(214,234,255);
+        panelAlpha=0xe8ffffffu; imageAlpha=0xe8f1f5fau; veil=0xaaf2f4f8u;
+        rowDanger=RGBA8_MAXALPHA(255,226,222);
+    }
+}
+inline Mode current() { return mode; }
 }

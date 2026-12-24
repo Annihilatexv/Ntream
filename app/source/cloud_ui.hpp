@@ -554,9 +554,9 @@ public:
         ui.text(490,570,"A 确认    B 返回",18,muted,566);
     }
     void draw(SearchUi& ui) {
-        const std::uint32_t white=RGBA8_MAXALPHA(242,245,252),muted=RGBA8_MAXALPHA(158,171,194),
-            accent=RGBA8_MAXALPHA(10,132,255),mint=RGBA8_MAXALPHA(85,217,179),
-            panel=ntream::theme::card,focus=RGBA8_MAXALPHA(36,91,86);
+        const std::uint32_t white=ntream::theme::textPrimary,muted=ntream::theme::textSecondary,
+            accent=ntream::theme::accent,mint=ntream::theme::mint,
+            panel=ntream::theme::card,focus=ntream::theme::focus;
         ui.rect(274,16,970,92,ntream::theme::sidebar);ui.rect(274,108,970,1,ntream::theme::separator);
         ui.text(280,26,"我的网盘 / 夸克",32,white,940);
         ui.text(280,76,job?(job->login?"扫码登录进行中":(silentLoading?"后台正在更新目录…":"正在读取目录…")):
