@@ -25,7 +25,7 @@
 
 namespace {
 using namespace ntream;
-constexpr const char* Version = "0.0.75";
+constexpr const char* Version = "0.0.76";
 std::string readFile(const std::string& path, std::size_t limit) {
     std::ifstream file(path, std::ios::binary);
     if (!file) throw std::runtime_error("Cannot open configuration/resource file");
@@ -279,7 +279,7 @@ int main() {
     if (!ui.initialize()) {
         ui.close();
         consoleInit(nullptr);
-        std::printf("Ntream v0.0.75: graphics/shared font initialization failed. Press + to exit.\n");
+        std::printf("Ntream v0.0.76: graphics/shared font initialization failed. Press + to exit.\n");
         padConfigureInput(1, HidNpadStyleSet_NpadStandard);
         PadState fallbackPad;
         padInitializeDefault(&fallbackPad);
@@ -824,7 +824,10 @@ int main() {
                         const auto row=previewCursor/5*5+static_cast<std::size_t>((y-276)/44);
                         if(row<rows.size()) {
                             previewCursor=row;
-                            if(x<464)togglePreview(rows[row]);else buttons|=HidNpadButton_A;
+                            if(x<544)togglePreview(rows[row]);else {
+                                if(shareJob.preview.nodes[rows[row]].entry.directory) buttons|=HidNpadButton_A;
+                                else togglePreview(rows[row]);
+                            }
                             dirty=true;
                         }
                     } else if(x>=418 && x<1006 && y>=492 && y<516 && !shareJob.active) {
@@ -1615,14 +1618,40 @@ int main() {
                 const auto panelElapsed=std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now()-sharePathOpened).count();
                 const auto card=RGBA8_MAXALPHA(20,28,44),cardAlt=RGBA8_MAXALPHA(28,39,58);
                 const auto lineColor=RGBA8_MAXALPHA(52,68,94);
-                // Draw an X mark only for rows the user explicitly marked (or all
-                // rows after "select all"). Unmarked rows show nothing.
+                // Checked rows get a green box with a dark check mark; unchecked
+                // rows are left completely blank (no X, no placeholder box).
                 auto drawCheckBox=[&](int x,int y,int size,int state,std::uint32_t accent,std::uint32_t /*inactive*/) {
                     if(!state)return;
-                    const auto ink=RGBA8_MAXALPHA(255,112,124);
-                    for(int i=0;i<size-4;++i){
-                        ui.rect(x+2+i,y+2+i,2,2,ink);
-                        ui.rect(x+size-4-i,y+2+i,2,2,ink);
+                    ui.rect(x,y,size,size,accent);
+                    const auto ink=RGBA8_MAXALPHA(12,26,30);
+                    ui.rect(x+3,y+size/2-1,3,2,ink);
+                    ui.rect(x+4,y+size/2+1,3,3,ink);
+                    ui.rect(x+6,y+size/2,3,3,ink);
+                    ui.rect(x+8,y+size/2-2,3,3,ink);
+                    ui.rect(x+10,y+size/2-4,3,3,ink);
+                    ui.rect(x+11,y+size/2-5,3,3,ink);
+                };
+                auto drawRowIcon=[&](int x,int y,bool dir,ntream::GamePackageFormat fmt,bool nro,bool focused) {
+                    if(dir){
+                        const auto gold=RGBA8_MAXALPHA(224,184,93);
+                        ui.rect(x+1,y+3,10,4,gold);
+                        ui.rect(x,y+6,22,15,gold);
+                        ui.rect(x+2,y+8,18,11,RGBA8_MAXALPHA(244,206,116));
+                    }else if(fmt!=ntream::GamePackageFormat::Unsupported){
+                        // Game cartridge with label and contact strip.
+                        const auto body=RGBA8_MAXALPHA(85,217,179);
+                        ui.rect(x+2,y+1,18,21,body);
+                        ui.rect(x+5,y+3,12,10,RGBA8_MAXALPHA(22,52,54));
+                        ui.rect(x+4,y+16,14,3,RGBA8_MAXALPHA(214,246,238));
+                    }else if(nro){
+                        ui.rect(x+2,y+3,18,18,RGBA8_MAXALPHA(102,176,255));
+                        ui.rect(x+5,y+6,12,12,focused?RGBA8_MAXALPHA(36,91,86):RGBA8_MAXALPHA(20,28,44));
+                    }else{
+                        const auto paper=RGBA8_MAXALPHA(128,148,178);
+                        ui.rect(x+3,y+1,14,22,paper);
+                        ui.rect(x+5,y+5,10,2,RGBA8_MAXALPHA(42,56,78));
+                        ui.rect(x+5,y+10,10,2,RGBA8_MAXALPHA(42,56,78));
+                        ui.rect(x+5,y+15,7,2,RGBA8_MAXALPHA(42,56,78));
                     }
                 };
                 ui.rect(380,86,660,566,RGBA8_MAXALPHA(12,20,33));
@@ -1719,14 +1748,27 @@ int main() {
                                 ui.rect(420,y,4,40,accent);
                             }
                             if(i>first)ui.rect(432,y-2,562,1,RGBA8_MAXALPHA(38,50,72));
-                            drawCheckBox(436,y+12,18,mark?2:0,accent,muted);
+                            drawCheckBox(434,y+12,18,mark?2:0,accent,muted);
+                            const auto fmt=ntream::gamePackageFormat(entry.name);
+                            const bool nro=!entry.directory && fmt==ntream::GamePackageFormat::Unsupported && ntream::isNroName(entry.name);
+                            drawRowIcon(460,y+9,entry.directory,fmt,nro,i==previewCursor);
+                            const char* kindLabel=entry.directory?"目录":
+                                fmt==ntream::GamePackageFormat::Nsp?"NSP":
+                                fmt==ntream::GamePackageFormat::Nsz?"NSZ":
+                                fmt==ntream::GamePackageFormat::Xci?"XCI":
+                                fmt==ntream::GamePackageFormat::Xcz?"XCZ":
+                                nro?"NRO":"文件";
+                            const auto tagColor=entry.directory?RGBA8_MAXALPHA(224,184,93):
+                                fmt!=ntream::GamePackageFormat::Unsupported?accent:
+                                nro?RGBA8_MAXALPHA(102,176,255):muted;
+                            ui.text(490,y+11,kindLabel,15,tagColor,56);
                             if(i==previewCursor) {
                                 const auto now=Clock::now();
                                 if(previewNameRow!=row) {previewNameRow=row;previewNameSince=now;}
                                 const auto elapsedName=std::chrono::duration_cast<std::chrono::milliseconds>(now-previewNameSince).count();
-                                previewNameScrolling=ui.scrollingFilename(468,y+9,entry.name,18,white,462,elapsedName);
+                                previewNameScrolling=ui.scrollingFilename(550,y+9,entry.name,18,white,380,elapsedName);
                             } else {
-                                ui.filename(468,y+9,entry.name,18,white,462);
+                                ui.filename(550,y+9,entry.name,18,white,380);
                             }
                             if(entry.directory) ui.text(958,y+9,">",18,muted,20);
                         }
