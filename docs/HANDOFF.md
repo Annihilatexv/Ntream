@@ -373,6 +373,14 @@ XCZ 与 XCI 使用相同的 HEAD 卡头、根 HFS0 与 secure HFS0 容器，区�
 转存先确认目标和所选条目，运行中锁定选择，结果保留在面板。仅在成功加入下载队列后进入下载管理。下载列表支持 ZL/ZR 与顶部上一页和下一页按钮，文件夹内显示组名和返回提示。真机待复测。
 
 
+## v0.0.72 Gamer520 证书信任修复
+
+用户反馈 Gamer520 详情显示 `HTTP 0: SSL peer certificate or SSH remote key was not OK`，说明失败发生在 TLS 握手阶段，二维码解析尚未开始。主机取证：`https://www.gamer520.com/` 当前由 Cloudflare 代理，证书链为 `CN=vip.gamers520.com` → Let's Encrypt `YR1` → ISRG `Root YR`（经 ISRG Root X1 签发）。Root YR 是 2025-09 生效的新根，旧版 Switch 系统信任库不含它，因此 libcurl 握手失败。资源二维码生成服务 `api.qrserver.com` 的证书链同样使用新根 Root YE，即使列表恢复后二维码图片请求也会以同样方式失败。
+
+修复（core/source/http.cpp、resources/*.pem）：从官方 certificates 页面取 ISRG Root YR 与 ISRG Root YE 自签根内置到 romfs；`bundledCaFileForUrl` 仅对 `https://www.gamer520.com/` 与 `https://api.qrserver.com/` 两个精确公开主机前缀返回对应根证书，作为系统信任库缺失时的补充信任锚。用户自定义 CA 仍优先；证书校验、主机名校验、HTTPS 限制、重定向与响应大小限制全部保持不变，不影响夸克账号/分享/登录请求。
+
+主机测试新增 `run_public_probe.py` 在启用捆绑根后对两个主机发送 HEAD 请求并断言 TLS 成功（curl 60/77 视为失败），证书指纹断言 Root YR `E5:7B:7E:6F...A8:6F`、Root YE `E1:4F:FC:AD...D5:66`。版本号同步 0.0.72。根因基于主机取证推断；旧 Switch 系统信任库的实际内容未直接检视，最终以用户真机验收为准。
+
 ## v0.0.71 文件夹任务操作与分享名称
 
 下载组菜单可查看文件、整组暂停、继续、重试和二次确认删除。删除时先等待活动任务退出，只删除组内已核对的下载文件，失败保留对应任务。分享列表中选中的长名称横向滚动，目录名也支持滚动。真机验收待确认。

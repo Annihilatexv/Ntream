@@ -14,3 +14,8 @@ zstd 1.5.6（BSD-3-Clause 或 GPL-2.0 双许可，按 BSD-3-Clause 使用）：�
 
 ## quirc
 Vendored unmodified lib/ sources and LICENSE from https://github.com/dlbeer/quirc at v1.2, commit 542848dd6b9b0eaa9587bbf25b9bc67bd8a71fca. ISC license. Used for local QR recognition only.
+
+## 内置根证书
+resources/gamer520-root-yr.pem 与 resources/qrserver-root-ye.pem 取自
+https://letsencrypt.org/certificates/（ISRG Root YR、ISRG Root YE 自签根），
+仅用于上述两个公开主机的 TLS 信任锚，未修改证书内容。

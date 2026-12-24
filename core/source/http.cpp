@@ -1,4 +1,7 @@
 #include <ntream/http.hpp>
+#ifdef NTREAM_SWITCH
+#include <switch.h>
+#endif
 #include <sys/select.h>
 #include <curl/curl.h>
 #include <algorithm>
@@ -6,6 +9,27 @@
 #include <limits>
 
 namespace ntream {
+namespace {
+// Some currently served chains (Let's Encrypt "gen Y" roots) are not yet part
+// of older Switch system trust stores, so those hosts fail at TLS handshake.
+// These bundled roots are the official ISRG self-signed certificates from
+// https://letsencrypt.org/certificates/. They are only used for the exact
+// public hosts listed below, never for accounts, sharing or generic browsing.
+// Peer and hostname verification remain enabled in every case.
+constexpr const char* BundledRootGamer520 = "romfs:/gamer520-root-yr.pem";  // ISRG Root YR
+constexpr const char* BundledRootQrServer = "romfs:/qrserver-root-ye.pem";  // ISRG Root YE
+constexpr const char* KnownHostGamer520 = "https://www.gamer520.com/";
+constexpr const char* KnownHostQrServer = "https://api.qrserver.com/";
+bool hostMatches(const std::string& url, const char* prefix) {
+    const auto len = std::char_traits<char>::length(prefix);
+    return url.size() > len && url.compare(0, len, prefix) == 0;
+}
+}
+std::string bundledCaFileForUrl(const std::string& url) {
+    if (hostMatches(url, KnownHostGamer520)) return BundledRootGamer520;
+    if (hostMatches(url, KnownHostQrServer)) return BundledRootQrServer;
+    return {};
+}
 namespace {
 int progress(void* opaque, curl_off_t, curl_off_t, curl_off_t, curl_off_t) {
     return static_cast<const std::atomic<bool>*>(opaque)->load(std::memory_order_relaxed) ? 1 : 0;
@@ -63,10 +87,14 @@ HttpResponse httpsGet(const std::string& url, const std::string& caFile, std::si
     }
     option(CURLOPT_NOSIGNAL, 1L);
     if (!followImageRedirects) option(CURLOPT_ACCEPT_ENCODING, "");
-    option(CURLOPT_USERAGENT, "Ntream/0.0.71");
+    option(CURLOPT_USERAGENT, "Ntream/0.0.72");
     option(CURLOPT_WRITEFUNCTION, &receive);
     option(CURLOPT_WRITEDATA, &buffer);
+    // A caller-provided store wins; otherwise use a bundled root for the few
+    // public hosts whose chain is missing from the Switch system trust store.
+    const auto bundled = caFile.empty() ? bundledCaFileForUrl(url) : std::string{};
     if (!caFile.empty()) option(CURLOPT_CAINFO, caFile.c_str());
+    else if (!bundled.empty()) option(CURLOPT_CAINFO, bundled.c_str());
     const auto code = setup == CURLE_OK ? curl_easy_perform(handle) : setup;
     curl_easy_getinfo(handle, CURLINFO_RESPONSE_CODE, &result.status);
     char* contentType=nullptr;

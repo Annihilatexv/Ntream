@@ -35,3 +35,8 @@ Quark share-save endpoint layout (sharepage/token, sharepage/detail, sharepage/s
 and task polling) references jackwener/OpenCLI commit 49907e53dc,
 Copyright 2025 jackwener, Apache-2.0. See OPENCLI.LICENSE.
 Ntream implements its own bounded client, parsers and native UI.
+
+Bundled TLS trust anchors (ISRG Root YR, ISRG Root YE) are the official
+self-signed certificates published at https://letsencrypt.org/certificates/,
+Copyright (c) Internet Security Research Group. They are included unmodified
+and are only used for the two public hosts named in the source tree.

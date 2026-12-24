@@ -2,7 +2,7 @@
 
 面向 Nintendo Switch 1 的纯本地聚合搜索、夸克网盘与下载客户端。
 
-**开发状态：v0.0.71 支持自选转存目录并记住、分享链接转存并下载安装、网盘多文件/文件夹批量安装。**
+**开发状态：v0.0.72 修复 Gamer520 及资源二维码在 Switch 上的 TLS 证书信任。**
 
 其他 Agent 接手请先阅读 [开发交接与当前进度](docs/HANDOFF.md)。
 
@@ -195,6 +195,14 @@ NSP/XCI：新增只读容器结构预检，在下载管理任务菜单选择「�
 - 新增 `core/source/share_save.cpp` 与 `tests/run_share_save.py`；主机测试覆盖链接解析、URL/请求体构造、令牌/列表/任务状态解析、授权失效与取消，接入 Actions host-tests。
 - 真机转存结果依赖用户本人夸克账号与分享权限，需实机验收；转存后可在「我的网盘」下载或下载并安装。
 
+
+## v0.0.72 Gamer520 证书信任修复
+
+用户反馈 Gamer520 详情显示 `HTTP 0: SSL peer certificate or SSH remote key was not OK`。主机调查确认该站当前证书链为 www.gamer520.com → Let's Encrypt YR1 → ISRG Root YR（2025-09 生效的新根），旧版 Switch 系统信任库缺少该根，TLS 握手在二维码解析前即失败。
+
+- 按官方 certificates 页面内置 ISRG Root YR 与 ISRG Root YE 两份自签根证书（romfs，仅 1.85 KiB/0.7 KiB）；仅对 `www.gamer520.com` 与二维码生成服务 `api.qrserver.com` 两个精确公开主机作为额外信任锚使用，其他请求与账号、网盘会话仍使用系统信任库。
+- 证书校验与主机名校验始终开启，不关闭校验、不使用全局绕过；重定向、响应大小限制与取消逻辑不变。
+- 真机验收待用户完成：Gamer520 列表、详情、资源二维码是否正常显示。
 
 ## v0.0.71 转存目录、转存并安装与批量安装
 

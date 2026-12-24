@@ -30,6 +30,8 @@ jobs:
         run: python3 tests/run_game_install.py
       - name: Test Quark share-save protocol
         run: python3 tests/run_share_save.py
+      - name: Verify bundled TLS roots against live hosts
+        run: python3 tests/run_trust_probe.py
       - name: Observe Quark QR challenge (v0.0.29 investigation only)
         if: github.event_name == 'push' && contains(github.event.head_commit.message, 'in v0.0.29')
         continue-on-error: true
@@ -115,10 +117,12 @@ jobs:
           grep -aFq 'Response statuses:' Ntream.nro
           grep -aFq 'sdmc:/switch/Ntream/download-speed.log' Ntream.nro
           grep -aFq 'sdmc:/switch/Ntream/download-history.json' Ntream.nro
+          grep -aFq 'romfs:/gamer520-root-yr.pem' Ntream.nro
+          grep -aFq 'romfs:/qrserver-root-ye.pem' Ntream.nro
           sha256sum Ntream.nro > checksums.sha256
       - uses: actions/upload-artifact@v4
         with:
-          name: Ntream-v0.0.71
+          name: Ntream-v0.0.72
           path: |
             Ntream.nro
             checksums.sha256
@@ -132,4 +136,6 @@ jobs:
             third_party/ZSTD.LICENSE
             third_party/OPENCLI.LICENSE
             third_party/quirc/LICENSE
+            resources/gamer520-root-yr.pem
+            resources/qrserver-root-ye.pem
           if-no-files-found: error
