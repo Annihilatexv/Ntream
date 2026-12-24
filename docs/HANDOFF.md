@@ -375,7 +375,7 @@ XCZ 与 XCI 使用相同的 HEAD 卡头、根 HFS0 与 secure HFS0 容器，区�
 
 ## v0.0.82 下载勾选操作与亮/暗色主题切换
 
-theme.hpp 改为 inline 可变 std::uint32_t 变量 + setMode(Mode)，settings.hpp 存 settings.json（schema:1, theme: light/dark）。main.cpp 启动 theme::setMode(settings::load().mode)，settingsOpen 绑定到 DownloadCenter::bindSettingsFlag 用于在 download_ui.hpp 内 end() 后叠加 beginOverlay() 弹窗；右上角太阳/月亮圆角按钮 x=1180 绘制。DownloadCenter 新增 MarkedInstall/MarkedClear、confirmMarkedRemove 与 finishMarkedRemove。版本号 0.0.82。
+theme.hpp 改为 inline 可变 std::uint32_t 变量 + setMode(Mode)，settings.hpp 存 settings.json（schema:1, theme: light/dark）。main.cpp 启动 theme::setMode(settings::load().mode)，settingsOpen 绑定到 DownloadCenter::bindSettingsFlag 用于在 download_ui.hpp 内 end() 后叠加 beginOverlay() 弹窗；右上角太阳/月亮圆角按钮 x=1180 绘制。DownloadCenter 新增 MarkedInstall/MarkedClear、confirmMarkedRemove 与 finishMarkedRemove。版本号 0.0.82。 CI run 51623258914（提交 06ccca7，首轮 b06a93b 因 bindSettingsFlag 私有编译失败）build+host-tests 均 success，ZIP sha256 `bc0a3a8dbf8993b26aa8996e5a3202f0a47a7b5148b35c56ff2e123b45c74016`，NRO sha256 `2d6f0f7cf75d15db5c718f3ecaeeb3f0863df603208d4ee3b25083d9e8b2b209`（4019676 B）。已部署至 192.168.1.171（回读一致，备份 Ntream-before-v0.0.82.nro）。
 
 ## v0.0.81 iOS App Store 风格界面重构
 
