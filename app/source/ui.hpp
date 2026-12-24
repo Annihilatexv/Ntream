@@ -37,6 +37,9 @@ public:
     void triangleDown(int x, int y, int size, std::uint32_t color);
     void triangleLeft(int x, int y, int size, std::uint32_t color);
     void triangleRight(int x, int y, int size, std::uint32_t color);
+    // SF Symbols inspired vector icons drawn from primitives (no emoji/font glyphs).
+    // kind: 0 games, 1 search, 2 folder, 3 downloads, 4 moon, 5 sun, 6 settings.
+    void iosIcon(int x, int y, int size, int kind, std::uint32_t color);
 private:
     int layoutText(int x, int y, std::string_view value, int size, std::uint32_t color,
                    int width, bool alignRight, bool measure, int scroll);

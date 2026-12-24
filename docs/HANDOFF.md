@@ -373,6 +373,10 @@ XCZ 与 XCI 使用相同的 HEAD 卡头、根 HFS0 与 secure HFS0 容器，区�
 转存先确认目标和所选条目，运行中锁定选择，结果保留在面板。仅在成功加入下载队列后进入下载管理。下载列表支持 ZL/ZR 与顶部上一页和下一页按钮，文件夹内显示组名和返回提示。真机待复测。
 
 
+## v0.0.85 按游戏折叠下载列表与 iOS 风格统一
+
+main.cpp blurredCover 改为 (sidebarWidth=246,0,1034,720)，detail 模式顶栏/底条用 panelAlpha 半透明；ui.cpp 新增 iosIcon(x,y,size,kind,color) 与 triangleDown/Left/Right；download_ui.hpp Task 新增 gameKey、gameKeyFor() 归一化，visibleTaskRows 按 gameKey 折叠，expandedGame 替代 openBatch，A 键展开/折叠，历史读写兼容 game 字段。弹窗统一 roundRect。版本号 0.0.85。
+
 ## v0.0.84 修复主题切换重复触发
 
 复核发现 v0.0.83 非下载页有两段图标点击分支叠加，导致单次点击连续执行两次 toggleTheme 抵消切换。已删去多余分支，仅保留 themeIconTap 单次切换。CI run 51628706201（提交 8a3a8ce）build+host-tests 均 success，NRO sha256 `ea610b3304ebad5c02bbddaa3685216b7e9ca263d74d6342f3610cdbce3d2afc`（4019676 B），已部署至 192.168.1.171（回读一致，备份 Ntream-before-v0.0.84.nro）。

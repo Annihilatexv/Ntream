@@ -27,7 +27,7 @@
 
 namespace {
 using namespace ntream;
-constexpr const char* Version = "0.0.84";
+constexpr const char* Version = "0.0.85";
 std::string readFile(const std::string& path, std::size_t limit) {
     std::ifstream file(path, std::ios::binary);
     if (!file) throw std::runtime_error("Cannot open configuration/resource file");
@@ -281,7 +281,7 @@ int main() {
     if (!ui.initialize()) {
         ui.close();
         consoleInit(nullptr);
-        std::printf("Ntream v0.0.84: graphics/shared font initialization failed. Press + to exit.\n");
+        std::printf("Ntream v0.0.85: graphics/shared font initialization failed. Press + to exit.\n");
         padConfigureInput(1, HidNpadStyleSet_NpadStandard);
         PadState fallbackPad;
         padInitializeDefault(&fallbackPad);
@@ -1454,11 +1454,12 @@ int main() {
             const std::uint32_t mint = ntream::theme::mint;
             ui.rect(0, 0, 1280, 720, ntream::theme::backdrop);
             if (detail && !games.empty()) {
-                // Blurred cover only fills the content area on the right of the sidebar.
+                // Blurred cover fills the entire content area right of the sidebar
+                // (x=246..1280), continuous from y=0 to y=720.
                 auto bgIt=cache.find(wantedCover);
                 if(bgIt!=cache.end() && !bgIt->second.pixels.empty()) {
-                    ui.blurredCover(274,0,1280-274,720,bgIt->second);
-                    ui.blendRect(274,0,1280-274,720,ntream::theme::backdrop,170);
+                    ui.blurredCover(ntream::theme::sidebarWidth,0,1280-ntream::theme::sidebarWidth,720,bgIt->second);
+                    ui.blendRect(ntream::theme::sidebarWidth,0,1280-ntream::theme::sidebarWidth,720,ntream::theme::backdrop,170);
                 }
             }
             ui.rect(0, 0, ntream::theme::sidebarWidth, 720, ntream::theme::sidebar);
@@ -1478,15 +1479,16 @@ int main() {
                     ui.roundRect(14, y, 218, 52, 12, ntream::theme::accent, 48);
                     ui.rect(14, y+12, 4, 28, ntream::theme::accent);
                 }
-                ui.fileIcon(30, y+14, iconKinds[i], active==i);
+                ui.iosIcon(30, y+14, 24, iconKinds[i], active == i ? ntream::theme::accent : textSecondary);
                 ui.text(64, y+13, labels[i], 23, active == i ? white : textSecondary, 160);
             }
             ui.text(28, 410, "右摇杆  网盘/任务", 16, mint, 210);
             ui.roundRect(14, 596, 218, 40, 10, ntream::theme::card, 190);
             ui.text(28, 605, "+  退出", 18, textTertiary, 190);
             // Top header bar
-            ui.rect(ntream::theme::contentX,16,ntream::theme::contentW,92,ntream::theme::sidebar);
-            ui.rect(ntream::theme::contentX,108,ntream::theme::contentW,1,ntream::theme::separator);
+            if(detail) ui.blendRect(ntream::theme::sidebarWidth,16,1280-ntream::theme::sidebarWidth,92,ntream::theme::panelAlpha,215);
+            else ui.rect(ntream::theme::contentX,16,ntream::theme::contentW,92,ntream::theme::sidebar);
+            ui.rect(ntream::theme::sidebarWidth,108,1280-ntream::theme::sidebarWidth,1,ntream::theme::separator);
             ui.text(280, 26, detail ? "游戏详情" : labels[active], 32, white, 670);
             ui.text(280, 76, detail ? "左右切换截图  上下滚动  Y 重试" :
                 mode == BrowseMode::Search ? "关键词  " + query :
@@ -1496,20 +1498,9 @@ int main() {
                 ui.roundRect(1010, 34, 156, 34, ntream::theme::radiusPill, ntream::theme::card, 220);
                 ui.text(1034, 41, "第 " + std::to_string(page) + " 页", 18, mint, 128);
             }
-            // Top-right theme toggle (sun / moon icon) — opens Settings on tap.
-            ui.roundRect(1180, 28, 58, 44, ntream::theme::radiusSmall, ntream::theme::card, 230);
-            if (ntream::theme::current() == ntream::theme::Mode::Dark) {
-                // Crescent moon
-                ui.roundRect(1202, 36, 18, 18, 9, ntream::theme::gold);
-                ui.roundRect(1208, 34, 16, 18, 9, ntream::theme::card);
-            } else {
-                // Sun with rays
-                ui.roundRect(1202, 40, 14, 14, 7, ntream::theme::gold);
-                ui.rect(1208, 34, 2, 4, ntream::theme::gold);
-                ui.rect(1208, 56, 2, 4, ntream::theme::gold);
-                ui.rect(1196, 46, 4, 2, ntream::theme::gold);
-                ui.rect(1218, 46, 4, 2, ntream::theme::gold);
-            }
+            // Top-right theme toggle (iOS SF Symbols style moon / sun)
+            ui.roundRect(1178,26,62,46,ntream::theme::radiusSmall,ntream::theme::card,230);
+            ui.iosIcon(1197,37,24,ntream::theme::current()==ntream::theme::Mode::Dark?4:5,ntream::theme::gold);
             if (!detail && mode != BrowseMode::Search) {
                 const auto current = sourceIndex();
                 for (std::size_t i = 0; i < sources.size(); ++i) {
@@ -1546,7 +1537,7 @@ int main() {
                 const auto& game=games[selected];const auto& listing=game.listings[detailSource];
                 refreshShareLinks();
                 linkRowHits.clear();
-                const int top=110,bottom=650,x=274,w=970;
+                const int top=110,bottom=650,x=274,w=1000;
                 const auto panel=ntream::theme::panelAlpha;
                 const auto imagePanel=ntream::theme::imageAlpha;
                 std::vector<std::vector<std::string>> linkLines;
@@ -1683,7 +1674,8 @@ int main() {
                 }
             }
             ui.text(280, 650, preferenceSaveFailed ? "来源选择保存失败，请检查 SD 卡；本次选择仍有效" : message, 15, muted, 950);
-            ui.roundRect(274,668,970,44,ntream::theme::radiusSmall,ntream::theme::sidebar,230);
+            if(detail) ui.blendRect(ntream::theme::sidebarWidth,668,1280-ntream::theme::sidebarWidth,44,ntream::theme::panelAlpha,215);
+            else ui.roundRect(274,668,970,44,ntream::theme::radiusSmall,ntream::theme::sidebar,230);
             ui.rect(274,668,4,44,accent);
             ui.text(290,680,
                 detail ? (shareLinks.empty() ?
@@ -1703,7 +1695,7 @@ int main() {
                     const int tabW=(filterW-40)/static_cast<int>(filters.size());
                     for (std::size_t i=0;i<filters.size();++i) {
                         const int x=filterX+20+static_cast<int>(i)*tabW;
-                        ui.rect(x,filterY+12,tabW-8,36,i==filterGroup?RGBA8_MAXALPHA(36,91,86):RGBA8_MAXALPHA(20,28,44));
+                        ui.roundRect(x,filterY+12,tabW-8,36,ntream::theme::radiusSmall,i==filterGroup?RGBA8_MAXALPHA(36,91,86):RGBA8_MAXALPHA(20,28,44));
                         ui.text(x+12,filterY+17,filters[i].label,21,i==filterGroup?accent:muted,tabW-28);
                     }
                     const auto chosenIndex=siteFilterIndex(filter,prefs);
@@ -1713,7 +1705,7 @@ int main() {
                                   y=filterY+60+static_cast<int>(local/4)*filterCellH;
                         const bool chosen=i==chosenIndex;
                         if (i==filterChoice) ui.rect(x,y,filterCellW-8,38,accent);
-                        ui.rect(x+2,y+2,filterCellW-12,34,chosen?RGBA8_MAXALPHA(36,91,86):RGBA8_MAXALPHA(20,28,44));
+                        ui.roundRect(x+2,y+2,filterCellW-12,34,ntream::theme::radiusSmall,chosen?RGBA8_MAXALPHA(36,91,86):RGBA8_MAXALPHA(20,28,44));
                         ui.text(x+10,y+6,filter.options[i].label,20,chosen?accent:white,filterCellW-28);
                     }
                     if (base>0) {
