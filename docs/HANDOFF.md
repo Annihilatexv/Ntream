@@ -381,6 +381,8 @@ XCZ 与 XCI 使用相同的 HEAD 卡头、根 HFS0 与 secure HFS0 容器，区�
 
 主机测试新增 `run_public_probe.py` 在启用捆绑根后对两个主机发送 HEAD 请求并断言 TLS 成功（curl 60/77 视为失败），证书指纹断言 Root YR `E5:7B:7E:6F...A8:6F`、Root YE `E1:4F:FC:AD...D5:66`。版本号同步 0.0.72。根因基于主机取证推断；旧 Switch 系统信任库的实际内容未直接检视，最终以用户真机验收为准。
 
+构建与部署记录：CI #116（run 51584421395，host-tests 与 build 均 success，提交 81daee2），产物 Ntream-v0.0.72（ZIP sha256 37025daeafe94c2d34bb2cd4da4c0e83b885378a4ca4dff4039fc5f79c41fb7f），NRO sha256 bf559ff3abe551ad316e6aa4634f4b3b961b3aa48f9b70122bc80cd921bd8f78。已通过 FTP 部署至 192.168.1.171（设备 IP 有变化）的 SD:/switch/Ntream/，上传回读哈希一致，旧版备份为 Ntream-before-v0.0.72.nro。真机上的版本字符串确认为 Ntream/0.0.72。
+
 ## v0.0.71 文件夹任务操作与分享名称
 
 下载组菜单可查看文件、整组暂停、继续、重试和二次确认删除。删除时先等待活动任务退出，只删除组内已核对的下载文件，失败保留对应任务。分享列表中选中的长名称横向滚动，目录名也支持滚动。真机验收待确认。
