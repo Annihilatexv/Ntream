@@ -236,14 +236,18 @@ void SearchUi::themedIcon(int x, int y, int kind, std::uint32_t color) {
         case 9: data=ntream::icons::caretdown; break;
         case 10: data=ntream::icons::caretleft; break;
         case 11: data=ntream::icons::caretright; break;
+        case 12: data=ntream::icons::file; break;
+        case 13: data=ntream::icons::package; break;
+        case 14: data=ntream::icons::archive; break;
         default: data=ntream::icons::star; break;
     }
     const int S=ntream::icons::Size;
+    // icons.hpp stores one hex digit (4-bit alpha) per pixel: 24 rows x 24 chars
+    // concatenated into a single string literal. No two-pixel packing.
     auto alphaAt=[&](int px,int py)->unsigned int{
-        const int idx=py*S+px;
-        const char c=data[idx/2];
+        const char c=data[py*S+px];
         const int v=(c>='0'&&c<='9')?c-'0':(c>='a'&&c<='f')?c-'a'+10:0;
-        return static_cast<unsigned int>(((idx&1)?(v&15):(v>>4))*17);
+        return static_cast<unsigned int>(v*17);
     };
     for(int row=std::max(clipTop,y);row<std::min(clipBottom,y+S);++row){
         const int sy=row-y;

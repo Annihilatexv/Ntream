@@ -1044,7 +1044,7 @@ public:
         ui.roundRect(30,32,42,42,9,RGBA8_MAXALPHA(255,255,255),235);
         ui.text(36,40,"N",30,ntream::theme::accent,32);
         ui.text(90,30,"Ntream",30,white,145);
-        ui.text(90,68,"v0.0.87 · Switch",15,textTertiary,145);
+        ui.text(90,68,"v0.0.88 · Switch",15,textTertiary,145);
         const char* labels[]={"游戏源","聚合搜索","我的网盘","下载管理"};
         const int iconKinds[]={0,1,2,3};
         for (int i=0;i<4;++i) {
@@ -1121,9 +1121,9 @@ public:
                 const int pct=groupTotal?static_cast<int>(std::min<std::uint64_t>(100,groupReceived*100/groupTotal)):
                     (done==count?100:0);
                 ui.checkBox(286,y+16,18,markedTasks.count(rows[i])!=0,accent);
-                ui.themedIcon(314, y+13, 0, ntream::theme::mint);
+                ui.themedIcon(312, y+13, 2, ntream::theme::gold);
                 ui.filename(348,y+3,key,20,white,610);
-                ui.triangleRight(966,y+7,10,accent);
+                ui.themedIcon(964,y+8,11,accent);
                 ui.text(984,y+7,std::to_string(done)+"/"+std::to_string(count)+"  "+std::to_string(pct)+"%",16,accent,240,true);
                 ui.rect(286,y+44,946,4,RGBA8_MAXALPHA(64,76,95));
                 if(pct)ui.rect(286,y+44,946*pct/100,4,accent);
@@ -1134,7 +1134,7 @@ public:
             ui.checkBox(286,y+16,18,markedTasks.count(rows[i])!=0,accent);
             const auto fmt=ntream::gamePackageFormat(t.name);
             const int iconKind=fmt!=ntream::GamePackageFormat::Unsupported?1:ntream::isNroName(t.name)?2:3;
-            ui.themedIcon(310,y+13,iconKind==3?8:iconKind==2?6:iconKind==1?1:2,ntream::theme::textSecondary);
+            ui.themedIcon(312,y+13,iconKind==1?14:iconKind==2?13:12,i==current?accent:ntream::theme::textSecondary);
             ui.filename(348,y+(completed?12:3),t.name,20,markedTasks.count(rows[i])?accent:white,612);
             if (completed) {
                 std::tm finished{};

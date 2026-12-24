@@ -373,6 +373,10 @@ XCZ 与 XCI 使用相同的 HEAD 卡头、根 HFS0 与 secure HFS0 容器，区�
 转存先确认目标和所选条目，运行中锁定选择，结果保留在面板。仅在成功加入下载队列后进入下载管理。下载列表支持 ZL/ZR 与顶部上一页和下一页按钮，文件夹内显示组名和返回提示。真机待复测。
 
 
+## v0.0.88 图标解码修复、顶部重排与截图查看器闪屏修复
+
+themedIcon 改为 data[py*24+px] 单 hex 字符解码（v0.0.87 误按每字节 2 像素解码导致图标错位）；icons.hpp 增加 file/package/archive；download_ui 类型映射改为 分组=文件夹(2)、游戏包=archive(14)、NRO=package(13)、普通=file(12)。main.cpp 顶部：来源胶囊 y=16、主题按钮 (1178,14)、筛选 y=110（宽 360）、页码 (1024,110)，网格 y=160 步长 158 高 150。详情 x=293 w=940；资源条目高 56 含 link.url；截图查看器移入同帧绘制避免二次提交闪屏。版本号 0.0.88。
+
 ## v0.0.87 开源图标、精简资源区、截图放大与紧凑卡片
 
 app/source/icons.hpp 由 MIT Phosphor Icons regular SVG 离线栅格化（24×24 4-bit alpha）；ui.cpp SearchUi::themedIcon(kind 0..12) 按主题色着色；替换 iosIcon/fileIcon/triangle* 调用。详情首卡动态高度 heroH，右侧紧凑资源面板最多 3 行 + 状态，删除下方游戏资源分区。新增 screenshotViewer 与 coverImageScaled() 全屏放大查看截图。首页 4×3 卡片（232×132，间距 10/8），firstCard=selected/12*12，键盘上下 4 格，更新触摸命中与封面预取窗口。版本号 0.0.87。 CI run 51641864872（提交 f4cb776）build+host-tests 均 success，ZIP sha256 `54e5351a5609aae9c0e93ac4b359ce888eb0908665c0d4fc415b251523c4ba46`，NRO sha256 `798594cae9c6bb27d5d514fc2ea7f697a87701e277f4e2d49c3d9252df211c4c`（4027868 B）。已部署至 192.168.1.171（回读一致，备份 Ntream-before-v0.0.87.nro）。
