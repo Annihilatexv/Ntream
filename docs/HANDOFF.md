@@ -320,3 +320,14 @@ XCZ 与 XCI 使用相同的 HEAD 卡头、根 HFS0 与 secure HFS0 容器，区�
 用户要求开发夸克网盘链接转存，先从 game520（Gamer520）接入。新增 `core/include/ntream/share_save.hpp` 与 `core/source/share_save.cpp`：从经 `quarkShareLink` 校验的 `https://pan.quark.cn/s/<id>` 链接解析 `pwd_id` 和可选 `pwd=` 提取码；按 OpenCLI 49907e53dc（Apache-2.0，已附 third_party/OPENCLI.LICENSE 与致谢）记录的夸克分享接口布局，向 `drive-h.quark.cn/1/clouddrive/share/sharepage/token|detail|save` 与 `drive-pc.quark.cn/1/clouddrive/task` 发起原生 HTTPS 请求，默认转存到网盘根目录 `to_pdir_fid=0`（`pdir_save_all=true`），提交失败且具备 `share_fid_token` 时回退到显式 `fid_list`/`fid_token_list`，随后轮询 `data.status==2` 最多 60 次（每次 0.5 秒，支持取消）。响应解析只输出数字 status/code 和清理后的目录名，不泄露原始响应、URL、提取码或凭据；保留 TLS 校验、禁止重定向与原 Cookie 域。`CloudBrowser::connectedSession()` 与 `DownloadCenter::quarkSession()` 向详情页提供已登录会话。
 
 `app/source/main.cpp` 在 Gamer520 详情中对可转存的夸克分享行显示 `[X 转存]`：按 X 或触屏点击该行打开转存菜单，↑/↓ 选择、A 确认、X 取消运行中任务、B 关闭；未登录时按 A 打开「我的网盘」扫码登录，成功后提示可在「我的网盘」下载。转存任务在后台线程执行并在退出/切换详情时取消回收。主机测试 `tests/run_share_save.py` 覆盖 URL 解析、请求构造、令牌/详情/提交/任务状态解析与授权失效/取消，已接入 Actions。版本号同步 0.0.61。本版不接入其他来源、不自动下载转存文件；真实账号转存与任务轮询需用户真机验收。
+
+
+## v0.0.62 自选保存目录、转存并安装与批量安装
+
+用户要求转存不再固定根目录（可记住目录）、分享链接增加「直接保存并下载安装」，且支持多个文件/文件夹选中后一起安装（主程序 + 升级 + DLC）。
+
+核心层：`QuarkSaveResult` 增加 `entryNames` 与 `toPdirFid`；`saveQuarkShare` 接受任意有效目标目录 fid；新增 `isInstallableCloudName` 与 `collectQuarkInstallables`（按分享条目名在目标目录匹配，BFS 展开文件夹，深度 ≤4、结果 ≤32，支持取消与错误提示）。`tests/run_share_save.py` 扩充相应测试。
+
+主界面：`app/source/save_target.hpp` 以 `fid\tname\n` 持久化记住目录（`save-target.dat`，关闭记住时删除文件）；`main.cpp` 增加 `ShareDirJob` 目录浏览与三层弹层（链接选择 / 转存方式 / 保存目录选择），支持按键与触屏；转存方式含「仅转存」与「转存并下载安装」，后者在转存任务完成后调用 `collectQuarkInstallables` 并通过 `DownloadCenter::enqueueCloud` 与 `accountGeneration()` 自动加入下载安装队列。
+
+下载中心：`CloudBrowser` 允许勾选文件夹、`batch()` 包含目录、新增 `Menu::InstallBatch` 与后台 `expandInstallables` 展开筛选；`Menu::Batch` 增加「下载并批量安装」，文件夹菜单增加「下载文件夹并批量安装」；`DownloadCenter::enqueueCloudImpl` 取消单文件安装限制，多文件均设 `installAfterDownload`，由既有 `installQueue` 逐个安装；`tick()` 向 `cloud.tick()` 传入 enqueue 回调。版本号同步 0.0.62。真机验收待用户完成。

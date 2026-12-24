@@ -1,6 +1,7 @@
 #include <switch.h>
 #include "ui.hpp"
 #include "download_ui.hpp"
+#include "save_target.hpp"
 #include <map>
 #include <array>
 #include <chrono>
@@ -24,7 +25,7 @@
 
 namespace {
 using namespace ntream;
-constexpr const char* Version = "0.0.61";
+constexpr const char* Version = "0.0.62";
 std::string readFile(const std::string& path, std::size_t limit) {
     std::ifstream file(path, std::ios::binary);
     if (!file) throw std::runtime_error("Cannot open configuration/resource file");
@@ -185,8 +186,11 @@ void fetchDetail(void* opaque) {
     } catch (...) {job.result.error="详情读取失败";}
     job.done.store(true,std::memory_order_release);
 }
+enum class ShareSaveMode { SaveOnly, SaveAndInstall };
 struct ShareSaveJob {
-    std::string url, session, status, error;
+    std::string url, session, status, error, targetFid = "0";
+    ShareSaveMode mode = ShareSaveMode::SaveOnly;
+    std::vector<ntream::CloudEntry> installFiles;
     ntream::QuarkSaveResult result;
     Thread thread{};
     std::atomic<bool> done{false}, cancel{false};
@@ -195,13 +199,44 @@ struct ShareSaveJob {
 void shareSaveWork(void* opaque) {
     auto& job = *static_cast<ShareSaveJob*>(opaque);
     try {
-        job.result = ntream::saveQuarkShare(job.session, job.url, "0", &job.cancel);
+        job.result = ntream::saveQuarkShare(job.session, job.url, job.targetFid, &job.cancel);
         if (!job.result.ok()) job.error = job.result.error;
-        else if (job.result.savedCount)
+        else if (job.mode == ShareSaveMode::SaveAndInstall) {
+            std::string scanError;
+            job.installFiles = ntream::collectQuarkInstallables(job.session, job.targetFid,
+                job.result.entryNames, &job.cancel, &scanError);
+            if (!scanError.empty()) {
+                job.status = "转存成功，但自动扫描安装文件失败：" + scanError;
+            } else if (job.installFiles.empty()) {
+                job.status = "转存成功，目标目录中没有可直接安装的 NSP/NSZ/XCI/XCZ/NRO 文件";
+            } else {
+                job.status = "转存成功，正在下载并安装 " + std::to_string(job.installFiles.size()) + " 个文件…";
+            }
+        } else if (job.result.savedCount)
             job.status = "转存成功：" + std::to_string(job.result.savedCount) + " 项，可在「我的网盘」下载";
         else job.status = "转存成功，可在「我的网盘」下载";
     } catch (...) {
         job.error = "转存任务异常";
+    }
+    for (volatile char* p = job.session.empty() ? nullptr : &job.session[0];
+         p && p < &job.session[0] + job.session.size(); ++p) *p = 0;
+    job.session.clear();
+    job.done.store(true, std::memory_order_release);
+}
+struct ShareDirJob {
+    std::string session, id;
+    unsigned page = 1;
+    ntream::CloudPage result;
+    Thread thread{};
+    std::atomic<bool> done{false}, cancel{false};
+    bool active = false;
+};
+void shareDirWork(void* opaque) {
+    auto& job = *static_cast<ShareDirJob*>(opaque);
+    try {
+        job.result = ntream::listQuarkFolder(job.session, job.id, job.page, &job.cancel);
+    } catch (...) {
+        job.result.error = "目录读取异常";
     }
     for (volatile char* p = job.session.empty() ? nullptr : &job.session[0];
          p && p < &job.session[0] + job.session.size(); ++p) *p = 0;
@@ -245,7 +280,7 @@ int main() {
     if (!ui.initialize()) {
         ui.close();
         consoleInit(nullptr);
-        std::printf("Ntream v0.0.61: graphics/shared font initialization failed. Press + to exit.\n");
+        std::printf("Ntream v0.0.62: graphics/shared font initialization failed. Press + to exit.\n");
         padConfigureInput(1, HidNpadStyleSet_NpadStandard);
         PadState fallbackPad;
         padInitializeDefault(&fallbackPad);
@@ -456,9 +491,16 @@ int main() {
     std::string loginCode;
     Cover loginQr;
     ShareSaveJob shareJob;
-    bool shareMenuOpen=false;
-    std::size_t shareChoice=0;
+    ShareDirJob dirJob;
+    SaveTarget saveTarget = SaveTargetStore::load();
+    bool saveTargetFailed=false;
+    bool shareMenuOpen=false, shareActionOpen=false, shareDirOpen=false;
+    std::size_t shareChoice=0, shareActionChoice=0, shareDirSelected=0;
     std::vector<std::string> shareLinks;
+    std::vector<ntream::CloudEntry> shareDirPath, shareDirEntries;
+    bool shareDirLoaded=false, shareDirHasNext=false;
+    unsigned shareDirPage=1;
+    std::string shareDirStatus;
     struct LinkRowHit { int top, bottom; std::size_t shareIndex; };
     std::vector<LinkRowHit> linkRowHits;
     auto refreshShareLinks=[&] {
@@ -473,21 +515,69 @@ int main() {
         }
         if (shareChoice >= shareLinks.size()) shareChoice = shareLinks.empty() ? 0 : shareLinks.size()-1;
     };
-    auto startShareSave=[&] {
+    auto requestShareDir=[&](unsigned page) {
+        if (dirJob.active) {
+            dirJob.cancel.store(true);
+            threadWaitForExit(&dirJob.thread);threadClose(&dirJob.thread);
+            dirJob.active=false;
+        }
+        auto session=downloads.quarkSession();
+        if (session.empty()) {shareDirStatus="夸克会话无效，请先扫码登录";dirty=true;return;}
+        dirJob.session=std::move(session);
+        dirJob.id=shareDirPath.empty()?"0":shareDirPath.back().id;
+        dirJob.page=page;
+        dirJob.result={};
+        dirJob.cancel.store(false);dirJob.done.store(false);
+        shareDirLoaded=false;shareDirPage=page;
+        shareDirStatus="正在读取网盘目录…";
+        if (R_FAILED(threadCreate(&dirJob.thread,shareDirWork,&dirJob,nullptr,256*1024,0x2c,-2))) {
+            shareDirStatus="无法启动目录请求";return;
+        }
+        if (R_FAILED(threadStart(&dirJob.thread))) {threadClose(&dirJob.thread);shareDirStatus="无法启动目录请求";return;}
+        dirJob.active=true;
+        dirty=true;
+    };
+    auto openShareDir=[&] {
+        shareActionOpen=false;shareDirOpen=true;
+        shareDirEntries.clear();shareDirLoaded=false;shareDirHasNext=false;
+        shareDirSelected=0;
+        if(saveTarget.fid=="0") shareDirPath.clear();
+        else shareDirPath={{saveTarget.fid,saveTarget.name}};
+        requestShareDir(1);
+    };
+    auto chooseSaveDir=[&] {
+        saveTarget.fid=shareDirPath.empty()?"0":shareDirPath.back().id;
+        saveTarget.name=shareDirPath.empty()?"根目录":shareDirPath.back().name;
+        saveTarget.remember=true;
+        saveTargetFailed=!SaveTargetStore::store(saveTarget);
+        shareDirOpen=false;
+        message=saveTargetFailed?"保存目录已选定，但记住设置写入失败":"保存目录已设为："+saveTarget.name;
+        dirty=true;
+    };
+    auto toggleRemember=[&] {
+        saveTarget.remember=!saveTarget.remember;
+        saveTargetFailed=!SaveTargetStore::store(saveTarget);
+        dirty=true;
+    };
+    auto startShareSave=[&](ShareSaveMode mode) {
         if (shareJob.active || shareLinks.empty()) return;
         auto session=downloads.quarkSession();
         if (session.empty()) {
-            shareMenuOpen=false;
+            shareMenuOpen=false;shareActionOpen=false;shareDirOpen=false;
             message="请先在「我的网盘」扫码登录夸克";
             downloads.show(true);
             dirty=true;
             return;
         }
+        shareActionOpen=false;
         shareJob.url=shareLinks[shareChoice];
         shareJob.session=std::move(session);
+        shareJob.mode=mode;
+        shareJob.targetFid=saveTarget.fid;
+        shareJob.installFiles.clear();
         shareJob.error.clear();
-        shareJob.result={};
         shareJob.status="正在获取分享令牌并转存…";
+        shareJob.result={};
         shareJob.cancel.store(false);shareJob.done.store(false);
         bool started=R_SUCCEEDED(threadCreate(&shareJob.thread,shareSaveWork,&shareJob,nullptr,256*1024,0x2c,-2));
         if (started && R_FAILED(threadStart(&shareJob.thread))) {threadClose(&shareJob.thread);started=false;}
@@ -499,15 +589,18 @@ int main() {
         refreshShareLinks();
         if (shareLinks.empty()) return;
         shareChoice=std::min(index,shareLinks.size()-1);
-        shareMenuOpen=true;
+        shareMenuOpen=true;shareActionOpen=false;shareDirOpen=false;
+        shareActionChoice=0;
         shareJob.error.clear();
         shareJob.status.clear();
         shareJob.result={};
+        shareJob.installFiles.clear();
         dirty=true;
     };
     auto closeShareMenu=[&] {
         if (shareJob.active) shareJob.cancel.store(true);
-        shareMenuOpen=false;
+        if (dirJob.active) dirJob.cancel.store(true);
+        shareMenuOpen=false;shareActionOpen=false;shareDirOpen=false;
         dirty=true;
     };
     auto closeLogin=[&] { if(loginJob.active) loginJob.cancel.store(true);loginOpen=false;loginCode.clear();loginQr={};dirty=true; };
@@ -525,7 +618,9 @@ int main() {
         if(detailJob.active) detailJob.cancel.store(true,std::memory_order_relaxed);
         if(resourceJob.active) resourceJob.cancel.store(true,std::memory_order_relaxed);
         if(shareJob.active) shareJob.cancel.store(true,std::memory_order_relaxed);
-        shareMenuOpen=false;shareLinks.clear();linkRowHits.clear();
+        if(dirJob.active) dirJob.cancel.store(true,std::memory_order_relaxed);
+        shareMenuOpen=false;shareActionOpen=false;shareDirOpen=false;
+        shareLinks.clear();linkRowHits.clear();
         resourceStarted=false;resourceLoading=false;
         detailKey.clear(); detailData={}; detailLoading=false; detailStarted=false;
         screenshotIndex=0; detailScroll=0; detailMaxScroll=0; detailGesture=false;detailDragged=false;
@@ -591,15 +686,38 @@ int main() {
             svcSleepThread(16000000);
             continue;
         }
-        if(shareMenuOpen) {
-            if(touching && !touchHeld) {
+        if (shareMenuOpen || shareActionOpen || shareDirOpen) {
+            if (touching && !touchHeld) {
                 const int x=touch.touches[0].x,y=touch.touches[0].y;
-                if(x>=430 && x<990 && y>=520 && y<570) buttons|=HidNpadButton_A;
-                else if(x<400 || x>=1020 || y<120 || y>=590) buttons|=HidNpadButton_B;
-                else if(y>=250 && y<250+static_cast<int>(std::min<std::size_t>(shareLinks.size(),8))*48) {
-                    const auto index=static_cast<std::size_t>((y-250)/48);
-                    if(index<shareLinks.size()) {shareChoice=index;dirty=true;}
+                if (shareDirOpen) {
+                    if (x>=430 && x<990 && y>=520 && y<570) chooseSaveDir();
+                    else if (x>=426 && x<994 && y>=224 && y<224+static_cast<int>(std::min<std::size_t>(shareDirEntries.size(),8))*48) {
+                        const auto i=static_cast<std::size_t>((y-224)/48);
+                        if (i==shareDirSelected) {
+                            if (!dirJob.active && shareDirSelected<shareDirEntries.size() &&
+                                shareDirEntries[shareDirSelected].directory) {
+                                shareDirPath.push_back(shareDirEntries[shareDirSelected]);
+                                shareDirSelected=0;shareDirPage=1;requestShareDir(1);
+                            }
+                        } else {shareDirSelected=i;dirty=true;}
+                    } else if (x<380 || x>1040 || y<86 || y>652) {shareDirOpen=false;shareActionOpen=true;dirty=true;}
+                } else if (shareActionOpen) {
+                    if (x>=426 && x<994 && y>=224 && y<224+4*56) {
+                        shareActionChoice=static_cast<std::size_t>((y-224)/56);
+                        buttons|=HidNpadButton_A;
+                    } else if (x<380 || x>1040 || y<86 || y>652) {shareActionOpen=false;dirty=true;}
+                } else if (shareMenuOpen) {
+                    if (x>=426 && x<994 && y>=224 && y<224+static_cast<int>(std::min<std::size_t>(shareLinks.size(),8))*48) {
+                        const auto i=static_cast<std::size_t>((y-224)/48);
+                        if (i==shareChoice) {shareActionOpen=true;shareActionChoice=0;dirty=true;}
+                        else {shareChoice=i;dirty=true;}
+                    } else if (x>=430 && x<990 && y>=520 && y<570) {
+                        if (shareJob.active) {shareJob.cancel.store(true);shareJob.status="正在取消…";}
+                        else {shareActionOpen=true;shareActionChoice=0;}
+                        dirty=true;
+                    } else if (x<380 || x>1040 || y<86 || y>652) {closeShareMenu();}
                 }
+                buttons=0;
             }
         } else if(loginOpen) {
             if(touching && !touchHeld) {
@@ -622,7 +740,8 @@ int main() {
                     moveScroll(-dy);detailTouchX=x;detailTouchY=y;detailDragged=true;
                 }
             } else if(!touching && touchHeld && detailGesture) {
-                if(!detailDragged && detailTouchY>=110 && detailTouchY<650 &&
+                if(!shareMenuOpen && !shareActionOpen && !shareDirOpen &&
+                   !detailDragged && detailTouchY>=110 && detailTouchY<650 &&
                    detailTouchX>=288 && detailTouchX<1230) {
                     bool hitLink=false;
                     for(const auto& row:linkRowHits)
@@ -716,16 +835,48 @@ int main() {
             }
             buttons=0;
         } else if (detail && !games.empty()) {
-            if (shareMenuOpen) {
+            if (shareDirOpen) {
+                if (buttons & HidNpadButton_B) {
+                    if (dirJob.active) {dirJob.cancel.store(true);shareDirStatus="正在取消…";}
+                    else if (!shareDirPath.empty()) {shareDirPath.pop_back();requestShareDir(1);}
+                    else {shareDirOpen=false;shareActionOpen=true;}
+                    dirty=true;
+                } else if (!dirJob.active && shareDirLoaded) {
+                    if ((buttons & HidNpadButton_Up) && shareDirSelected>0) {--shareDirSelected;dirty=true;}
+                    else if ((buttons & HidNpadButton_Down) && shareDirSelected+1<shareDirEntries.size()) {++shareDirSelected;dirty=true;}
+                    else if (buttons & HidNpadButton_A) {
+                        if (shareDirSelected<shareDirEntries.size() && shareDirEntries[shareDirSelected].directory) {
+                            shareDirPath.push_back(shareDirEntries[shareDirSelected]);
+                            shareDirSelected=0;requestShareDir(1);
+                        }
+                    }
+                    else if (buttons & HidNpadButton_Y) chooseSaveDir();
+                    else if ((buttons & HidNpadButton_ZL) && shareDirPage>1) requestShareDir(shareDirPage-1);
+                    else if ((buttons & HidNpadButton_ZR) && shareDirHasNext) requestShareDir(shareDirPage+1);
+                }
+            } else if (shareActionOpen) {
+                if (buttons & HidNpadButton_B) {shareActionOpen=false;dirty=true;}
+                else if ((buttons & HidNpadButton_Up) && shareActionChoice>0) {--shareActionChoice;dirty=true;}
+                else if ((buttons & HidNpadButton_Down) && shareActionChoice+1<4) {++shareActionChoice;dirty=true;}
+                else if (buttons & HidNpadButton_A) {
+                    if (shareActionChoice==0) startShareSave(ShareSaveMode::SaveOnly);
+                    else if (shareActionChoice==1) startShareSave(ShareSaveMode::SaveAndInstall);
+                    else if (shareActionChoice==2) openShareDir();
+                    else toggleRemember();
+                }
+                else if (buttons & HidNpadButton_Y) toggleRemember();
+            } else if (shareMenuOpen) {
                 if (buttons & HidNpadButton_B) closeShareMenu();
                 else if (buttons & HidNpadButton_X) {
                     if (shareJob.active) {shareJob.cancel.store(true);shareJob.status="正在取消…";dirty=true;}
                     else closeShareMenu();
                 } else if (shareJob.active) {
                     // Transfers are running; selection and confirmation stay locked.
-                } else if ((buttons & HidNpadButton_Up) && shareChoice>0) {--shareChoice;dirty=true;}
+                } else if (buttons & HidNpadButton_ZL) openShareDir();
+                else if (buttons & HidNpadButton_Y) toggleRemember();
+                else if ((buttons & HidNpadButton_Up) && shareChoice>0) {--shareChoice;dirty=true;}
                 else if ((buttons & HidNpadButton_Down) && shareChoice+1<shareLinks.size()) {++shareChoice;dirty=true;}
-                else if (buttons & HidNpadButton_A) startShareSave();
+                else if (buttons & HidNpadButton_A) {shareActionOpen=true;shareActionChoice=0;dirty=true;}
             } else if(buttons & HidNpadButton_B) {detail=false;resetDetail();}
             else {
                 if(buttons & HidNpadButton_X) {
@@ -873,7 +1024,31 @@ int main() {
             if(!shareJob.error.empty()) {
                 message="夸克转存失败："+shareJob.error;
                 shareJob.status.clear();
+            } else if(!shareJob.installFiles.empty()) {
+                downloads.show(true);
+                std::string queueMessage;
+                if(downloads.enqueueCloud(shareJob.installFiles,downloads.accountGeneration(),queueMessage,true))
+                    message=queueMessage;
+                else message="转存成功，但自动下载安装失败："+queueMessage;
+                shareJob.installFiles.clear();
+                shareMenuOpen=false;shareActionOpen=false;
             } else if(!shareJob.status.empty()) message=shareJob.status;
+            dirty=true;
+        }
+        if(dirJob.active && dirJob.done.load(std::memory_order_acquire)) {
+            threadWaitForExit(&dirJob.thread);threadClose(&dirJob.thread);
+            dirJob.active=false;
+            if(!dirJob.cancel.load(std::memory_order_relaxed)){
+                if(dirJob.result.ok()){
+                    shareDirEntries=std::move(dirJob.result.entries);
+                    shareDirHasNext=dirJob.result.hasNext;
+                    shareDirLoaded=true;
+                    if(shareDirSelected>=shareDirEntries.size())
+                        shareDirSelected=shareDirEntries.empty()?0:shareDirEntries.size()-1;
+                    shareDirStatus=shareDirEntries.empty()?"当前目录为空":
+                        "↑/↓ 选择   A 进入文件夹   Y 选为保存目录";
+                }else shareDirStatus="目录读取失败："+dirJob.result.error;
+            }
             dirty=true;
         }
         if(detailJob.active && detailJob.done.load(std::memory_order_acquire)) {
@@ -1263,27 +1438,79 @@ int main() {
                 ui.text(378,463,accountMessage,19,muted,720);
                 ui.text(378,510,"验证码不上传、不保存；B 关闭",18,muted,700);
             }
-            if(shareMenuOpen) {
-                ui.rect(380,100,660,510,RGBA8_MAXALPHA(12,20,33));
-                ui.rect(400,120,620,470,RGBA8_MAXALPHA(39,52,72));
-                ui.rect(402,122,616,466,RGBA8_MAXALPHA(25,35,53));
-                ui.text(426,140,"转存夸克分享（Gamer520）",28,white,570);
+            if(shareMenuOpen || shareActionOpen || shareDirOpen) {
+                ui.rect(380,86,660,566,RGBA8_MAXALPHA(12,20,33));
+                ui.rect(400,106,620,526,RGBA8_MAXALPHA(39,52,72));
+                ui.rect(402,108,616,522,RGBA8_MAXALPHA(25,35,53));
                 const auto session=downloads.quarkSession();
-                ui.text(426,190,session.empty()?"尚未登录夸克，按 A 前往扫码登录":"选择分享链接，A 确认转存到我的网盘",
-                    18,session.empty()?RGBA8_MAXALPHA(245,174,113):muted,570);
-                for(std::size_t i=0;i<std::min<std::size_t>(shareLinks.size(),8);++i) {
-                    const int rowY=250+static_cast<int>(i)*48;
-                    const bool selected=i==shareChoice;
-                    ui.rect(426,rowY,568,42,selected?RGBA8_MAXALPHA(36,91,86):RGBA8_MAXALPHA(20,28,44));
-                    ui.text(438,rowY+8,std::to_string(i+1)+". "+shareLinks[i],17,selected?accent:white,544);
+                if(shareDirOpen){
+                    ui.text(426,124,"选择保存目录",28,white,570);
+                    std::string crumb;
+                    for(const auto& c:shareDirPath){if(!crumb.empty())crumb+=" / ";crumb+=c.name;}
+                    ui.text(426,170,crumb.empty()?"当前位置：根目录":"当前位置："+crumb,18,white,570);
+                    ui.text(426,196,"第 "+std::to_string(shareDirPage)+" 页"+(shareDirHasNext?"   ZR 下一页":""),16,muted,570);
+                    if(!shareDirLoaded){
+                        ui.text(426,260,dirJob.active?"正在读取网盘目录…":"目录未加载",19,muted,570);
+                    } else if(shareDirEntries.empty()){
+                        ui.text(426,260,"当前目录为空，可直接选为保存目录",19,muted,570);
+                    } else {
+                        for(std::size_t i=0;i<std::min<std::size_t>(shareDirEntries.size(),8);++i){
+                            const int rowY=224+static_cast<int>(i)*48;
+                            const auto& e=shareDirEntries[i];
+                            const bool selected=i==shareDirSelected;
+                            ui.rect(426,rowY,568,42,selected?RGBA8_MAXALPHA(36,91,86):RGBA8_MAXALPHA(20,28,44));
+                            ui.text(438,rowY+8,(e.directory?"[文件夹] ":"[文件] ")+e.name,17,
+                                selected?accent:e.directory?white:muted,544);
+                        }
+                    }
+                    ui.text(426,470,shareDirStatus,17,muted,570);
+                    ui.rect(430,520,560,50,RGBA8_MAXALPHA(36,91,86));
+                    ui.text(450,532,"Y / 点击  选当前目录为保存目录",22,accent,520);
+                    ui.text(426,580,"↑/↓ 选择   A 进入文件夹   B 返回",16,muted,560);
+                } else if(shareActionOpen){
+                    ui.text(426,124,"选择转存方式",28,white,570);
+                    ui.filename(426,170,shareChoice<shareLinks.size()?shareLinks[shareChoice]:"",18,white,570);
+                    ui.text(426,196,"保存目录："+saveTarget.name+(saveTarget.remember?" [已记住]":" [仅本次]"),17,
+                        saveTarget.remember?accent:muted,570);
+                    static constexpr const char* actions[]={
+                        "仅转存到我的网盘",
+                        "转存并下载安装（含升级 / DLC）",
+                        "选择保存目录",
+                        "记住此目录：开 / 关"
+                    };
+                    for(std::size_t i=0;i<4;++i){
+                        const int rowY=224+static_cast<int>(i)*56;
+                        const bool selected=i==shareActionChoice;
+                        ui.rect(426,rowY,568,48,selected?RGBA8_MAXALPHA(36,91,86):RGBA8_MAXALPHA(20,28,44));
+                        std::string label=actions[i];
+                        if(i==3)label+=saveTarget.remember?"（当前：开）":"（当前：关）";
+                        ui.text(438,rowY+11,label,19,selected?accent:white,544);
+                    }
+                    if(saveTargetFailed)
+                        ui.text(426,470,"记住目录写入失败，本次仍有效",17,RGBA8_MAXALPHA(245,174,113),570);
+                    ui.rect(430,520,560,50,RGBA8_MAXALPHA(36,91,86));
+                    ui.text(450,532,"A 确认",22,accent,520);
+                    ui.text(426,580,"↑/↓ 选择   A 确认   Y 记住开关   B 返回",16,muted,560);
+                } else {
+                    ui.text(426,124,"转存夸克分享（Gamer520）",28,white,570);
+                    ui.text(426,170,"保存目录："+saveTarget.name+(saveTarget.remember?" [已记住]":" [仅本次]"),18,
+                        saveTarget.remember?accent:white,570);
+                    ui.text(426,196,session.empty()?"尚未登录夸克，按 A 前往扫码登录":"ZL 更换目录   Y 记住目录",
+                        16,session.empty()?RGBA8_MAXALPHA(245,174,113):muted,570);
+                    for(std::size_t i=0;i<std::min<std::size_t>(shareLinks.size(),8);++i) {
+                        const int rowY=224+static_cast<int>(i)*48;
+                        const bool selected=i==shareChoice;
+                        ui.rect(426,rowY,568,42,selected?RGBA8_MAXALPHA(36,91,86):RGBA8_MAXALPHA(20,28,44));
+                        ui.text(438,rowY+8,std::to_string(i+1)+". "+shareLinks[i],17,selected?accent:white,544);
+                    }
+                    const std::string status=!shareJob.error.empty()?shareJob.error:shareJob.status;
+                    if(!status.empty())
+                        ui.text(426,470,status,17,shareJob.error.empty()?accent:RGBA8_MAXALPHA(245,174,113),570);
+                    ui.rect(430,520,560,50,shareJob.active?RGBA8_MAXALPHA(38,49,66):RGBA8_MAXALPHA(36,91,86));
+                    ui.text(450,532,shareJob.active?"正在转存…（X 取消）":
+                        session.empty()?"A  前往夸克扫码登录":"A  选择转存方式",22,shareJob.active?muted:accent,520);
+                    ui.text(426,580,"↑/↓ 选择   ZL 保存目录   Y 记住   B 关闭",16,muted,560);
                 }
-                const std::string status=!shareJob.error.empty()?shareJob.error:shareJob.status;
-                if(!status.empty())
-                    ui.text(426,470,status,18,shareJob.error.empty()?accent:RGBA8_MAXALPHA(245,174,113),570);
-                ui.rect(430,520,560,50,shareJob.active?RGBA8_MAXALPHA(38,49,66):RGBA8_MAXALPHA(36,91,86));
-                ui.text(450,532,shareJob.active?"正在转存…（X 取消）":
-                    session.empty()?"A  前往夸克扫码登录":"A  确认转存到我的网盘",22,shareJob.active?muted:accent,520);
-                ui.text(426,566,"↑/↓ 选择   B 关闭",16,muted,560);
             }
             ui.end();
             dirty = false;
@@ -1302,6 +1529,10 @@ int main() {
     if(shareJob.active) {
         shareJob.cancel.store(true,std::memory_order_relaxed);
         threadWaitForExit(&shareJob.thread);threadClose(&shareJob.thread);
+    }
+    if(dirJob.active) {
+        dirJob.cancel.store(true,std::memory_order_relaxed);
+        threadWaitForExit(&dirJob.thread);threadClose(&dirJob.thread);
     }
     if(detailJob.active) {
         detailJob.cancel.store(true,std::memory_order_relaxed);

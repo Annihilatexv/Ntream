@@ -304,14 +304,19 @@ class DownloadCenter {
         for(char& c:value)if(c>='A'&&c<='Z')c=static_cast<char>(c+32);
         return value;
     }
-    bool enqueueCloud(const std::vector<ntream::CloudEntry>& files,std::uint64_t epoch,std::string& message,bool autoInstall) {
-        if(autoInstall && (files.size()!=1 ||
-            (!ntream::isNroName(files.front().name) && !ntream::isGamePackageName(files.front().name)))){
-            message="仅支持安装 NRO、NSP、NSZ、XCI 或 XCZ 文件";return false;
-        }
-        if(autoInstall && ntream::isNroName(files.front().name) &&
-            !ntream::nroInstallTargetAvailable("sdmc:/switch",files.front().name)){
-            message="SD:/switch/ 下已有同名文件或不可访问，未覆盖";return false;
+    bool enqueueCloudImpl(const std::vector<ntream::CloudEntry>& files,std::uint64_t epoch,std::string& message,bool autoInstall) {
+        if(autoInstall){
+            if(files.empty()){message="没有可安装的文件";return false;}
+            for(const auto& e:files){
+                [](const auto& e){return ntream::isNroName(e.name);});
+                    message="仅支持安装 NRO、NSP、NSZ、XCI 或 XCZ 文件";return false;
+                }
+            }
+            for(const auto& e:files){
+                [](const auto& e){return ntream::isNroName(e.name);});
+                    message="SD:/switch/ 下已有同名文件或不可访问，未覆盖";return false;
+                }
+            }
         }
         if(!ready||files.empty()||epoch!=cloud.accountGeneration()){message="网盘未连接";return false;}
         if(files.size()>32-tasks.size()){message="任务上限 32，请先清理已结束任务";return false;}
@@ -335,8 +340,12 @@ class DownloadCenter {
         }
         taskSelected=first;cloudPage=false;returnToCloud=true;taskDetails=false;
         notice="已加入 "+std::to_string(files.size())+" 个下载任务";
-        if (autoInstall) notice=std::string("已排队，下载完成后自动安装")+
-            (ntream::isNroName(files.front().name)?" NRO":"游戏");
+        if (autoInstall){
+            const bool allNro=std::all_of(files.begin(),files.end(),
+                [](const auto& e){return ntream::isNroName(e.name);});
+            notice="已排队，下载完成后自动安装 "+std::to_string(files.size())+" 个"+
+                (allNro?" NRO":"游戏安装包");
+        }
         message=notice;
         saveHistory();
         return true;
@@ -474,11 +483,17 @@ public:
         if (!readHistory(historyPath)) historyLoadedFromBackup = readHistory(historyBackup);
     }
     bool open() const { return visible; }
+    std::uint64_t accountGeneration() const { return cloud.accountGeneration(); }
     std::string quarkSession() const { return cloud.connectedSession(); }
+    bool enqueueCloud(const std::vector<ntream::CloudEntry>& files,std::uint64_t epoch,std::string& message,bool autoInstall){
+        return enqueueCloudImpl(files,epoch,message,autoInstall);
+    }
     void show(bool tasksTab) { visible=true;cloudPage=!tasksTab;returnToCloud=false;taskDetails=false;actionMenu=false;confirmRemoval=false;confirmInstall=false;showInspection=false;notice.clear();if(cloudPage&&ready)cloud.show(); }
     // Always call, even while showing the game browser.
     bool tick() {
-        bool changed=cloud.tick();
+        bool changed=cloud.tick([&](const auto& files,auto epoch,auto& message,bool install){
+            return enqueueCloudImpl(files,epoch,message,install);
+        });
         changed=tickInstall()||changed;
         if (inspection && inspection->done.load(std::memory_order_acquire)) {
             threadWaitForExit(&inspectionWorker);threadClose(&inspectionWorker);
@@ -686,7 +701,7 @@ public:
         ui.begin();
         ui.rect(0,0,246,720,RGBA8_MAXALPHA(20,28,44));
         ui.text(28,26,"Ntream",34,white,210);
-        ui.text(30,72,"v0.0.61 / 文件管理",18,muted,210);
+        ui.text(30,72,"v0.0.62 / 文件管理",18,muted,210);
         const char* labels[]={"游戏源","聚合搜索","我的网盘","下载管理"};
         for (int i=0;i<4;++i) {
             const bool active=i==(cloudPage?2:3);

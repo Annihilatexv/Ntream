@@ -439,6 +439,8 @@ QuarkSaveResult saveQuarkShare(const std::string& session, const std::string& sh
     }
     const auto detail = parseQuarkShareDetail(body);
     if (!detail.ok()) { out.error = detail.error; out.authRejected = detail.authRejected; return out; }
+    out.toPdirFid = toPdirFid;
+    for (const auto& entry : detail.entries) out.entryNames.push_back(entry.name);
     out.detailCount = detail.total ? static_cast<std::size_t>(std::min<std::uint64_t>(detail.total, 200))
                                    : detail.entries.size();
     if (detail.entries.empty() && detail.total != 0) {
@@ -496,6 +498,76 @@ QuarkSaveResult saveQuarkShare(const std::string& session, const std::string& sh
         }
     }
     out.error = "转存任务仍在进行，请稍后在「我的网盘」查看";
+    return out;
+}
+
+bool isInstallableCloudName(const std::string& name) {
+    static constexpr const char* suffixes[] = {".nsp", ".nsz", ".xci", ".xcz", ".nro"};
+    std::string lower = name;
+    for (char& c : lower) if (c >= 'A' && c <= 'Z') c = static_cast<char>(c + 32);
+    for (const char* suffix : suffixes) {
+        const auto len = std::char_traits<char>::length(suffix);
+        if (lower.size() > len && lower.compare(lower.size() - len, len, suffix) == 0) return true;
+    }
+    return false;
+}
+
+std::vector<CloudEntry> collectQuarkInstallables(const std::string& session,
+                                                 const std::string& toPdirFid,
+                                                 const std::vector<std::string>& names,
+                                                 const std::atomic<bool>* cancel,
+                                                 std::string* error) {
+    std::vector<CloudEntry> out;
+    auto fail = [&](const std::string& message) {
+        if (error) *error = message;
+        return out;
+    };
+    if (!validQuarkSession(session)) return fail("夸克未登录或会话无效，请先扫码登录");
+    if (toPdirFid != "0" && !validCloudId(toPdirFid)) return fail("转存目标目录无效");
+    if (cancel && cancel->load()) return fail("已取消");
+
+    std::vector<CloudEntry> rootEntries;
+    for (unsigned page = 1; page <= 5; ++page) {
+        if (cancel && cancel->load()) return fail("已取消");
+        const auto listing = listQuarkFolder(session, toPdirFid, page, cancel);
+        if (!listing.ok()) return fail(listing.error.empty() ? "读取转存目录失败" : listing.error);
+        for (const auto& e : listing.entries) rootEntries.push_back(e);
+        if (!listing.hasNext) break;
+    }
+    const std::set<std::string> wanted(names.begin(), names.end());
+    std::vector<CloudEntry> roots;
+    for (const auto& e : rootEntries) if (wanted.empty() || wanted.count(e.name)) roots.push_back(e);
+    if (!wanted.empty() && roots.empty())
+        return fail("未在目标目录找到刚转存的文件，请到「我的网盘」手动选择安装");
+
+    std::set<std::string> seenFiles, seenDirs;
+    std::vector<std::pair<std::string, unsigned>> queue;
+    for (const auto& e : roots) {
+        if (e.directory) {
+            if (validCloudId(e.id) && seenDirs.insert(e.id).second) queue.emplace_back(e.id, 1);
+        } else if (isInstallableCloudName(e.name) && validCloudId(e.id) && seenFiles.insert(e.id).second) {
+            out.push_back(e);
+        }
+    }
+    while (!queue.empty() && out.size() < 32) {
+        if (cancel && cancel->load()) return fail("已取消");
+        const auto item = queue.front();
+        queue.erase(queue.begin());
+        if (item.second > 4) continue;
+        const auto listing = listQuarkFolder(session, item.first, 1, cancel);
+        if (!listing.ok()) {
+            if (error) *error = "展开文件夹失败：" + listing.error;
+            break;
+        }
+        for (const auto& e : listing.entries) {
+            if (e.directory) {
+                if (validCloudId(e.id) && seenDirs.insert(e.id).second && queue.size() < 128)
+                    queue.emplace_back(e.id, item.second + 1);
+            } else if (isInstallableCloudName(e.name) && validCloudId(e.id) && seenFiles.insert(e.id).second) {
+                if (out.size() < 32) out.push_back(e);
+            }
+        }
+    }
     return out;
 }
 }

@@ -104,6 +104,24 @@ int main() {
     check(!parseQuarkTaskStatus(R"({"status":401,"code":401})", rejected) && rejected.authRejected,
           "task poll auth rejection");
 
+    // Installable-name filter and post-transfer collection guards.
+    check(isInstallableCloudName("Game.NSP") && isInstallableCloudName("update.nsz") &&
+          isInstallableCloudName("dlc.XCI") && isInstallableCloudName("game.xcz") &&
+          isInstallableCloudName("app.nro") && !isInstallableCloudName("readme.txt") &&
+          !isInstallableCloudName(".nsp"), "installable cloud name filter");
+    std::string collectError;
+    check(collectQuarkInstallables("", "0", {}, nullptr, &collectError).empty() &&
+          collectError.find("登录") != std::string::npos, "collection requires login");
+    std::atomic<bool> cancelCollect{false};
+    cancelCollect.store(true);
+    check(collectQuarkInstallables(".quark.cn\tTRUE\t/\tTRUE\t0\tfixture\tdemo\n", "0",
+                                   {}, &cancelCollect, &collectError).empty() &&
+          collectError == "已取消", "collection cancel");
+    check(collectQuarkInstallables(".quark.cn\tTRUE\t/\tTRUE\t0\tfixture\tdemo\n", "bad/id!",
+                                   {}, nullptr, &collectError).empty() &&
+          collectError.find("目标目录") != std::string::npos,
+          "collection rejects invalid target folder");
+
     // No network request without a valid login session.
     std::atomic<bool> cancel{false};
     const auto noSession = saveQuarkShare("", "https://pan.quark.cn/s/abc?pwd=1234", "0", &cancel);

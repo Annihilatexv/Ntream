@@ -1,4 +1,5 @@
 #pragma once
+#include <ntream/cloud.hpp>
 #include <atomic>
 #include <cstdint>
 #include <string>
@@ -28,7 +29,8 @@ struct QuarkShareDetail {
 struct QuarkSaveResult {
     std::string error;
     std::string taskId;
-    std::string folderName;
+    std::string folderName, toPdirFid;
+    std::vector<std::string> entryNames;
     std::uint64_t savedCount = 0;
     std::size_t detailCount = 0;
     bool authRejected = false;
@@ -61,4 +63,15 @@ bool parseQuarkTaskStatus(const std::string& body, QuarkSaveResult& result);
 QuarkSaveResult saveQuarkShare(const std::string& session, const std::string& shareUrl,
                                const std::string& toPdirFid = "0",
                                const std::atomic<bool>* cancel = nullptr);
+
+bool isInstallableCloudName(const std::string& name);
+
+// Find installable files created by a share transfer in `toPdirFid`.
+// `names` pins the search to the transferred share entries; empty means every entry.
+// Folders are expanded breadth-first (bounded depth and item count).
+std::vector<CloudEntry> collectQuarkInstallables(const std::string& session,
+                                                 const std::string& toPdirFid,
+                                                 const std::vector<std::string>& names,
+                                                 const std::atomic<bool>* cancel = nullptr,
+                                                 std::string* error = nullptr);
 }
