@@ -25,7 +25,7 @@
 
 namespace {
 using namespace ntream;
-constexpr const char* Version = "0.0.72";
+constexpr const char* Version = "0.0.73";
 std::string readFile(const std::string& path, std::size_t limit) {
     std::ifstream file(path, std::ios::binary);
     if (!file) throw std::runtime_error("Cannot open configuration/resource file");
@@ -279,7 +279,7 @@ int main() {
     if (!ui.initialize()) {
         ui.close();
         consoleInit(nullptr);
-        std::printf("Ntream v0.0.72: graphics/shared font initialization failed. Press + to exit.\n");
+        std::printf("Ntream v0.0.73: graphics/shared font initialization failed. Press + to exit.\n");
         padConfigureInput(1, HidNpadStyleSet_NpadStandard);
         PadState fallbackPad;
         padInitializeDefault(&fallbackPad);
@@ -500,6 +500,8 @@ int main() {
     bool previewNameScrolling=false;
     std::size_t previewNameRow=ntream::QuarkShareRoot;
     auto previewNameSince=Clock::now();
+    auto sharePathOpened=Clock::now();
+    auto lastShareScrollTick=Clock::now();
     ShareSaveMode confirmedShareMode=ShareSaveMode::SaveOnly;
     auto previewRows=[&]{
         std::vector<std::size_t> rows;
@@ -536,6 +538,7 @@ int main() {
     };
     auto resetPreview=[&] {
         previewNameRow=ntream::QuarkShareRoot;previewNameScrolling=false;
+        sharePathOpened=Clock::now();
         confirmShareSave=false;previewRequested=false;previewCursor=0;previewDirectory=ntream::QuarkShareRoot;
         shareJob.selected.clear();shareJob.preview={};
     };
@@ -543,7 +546,10 @@ int main() {
     std::vector<ntream::CloudEntry> shareDirPath, shareDirEntries;
     bool shareDirLoaded=false, shareDirHasNext=false;
     unsigned shareDirPage=1;
-    auto sharePathOpened=Clock::now();
+    bool shareDirScrolling=false;
+    bool shareDirNameScrolling=false;
+    std::size_t shareDirNameSelected=0;
+    auto shareDirNameSince=Clock::now();
     bool scrollSharePath=false;
     auto lastSharePathFrame=Clock::now();
     int shareDirTouchY=-1;
@@ -595,7 +601,7 @@ int main() {
         }
         shareActionOpen=false;shareDirOpen=true;
         shareDirEntries.clear();shareDirLoaded=false;shareDirHasNext=false;
-        shareDirSelected=0;
+        shareDirSelected=0;shareDirNameSelected=0;shareDirNameSince=Clock::now();sharePathOpened=Clock::now();
         shareDirPath.clear();
         requestShareDir(1);
     };
@@ -753,6 +759,15 @@ int main() {
         const int touchX=newTouch?touch.touches[0].x:0, touchY=newTouch?touch.touches[0].y:0;
         const bool downloadChanged=downloads.tick();
         if(downloadChanged && (shareMenuOpen || shareActionOpen || shareDirOpen)) dirty=true;
+        // Scrolling filenames must advance on a timer even when no buttons are
+        // pressed. Throttled to ~12 fps for smooth motion without wasting GPU.
+        const auto scrollNow=Clock::now();
+        const bool scrollDue=std::chrono::duration_cast<std::chrono::milliseconds>(scrollNow-lastShareScrollTick).count()>=80;
+        if(scrollDue && (shareMenuOpen || shareActionOpen || shareDirOpen)) {
+            lastShareScrollTick=scrollNow;
+            if(shareActionOpen && !confirmShareSave) dirty=true;
+            if(shareDirOpen) dirty=true;
+        }
         if(shareActionOpen && !previewRequested && !shareJob.active) requestSharePreview();
         if (!downloads.open() && !detail && !filterOpen && !loginOpen &&
             ((buttons & HidNpadButton_StickR) || (newTouch && touchX<246 &&
@@ -1593,6 +1608,7 @@ int main() {
                 ui.text(378,510,"验证码不上传、不保存；B 关闭",18,muted,700);
             }
             if(shareMenuOpen || shareActionOpen || shareDirOpen) {
+                const auto panelElapsed=std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now()-sharePathOpened).count();
                 ui.rect(380,86,660,566,RGBA8_MAXALPHA(12,20,33));
                 ui.rect(400,106,620,526,RGBA8_MAXALPHA(39,52,72));
                 ui.rect(402,108,616,522,RGBA8_MAXALPHA(25,35,53));
@@ -1611,7 +1627,7 @@ int main() {
                     ui.text(426,124,"选择保存目录",28,white,570);
                     std::string crumb;
                     for(const auto& c:shareDirPath){if(!crumb.empty())crumb+=" / ";crumb+=c.name;}
-                    ui.text(426,170,crumb.empty()?"当前位置：根目录":"当前位置："+crumb,18,white,570);
+                    shareDirScrolling=ui.scrollingFilename(426,170,crumb.empty()?"当前位置：根目录":"当前位置："+crumb,18,white,570,panelElapsed);
                     ui.text(426,196,"第 "+std::to_string(shareDirPage)+" 页"+(shareDirHasNext?"   ZR 下一页":""),16,muted,570);
                     if(!shareDirLoaded){
                         ui.text(426,260,dirJob.active?"正在读取网盘目录…":"目录未加载",19,muted,570);
@@ -1623,8 +1639,14 @@ int main() {
                             const auto& e=shareDirEntries[i];
                             const bool selected=i==shareDirSelected;
                             ui.rect(426,rowY,568,42,selected?RGBA8_MAXALPHA(36,91,86):RGBA8_MAXALPHA(20,28,44));
-                            ui.text(438,rowY+8,(e.directory?"[文件夹] ":"[文件] ")+e.name,17,
-                                selected?accent:e.directory?white:muted,544);
+                            const std::string label=(e.directory?"[文件夹] ":"[文件] ")+e.name;
+                            if(selected){
+                                if(shareDirNameSelected!=i){shareDirNameSelected=i;shareDirNameSince=Clock::now();}
+                                const auto selElapsed=std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now()-shareDirNameSince).count();
+                                shareDirNameScrolling=ui.scrollingFilename(438,rowY+8,label,17,accent,544,selElapsed);
+                            }else{
+                                ui.scrollingFilename(438,rowY+8,label,17,e.directory?white:muted,544,panelElapsed);
+                            }
                         }
                     }
                     ui.text(426,470,shareDirStatus,17,muted,570);
@@ -1647,7 +1669,7 @@ int main() {
                     else {
                         const auto rows=previewRows();
                         const auto folder=previewDirectory==ntream::QuarkShareRoot?"分享目录":shareJob.preview.nodes[previewDirectory].entry.name;
-                        ui.filename(426,228,folder,17,white,276);
+                        ui.scrollingFilename(426,228,folder,17,white,276,panelElapsed);
                         ui.text(710,228,"已选 "+std::to_string(count),16,muted,105);
                         ui.rect(820,218,174,40,RGBA8_MAXALPHA(36,91,86));
                         ui.text(835,227,"Y 全选 / 清空",17,accent,148);
@@ -1664,7 +1686,9 @@ int main() {
                                 if(previewNameRow!=row) {previewNameRow=row;previewNameSince=now;}
                                 const auto elapsedName=std::chrono::duration_cast<std::chrono::milliseconds>(now-previewNameSince).count();
                                 previewNameScrolling=ui.scrollingFilename(490,y+8,entry.name,18,white,460,elapsedName);
-                            } else ui.filename(490,y+8,entry.name,18,white,460);
+                            } else {
+                                ui.scrollingFilename(490,y+8,entry.name,18,white,460,panelElapsed);
+                            }
                             if(entry.directory) ui.text(965,y+7,">",18,muted,20);
                         }
                         if(rows.empty())ui.text(426,285,"目录为空",17,muted,570);

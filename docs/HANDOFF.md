@@ -373,6 +373,12 @@ XCZ 与 XCI 使用相同的 HEAD 卡头、根 HFS0 与 secure HFS0 容器，区�
 转存先确认目标和所选条目，运行中锁定选择，结果保留在面板。仅在成功加入下载队列后进入下载管理。下载列表支持 ZL/ZR 与顶部上一页和下一页按钮，文件夹内显示组名和返回提示。真机待复测。
 
 
+## v0.0.73 分享列表文件名滚动显示
+
+分享文件预览面板（main.cpp `shareActionOpen` 分支）与保存目录选择面板（`shareDirOpen` 分支）此前文件名截断或只让光标行滚动，且 `scrollingFilename` 返回的布尔值从未触发 `dirty` 重绘，导致无按键输入时文字静止。
+
+v0.0.73 将所有分享文件名行（非光标行用面板打开时刻 `sharePathOpened` 作为统一 `elapsedMs`，光标行在光标变化时重置 `previewNameSince`；目录行同理）改为 `scrollingFilename`（app/source/ui.cpp，底层 `filenameScrollOffset` 在 `filename_layout.hpp`），并在主循环每 80ms 在任一分享面板打开时置 `dirty=true` 驱动滚动动画。行高仍为 40px（`layoutText` 单行绘制），未引入换行。版本号 0.0.73。
+
 ## v0.0.72 Gamer520 证书信任修复
 
 用户反馈 Gamer520 详情显示 `HTTP 0: SSL peer certificate or SSH remote key was not OK`，说明失败发生在 TLS 握手阶段，二维码解析尚未开始。主机取证：`https://www.gamer520.com/` 当前由 Cloudflare 代理，证书链为 `CN=vip.gamers520.com` → Let's Encrypt `YR1` → ISRG `Root YR`（经 ISRG Root X1 签发）。Root YR 是 2025-09 生效的新根，旧版 Switch 系统信任库不含它，因此 libcurl 握手失败。资源二维码生成服务 `api.qrserver.com` 的证书链同样使用新根 Root YE，即使列表恢复后二维码图片请求也会以同样方式失败。
