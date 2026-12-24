@@ -377,7 +377,7 @@ XCZ 与 XCI 使用相同的 HEAD 卡头、根 HFS0 与 secure HFS0 容器，区�
 
 封面网络诊断：设备原无封面日志；v0.0.75 在 app/source/cover.cpp 新增 logCoverAttempt 写入 sdmc:/switch/Ntream/cover-network.log（上限 96KB 循环覆盖，记录 host 而非完整 URL 参数、阶段 direct/extra-roots/weserv-direct/weserv-roots/decode-failed、HTTP 码或 curl 错误）。主机实测 assets.nintendo.com 与 img-eshop.cdn.nintendo.net 直连 TCP connect timeout，images.weserv.nl 镜像 1.1s 返回 JPEG；img.odbgo.com 链为 Let's Encrypt Root YR。公开图片额外根包 resources/public-image-roots.pem（4 张自签根）。
 
-网盘加速在 app/source/cloud_ui.hpp：cache 按 folderId:page 缓存 120s，schedulePrefetches 用独立小线程预取下一页与第一个子文件夹；start(login,forceRefresh) 在缓存命中或已有列表时 silentLoading=true 保留 entries，input 中 job 活动期间仍允许 Up/Down/A(enterFolderNow)。勾选 X 改由 drawCheckBox 画两条对角像素线（仅 mark>0 时画）。版本号 0.0.75。
+网盘加速在 app/source/cloud_ui.hpp：cache 按 folderId:page 缓存 120s，schedulePrefetches 用独立小线程预取下一页与第一个子文件夹；start(login,forceRefresh) 在缓存命中或已有列表时 silentLoading=true 保留 entries，input 中 job 活动期间仍允许 Up/Down/A(enterFolderNow)。勾选 X 改由 drawCheckBox 画两条对角像素线（仅 mark>0 时画）。版本号 0.0.75。 首轮 CI 因 Makefile cover.o 未带 -DNTREAM_SWITCH 导致 cover-network.log 字符串未入包（build 校验失败），补 -DNTREAM_SWITCH 后 CI #120（run 51599078134，提交 026a492）build+host-tests 均 success。NRO sha256 `f0397199e0af6024d97e6c56cc7f79937da1c40360474099313926f1b5f17be4`，已部署至 192.168.1.171（回读一致，备份 Ntream-before-v0.0.75.nro）。
 
 ## v0.0.74 分享面板交互与视觉整理
 
