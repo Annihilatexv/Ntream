@@ -375,7 +375,7 @@ XCZ 与 XCI 使用相同的 HEAD 卡头、根 HFS0 与 secure HFS0 容器，区�
 
 ## v0.0.87 开源图标、精简资源区、截图放大与紧凑卡片
 
-app/source/icons.hpp 由 MIT Phosphor Icons regular SVG 离线栅格化（24×24 4-bit alpha）；ui.cpp SearchUi::themedIcon(kind 0..12) 按主题色着色；替换 iosIcon/fileIcon/triangle* 调用。详情首卡动态高度 heroH，右侧紧凑资源面板最多 3 行 + 状态，删除下方游戏资源分区。新增 screenshotViewer 与 coverImageScaled() 全屏放大查看截图。首页 4×3 卡片（232×132，间距 10/8），firstCard=selected/12*12，键盘上下 4 格，更新触摸命中与封面预取窗口。版本号 0.0.87。
+app/source/icons.hpp 由 MIT Phosphor Icons regular SVG 离线栅格化（24×24 4-bit alpha）；ui.cpp SearchUi::themedIcon(kind 0..12) 按主题色着色；替换 iosIcon/fileIcon/triangle* 调用。详情首卡动态高度 heroH，右侧紧凑资源面板最多 3 行 + 状态，删除下方游戏资源分区。新增 screenshotViewer 与 coverImageScaled() 全屏放大查看截图。首页 4×3 卡片（232×132，间距 10/8），firstCard=selected/12*12，键盘上下 4 格，更新触摸命中与封面预取窗口。版本号 0.0.87。 CI run 51641864872（提交 f4cb776）build+host-tests 均 success，ZIP sha256 `54e5351a5609aae9c0e93ac4b359ce888eb0908665c0d4fc415b251523c4ba46`，NRO sha256 `798594cae9c6bb27d5d514fc2ea7f697a87701e277f4e2d49c3d9252df211c4c`（4027868 B）。已部署至 192.168.1.171（回读一致，备份 Ntream-before-v0.0.87.nro）。
 
 ## v0.0.86 Apple HIG 图标规范与详情页顶部标题/资源区重构
 
