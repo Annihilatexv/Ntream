@@ -373,6 +373,10 @@ XCZ 与 XCI 使用相同的 HEAD 卡头、根 HFS0 与 secure HFS0 容器，区�
 转存先确认目标和所选条目，运行中锁定选择，结果保留在面板。仅在成功加入下载队列后进入下载管理。下载列表支持 ZL/ZR 与顶部上一页和下一页按钮，文件夹内显示组名和返回提示。真机待复测。
 
 
+## v0.0.86 Apple HIG 图标规范与详情页顶部标题/资源区重构
+
+ui.cpp iosIcon 按 Apple HIG 重写（24×24 网格、2px stroke、弯月像素差集镂空、新增 kind 7/8）。main.cpp 详情顶部改 filename(game.title) + 来源/版本副标题；首卡右侧改为游戏资源快速面板（前 2 条链接卡片 + linkRowHits），下方资源区从 i=2 开始，linksHeight 同步调整。版本号 0.0.86。
+
 ## v0.0.85 按游戏折叠下载列表与 iOS 风格统一
 
 main.cpp blurredCover 改为 (sidebarWidth=246,0,1034,720)，detail 模式顶栏/底条用 panelAlpha 半透明；ui.cpp 新增 iosIcon(x,y,size,kind,color) 与 triangleDown/Left/Right；download_ui.hpp Task 新增 gameKey、gameKeyFor() 归一化，visibleTaskRows 按 gameKey 折叠，expandedGame 替代 openBatch，A 键展开/折叠，历史读写兼容 game 字段。弹窗统一 roundRect。版本号 0.0.85。 CI run 51635019121（提交 2c2266d，首轮 b8bd6a4 因 gameOf/expandedGame 声明遗漏编译失败）build+host-tests 均 success，ZIP sha256 `6aadbac4b96fd16d5111668ed5149d421bf8948ff38cb1fcb15d3adbb13f7b24`，NRO sha256 `59623dd5e5b1916fd4031a2bfd842a3459f67d88b8a5bd72b5b3baa98d739f8d`（4023772 B）。已部署至 192.168.1.171（回读一致，备份 Ntream-before-v0.0.85.nro）。

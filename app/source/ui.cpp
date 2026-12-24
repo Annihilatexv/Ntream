@@ -208,47 +208,61 @@ void SearchUi::triangleRight(int x, int y, int size, std::uint32_t color) {
 }
 
 void SearchUi::iosIcon(int x, int y, int size, int kind, std::uint32_t color) {
-    // size is the bounding box (typically 24). All shapes are rounded primitives.
+    // Apple HIG / SF Symbols style: 24x24 grid, uniform 2px stroke, optical padding.
+    // Every glyph is drawn from primitives (no background-colored cutouts, no font glyphs).
     const int s=size;
-    if(kind==4){ // crescent moon with a tiny star (iOS Dark Mode)
-        roundRect(x+3,y+3,s-6,s-6,s/2,color);
-        roundRect(x+3+s/3,y+1,s-6,s-6,s/2,ntream::theme::card);
-        rect(x+s-5,y+4,2,2,color);
-        rect(x+s-6,y+5,4,1,color);
-        rect(x+s-4,y+3,1,4,color);
-    }else if(kind==5){ // sun with soft round rays (iOS Light Mode)
-        roundRect(x+s/2-4,y+s/2-4,8,8,4,color);
-        const int rays[][4]={{s/2-1,2,2,3},{s/2-1,s-5,2,3},{2,s/2-1,3,2},{s-5,s/2-1,3,2},
-            {5,5,2,2},{s-7,5,2,2},{5,s-7,2,2},{s-7,s-7,2,2}};
-        for(const auto& r:rays)roundRect(x+r[0],y+r[1],r[2],r[3],1,color);
-    }else if(kind==1){ // magnifying glass
-        roundRect(x+3,y+3,s-9,s-9,(s-9)/2,ntream::theme::card,255);
-        for(int row=0;row<s-9;++row)for(int col=0;col<s-9;++col){
-            const int cx=(s-9)/2,cy=(s-9)/2;
-            if((col-cx)*(col-cx)+(row-cy)*(row-cy)<=cx*cx &&
-               (col-cx)*(col-cx)+(row-cy)*(row-cy)>=(cx-2)*(cx-2)) rect(x+3+col,y+3+row,1,1,color);
+    const int cx=s/2, cy=s/2;
+    auto strokeCircle=[&](int px,int py,int radius,int weight){
+        for(int row=-radius-1;row<=radius+1;++row)for(int col=-radius-1;col<=radius+1;++col){
+            const int d=col*col+row*row;
+            const int lo=(radius-weight)*(radius-weight), hi=(radius+1)*(radius+1);
+            if(d>=lo && d<=hi) rect(x+px+col,y+py+row,1,1,color);
         }
-        rect(x+s-7,y+s-7,2,5,color);rect(x+s-5,y+s-5,5,2,color);
+    };
+    if(kind==4){ // moon.crescent: true pixel cancellation, works on glass backgrounds
+        const int R=s/2-3, r=R-2, ox=R/2+2, oy=-R/3;
+        for(int row=-R-1;row<=R+1;++row)for(int col=-R-1;col<=R+1;++col){
+            const int d1=col*col+row*row, d2=(col-ox)*(col-ox)+(row-oy)*(row-oy);
+            if(d1<=R*R && d2>r*r) rect(x+cx+col,y+cy+row,1,1,color);
+        }
+        // small star accent
+        rect(x+s-5,y+4,2,2,color);rect(x+s-6,y+5,4,1,color);rect(x+s-4,y+3,1,4,color);
+    }else if(kind==5){ // sun.max with 8 round rays
+        strokeCircle(cx,cy,4,2);
+        for(int i=0;i<8;++i){
+            const double ang=i*3.14159265/4;
+            const int rx=cx+int(std::cos(ang)*(s/2-2)), ry=cy+int(std::sin(ang)*(s/2-2));
+            rect(x+rx-1,y+ry-1,2,2,color);
+        }
+    }else if(kind==1){ // magnifyingglass
+        strokeCircle(cx-2,cy-2,5,2);
+        for(int k=0;k<6;++k) rect(x+cx+2+k,y+cy+2+k,2,2,color);
     }else if(kind==2){ // folder
-        roundRect(x+2,y+5,9,4,2,color);
-        roundRect(x+1,y+8,s-2,s-11,3,color);
-    }else if(kind==3){ // download tray with arrow
-        rect(x+s/2-1,y+3,2,s-9,color);
-        triangleDown(x+s/2-4,y+s-10,8,color);
-        roundRect(x+3,y+s-6,s-6,4,2,color);
-    }else if(kind==6){ // settings gear (simplified rounded cog)
-        roundRect(x+s/2-5,y+s/2-5,10,10,3,color);
-        roundRect(x+s/2-2,y+s/2-2,4,4,2,ntream::theme::card);
+        rect(x+2,y+5,8,2,color);
+        roundRect(x+2,y+7,s-4,s-10,3,color);
+        rect(x+3,y+9,s-6,1,RGBA8_MAXALPHA(255,255,255),35);
+    }else if(kind==3){ // square.and.arrow.down (optically centered)
+        rect(x+cx-1,y+3,2,9,color);
+        triangleDown(x+cx-4,y+10,8,color);
+        roundRect(x+3,y+s-6,s-6,3,2,color);
+    }else if(kind==6){ // gearshape
+        strokeCircle(cx,cy,4,2);
         for(int i=0;i<8;++i){
             const double a=i*3.14159265/4;
-            rect(x+int(s/2+std::cos(a)*(s/2-2))-1,y+int(s/2+std::sin(a)*(s/2-2))-1,3,3,color);
+            rect(x+cx+int(std::cos(a)*7)-1,y+cy+int(std::sin(a)*7)-1,2,2,color);
         }
-    }else{ // 0 rounded game controller
-        roundRect(x+2,y+s/2-5,s-4,10,4,color);
-        roundRect(x+5,y+s/2-2,5,2,1,ntream::theme::card);
-        roundRect(x+7,y+s/2-4,2,6,1,ntream::theme::card);
-        roundRect(x+s-9,y+s/2-3,2,2,1,ntream::theme::card);
-        roundRect(x+s-6,y+s/2-1,2,2,1,ntream::theme::card);
+    }else if(kind==7){ // checkmark
+        rect(x+3,y+cy,3,2,color);rect(x+5,y+cy+2,3,2,color);
+        rect(x+7,y+cy-1,3,2,color);rect(x+9,y+cy-3,3,2,color);
+        rect(x+11,y+cy-5,3,2,color);rect(x+13,y+cy-7,3,2,color);
+    }else if(kind==8){ // xmark
+        for(int k=0;k<9;++k){rect(x+5+k,y+5+k,2,2,color);rect(x+13-k,y+5+k,2,2,color);}
+    }else{ // 0 gamecontroller
+        roundRect(x+2,y+6,s-4,12,5,color);
+        rect(x+6,y+cy-1,5,2,ntream::theme::card);
+        rect(x+8,y+cy-3,2,6,ntream::theme::card);
+        rect(x+s-8,y+cy-2,2,2,ntream::theme::card);
+        rect(x+s-5,y+cy,2,2,ntream::theme::card);
     }
 }
 

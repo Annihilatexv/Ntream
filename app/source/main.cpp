@@ -27,7 +27,7 @@
 
 namespace {
 using namespace ntream;
-constexpr const char* Version = "0.0.85";
+constexpr const char* Version = "0.0.86";
 std::string readFile(const std::string& path, std::size_t limit) {
     std::ifstream file(path, std::ios::binary);
     if (!file) throw std::runtime_error("Cannot open configuration/resource file");
@@ -281,7 +281,7 @@ int main() {
     if (!ui.initialize()) {
         ui.close();
         consoleInit(nullptr);
-        std::printf("Ntream v0.0.85: graphics/shared font initialization failed. Press + to exit.\n");
+        std::printf("Ntream v0.0.86: graphics/shared font initialization failed. Press + to exit.\n");
         padConfigureInput(1, HidNpadStyleSet_NpadStandard);
         PadState fallbackPad;
         padInitializeDefault(&fallbackPad);
@@ -1489,8 +1489,14 @@ int main() {
             if(detail) ui.blendRect(ntream::theme::sidebarWidth,16,1280-ntream::theme::sidebarWidth,92,ntream::theme::panelAlpha,215);
             else ui.rect(ntream::theme::contentX,16,ntream::theme::contentW,92,ntream::theme::sidebar);
             ui.rect(ntream::theme::sidebarWidth,108,1280-ntream::theme::sidebarWidth,1,ntream::theme::separator);
-            ui.text(280, 26, detail ? "游戏详情" : labels[active], 32, white, 670);
-            ui.text(280, 76, detail ? "左右切换截图  上下滚动  Y 重试" :
+            const std::string detailSubtitle=detail && selected<games.size() &&
+                detailSource<games[selected].listings.size() ?
+                games[selected].listings[detailSource].sourceName+
+                (games[selected].version.empty()?"":("  ·  "+games[selected].version))+
+                (games[selected].updated.empty()?"":("  ·  "+games[selected].updated)) : std::string{};
+            if(detail) ui.filename(280, 26, selected<games.size()?games[selected].title:"游戏详情", 32, white, 670);
+            else ui.text(280, 26, labels[active], 32, white, 670);
+            ui.text(280, 76, detail ? detailSubtitle :
                 mode == BrowseMode::Search ? "关键词  " + query :
                 "ZL/ZR 切源  X 筛选  " + std::to_string(games.size()) + " 项" +
                 (busy() ? " / 正在加载..." : ""), 19, textSecondary, 950);
@@ -1552,10 +1558,10 @@ int main() {
                 const bool diagnostic=!accountAvailable && listing.sourceId=="gamer520" && !detailLoading && detailData.links.empty();
                 const auto diagnosticLines=diagnostic?detailLines(detailData.resourceDiagnostics.empty()?
                     (detailData.error.empty()?"详情未返回资源诊断":detailData.error):detailData.resourceDiagnostics,88):std::vector<std::string>{};
-                int linksHeight=accountAvailable?142:detailData.links.empty()?92:54;
+                int linksHeight=accountAvailable?142:(detailData.links.size()>2?54:0);
                 if(resourceNote) linksHeight+=30;
                 if(diagnostic) linksHeight+=12+static_cast<int>(diagnosticLines.size())*24;
-                for(const auto& lines:linkLines) linksHeight+=42+static_cast<int>(lines.size())*23;
+                for(std::size_t i=2;i<detailData.links.size();++i) linksHeight+=42+static_cast<int>(linkLines[i].size())*23;
                 const int total=190+224+linksHeight+72+static_cast<int>(intro.size())*29;
                 detailMaxScroll=std::max(0,total-(bottom-top));
                 detailScroll=std::clamp(detailScroll,0,detailMaxScroll);
@@ -1568,13 +1574,30 @@ int main() {
                         ui.coverImage(xx+(ww-it->second.width)/2,yy+(hh-it->second.height)/2,it->second);
                     else ui.text(xx+10,yy+hh/2-10,url.empty()?"暂无图片":it==cache.end()?"加载图片中…":it->second.error,17,muted,ww-20);
                 };
+                // Cover on left; "游戏资源" quick panel on right (transferable links).
                 ui.roundRect(x,y,w,180,ntream::theme::radiusCard,panel);
                 drawImage(x+12,y+10,300,160,wantedCover);
-                ui.text(x+330,y+18,game.title,28,white,620);
-                ui.text(x+330,y+64,listing.sourceName+"  ·  "+std::to_string(detailSource+1)+"/"+std::to_string(game.listings.size()),20,accent,620);
-                if(!game.version.empty() || !game.updated.empty())
-                    ui.text(x+330,y+96,game.version+"  "+game.updated,18,muted,620);
-                ui.text(x+330,y+135,detailLoading?"正在获取完整详情…":detailData.error.empty()?"游戏详情":detailData.error,18,muted,620);
+                ui.text(x+330,y+10,"游戏资源",21,white,300);
+                const auto quickStatus=detailLoading?"正在获取完整详情…":
+                    detailData.error.empty()?(detailData.links.empty()?
+                        (resourceLoading?"正在识别资源二维码…":(detailData.resourceStatus.empty()?"暂无可用资源":detailData.resourceStatus)):
+                        "已识别 "+std::to_string(detailData.links.size())+" 条资源"):detailData.error;
+                ui.filename(x+330,y+38,quickStatus,16,muted,640);
+                for(std::size_t i=0;i<detailData.links.size() && i<2;++i) {
+                    const auto& link=detailData.links[i];
+                    const bool transferable=listing.sourceId=="gamer520" &&
+                        !quarkShareLink(link.url).empty() && !parseQuarkShareUrl(link.url).pwdId.empty();
+                    const int ry=y+64+static_cast<int>(i)*52;
+                    ui.roundRect(x+330,ry,650,46,ntream::theme::radiusSmall,ntream::theme::cardElevated);
+                    ui.filename(x+342,ry+12,link.label,17,white,430);
+                    if(transferable){
+                        ui.roundRect(x+796,ry+8,174,30,ntream::theme::radiusSmall,ntream::theme::accent,42);
+                        ui.text(x+810,ry+13,"转存到网盘",16,mint,148);
+                        const auto found=std::find(shareLinks.begin(),shareLinks.end(),link.url);
+                        if(found!=shareLinks.end())
+                            linkRowHits.push_back({ry,ry+50,static_cast<std::size_t>(found-shareLinks.begin())});
+                    }else ui.text(x+810,ry+13,"查看详情",16,muted,148);
+                }
                 y+=190;
                 galleryTop=y+38;
                 ui.text(x+12,y+4,"游戏截图",24,white,500);
@@ -1594,8 +1617,11 @@ int main() {
                     ui.text(x+24,y+105,detailLoading?"正在获取游戏截图…":"来源未提供可识别的截图",21,muted,900);
                 }
                 y+=224;
-                ui.text(x+12,y+3,"游戏资源",24,white,700);
-                y+=40;
+                const bool hasMoreLinks=detailData.links.size()>2;
+                if(diagnostic || accountAvailable || hasMoreLinks || detailData.links.empty()) {
+                    ui.text(x+12,y+3,"游戏资源",24,white,700);
+                    y+=40;
+                }
                 if(diagnostic) {
                     for(const auto& line:diagnosticLines) {ui.text(x+14,y,line,17,muted,920);y+=24;}
                     y+=12;
@@ -1603,12 +1629,12 @@ int main() {
                 if(accountAvailable) {
                     ui.rect(x,y,w,92,panel);
                     accountButtonTop=y+4;
-                    ui.rect(x+14,y+4,w-28,44,RGBA8_MAXALPHA(36,91,86));
+                    ui.roundRect(x+14,y+4,w-28,44,ntream::theme::radiusSmall,ntream::theme::focus);
                     ui.text(x+28,y+12,"A  微信验证码登录",22,accent,900);
                     ui.text(x+14,y+56,"原生登录面板；认证接口尚待核实",17,muted,920);
                     y+=102;
                 } else if(detailData.links.empty()) {
-                    ui.rect(x,y,w,42,panel);
+                    ui.roundRect(x,y,w,42,ntream::theme::radiusSmall,panel);
                     ui.text(x+14,y+6,detailLoading?"正在获取公开资源…":resourceLoading?"正在本地识别二维码…":
                         !detailData.resourceStatus.empty()?detailData.resourceStatus:!detailData.error.empty()?detailData.error:"本次响应没有资源候选，Y 重试",19,muted,920);
                     y+=52;
@@ -1617,7 +1643,7 @@ int main() {
                         ui.text(x+14,y+2,resourceLoading?"正在识别其他二维码…":detailData.resourceStatus,17,muted,920);
                         y+=30;
                     }
-                    for(std::size_t i=0;i<detailData.links.size();++i) {
+                    for(std::size_t i=2;i<detailData.links.size();++i) {
                         const auto& link=detailData.links[i];const auto& lines=linkLines[i];
                         const int height=34+static_cast<int>(lines.size())*23;
                         const bool transferable=listing.sourceId=="gamer520" &&
