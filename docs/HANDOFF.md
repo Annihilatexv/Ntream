@@ -377,7 +377,7 @@ XCZ 与 XCI 使用相同的 HEAD 卡头、根 HFS0 与 secure HFS0 容器，区�
 
 分享文件预览面板（main.cpp `shareActionOpen` 分支）与保存目录选择面板（`shareDirOpen` 分支）此前文件名截断或只让光标行滚动，且 `scrollingFilename` 返回的布尔值从未触发 `dirty` 重绘，导致无按键输入时文字静止。
 
-v0.0.73 将所有分享文件名行（非光标行用面板打开时刻 `sharePathOpened` 作为统一 `elapsedMs`，光标行在光标变化时重置 `previewNameSince`；目录行同理）改为 `scrollingFilename`（app/source/ui.cpp，底层 `filenameScrollOffset` 在 `filename_layout.hpp`），并在主循环每 80ms 在任一分享面板打开时置 `dirty=true` 驱动滚动动画。行高仍为 40px（`layoutText` 单行绘制），未引入换行。版本号 0.0.73。
+v0.0.73 将所有分享文件名行（非光标行用面板打开时刻 `sharePathOpened` 作为统一 `elapsedMs`，光标行在光标变化时重置 `previewNameSince`；目录行同理）改为 `scrollingFilename`（app/source/ui.cpp，底层 `filenameScrollOffset` 在 `filename_layout.hpp`），并在主循环每 80ms 在任一分享面板打开时置 `dirty=true` 驱动滚动动画。行高仍为 40px（`layoutText` 单行绘制），未引入换行。版本号 0.0.73。 CI #117（run 51593063488，提交 e96e256）build 与 host-tests 均 success，NRO sha256 `a7d2651924aa64856aa1482ec3c5f98baa6c2325dbc59c50e55c6288b4937e40`，已 FTP 部署至 192.168.1.171（回读哈希一致，旧版备份 Ntream-before-v0.0.73.nro）。
 
 ## v0.0.72 Gamer520 证书信任修复
 
