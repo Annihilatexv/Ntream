@@ -826,7 +826,7 @@ int main() {
                         else {shareActionOpen=true;resetPreview();}
                         dirty=true;
                     } else if (x>=430 && x<990 && y>=520 && y<570) {
-                        if (!shareJob.active && shareJob.result.ok() && !shareJob.result.taskId.empty()) closeShareMenu();
+                        if (!shareJob.active && shareJob.result.ok() && !shareJob.status.empty()) closeShareMenu();
                         else if (shareJob.active) {shareJob.cancel.store(true);shareJob.status="正在取消…";}
                         else {shareActionOpen=true;resetPreview();}
                         dirty=true;
