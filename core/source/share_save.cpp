@@ -119,7 +119,7 @@ Envelope parseEnvelope(const std::string& body) {
         if (!hasStatus && !hasCode) { out.error = "夸克转存响应状态缺失"; return out; }
         if (out.status == 401 || out.status == 403 || out.code == 401 || out.code == 403) {
             out.authRejected = true;
-            out.error = "夸克账号授权已失效，请重新扫码登录";
+            out.error = "夸克拒绝了此分享请求，请检查分享权限或提取码";
             return out;
         }
         if ((hasStatus && out.status != 200) || (hasCode && out.code != 0)) {
@@ -420,20 +420,20 @@ QuarkSaveResult saveQuarkShare(const std::string& session, const std::string& sh
     if (tokenBody.empty() || !requestJson(session, quarkShareTokenUrl(), true, tokenBody,
                                           cancel, body, http, auth)) {
         out.authRejected = auth;
-        out.error = auth ? "夸克账号授权已失效，请重新扫码登录" :
+        out.error = auth ? "获取分享令牌被拒绝 (HTTP " + std::to_string(http) + ")，请检查分享权限或提取码" :
             cancel && cancel->load() ? "转存已取消" : "无法获取分享令牌 (HTTP " + std::to_string(http) + ")";
         return out;
     }
     const auto stoken = parseQuarkShareToken(body, auth);
     if (stoken.empty()) {
         out.authRejected = auth;
-        out.error = auth ? "夸克账号授权已失效，请重新扫码登录" : "分享链接无效、提取码错误或已失效";
+        out.error = auth ? "验证分享链接被拒绝 (HTTP " + std::to_string(http) + ")，请检查分享权限或提取码" : "分享链接无效、提取码错误或已失效";
         return out;
     }
     const auto detailUrl = quarkShareDetailUrl(ref.pwdId, stoken, 1);
     if (detailUrl.empty() || !requestJson(session, detailUrl, false, {}, cancel, body, http, auth)) {
         out.authRejected = auth;
-        out.error = auth ? "夸克账号授权已失效，请重新扫码登录" :
+        out.error = auth ? "读取分享文件列表被拒绝 (HTTP " + std::to_string(http) + ")，请检查分享权限或提取码" :
             cancel && cancel->load() ? "转存已取消" : "无法读取分享文件列表 (HTTP " + std::to_string(http) + ")";
         return out;
     }
@@ -459,7 +459,7 @@ QuarkSaveResult saveQuarkShare(const std::string& session, const std::string& sh
     if (submit.empty() || !requestJson(session, quarkShareSaveUrl(), true, submit,
                                        cancel, body, http, auth)) {
         out.authRejected = auth;
-        out.error = auth ? "夸克账号授权已失效，请重新扫码登录" :
+        out.error = auth ? "提交转存被拒绝 (HTTP " + std::to_string(http) + ")，请检查分享权限或提取码" :
             cancel && cancel->load() ? "转存已取消" : "提交转存失败 (HTTP " + std::to_string(http) + ")";
         return out;
     }
@@ -481,7 +481,7 @@ QuarkSaveResult saveQuarkShare(const std::string& session, const std::string& sh
         const auto pollUrl = quarkTaskUrl(out.taskId, retry);
         if (pollUrl.empty() || !requestJson(session, pollUrl, false, {}, cancel, body, http, auth)) {
             out.authRejected = auth;
-            out.error = auth ? "夸克账号授权已失效，请重新扫码登录" :
+            out.error = auth ? "查询转存进度被拒绝 (HTTP " + std::to_string(http) + ")，请检查分享权限或提取码" :
                 "转存状态查询失败 (HTTP " + std::to_string(http) + ")";
             return out;
         }

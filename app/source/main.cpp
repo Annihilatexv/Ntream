@@ -25,7 +25,7 @@
 
 namespace {
 using namespace ntream;
-constexpr const char* Version = "0.0.64";
+constexpr const char* Version = "0.0.65";
 std::string readFile(const std::string& path, std::size_t limit) {
     std::ifstream file(path, std::ios::binary);
     if (!file) throw std::runtime_error("Cannot open configuration/resource file");
@@ -280,7 +280,7 @@ int main() {
     if (!ui.initialize()) {
         ui.close();
         consoleInit(nullptr);
-        std::printf("Ntream v0.0.64: graphics/shared font initialization failed. Press + to exit.\n");
+        std::printf("Ntream v0.0.65: graphics/shared font initialization failed. Press + to exit.\n");
         padConfigureInput(1, HidNpadStyleSet_NpadStandard);
         PadState fallbackPad;
         padInitializeDefault(&fallbackPad);
@@ -500,6 +500,9 @@ int main() {
     std::vector<ntream::CloudEntry> shareDirPath, shareDirEntries;
     bool shareDirLoaded=false, shareDirHasNext=false;
     unsigned shareDirPage=1;
+    auto sharePathOpened=Clock::now();
+    bool scrollSharePath=false;
+    auto lastSharePathFrame=Clock::now();
     int shareDirTouchY=-1;
     bool shareDirDragged=false;
     constexpr std::size_t shareDirVisibleRows=5;
@@ -545,13 +548,14 @@ int main() {
         shareActionOpen=false;shareDirOpen=true;
         shareDirEntries.clear();shareDirLoaded=false;shareDirHasNext=false;
         shareDirSelected=0;
-        if(saveTarget.fid=="0") shareDirPath.clear();
-        else shareDirPath={{saveTarget.fid,saveTarget.name}};
+        shareDirPath.clear();
         requestShareDir(1);
     };
     auto chooseSaveDir=[&] {
         saveTarget.fid=shareDirPath.empty()?"0":shareDirPath.back().id;
-        saveTarget.name=shareDirPath.empty()?"根目录":shareDirPath.back().name;
+        saveTarget.name="根目录";
+        for(const auto& folder : shareDirPath) saveTarget.name+=" / "+folder.name;
+        sharePathOpened=Clock::now();
         saveTarget.remember=true;
         saveTargetFailed=!SaveTargetStore::store(saveTarget);
         shareDirOpen=false;shareActionOpen=true;
@@ -593,6 +597,7 @@ int main() {
         refreshShareLinks();
         if (shareLinks.empty()) return;
         shareChoice=std::min(index,shareLinks.size()-1);
+        sharePathOpened=Clock::now();
         shareMenuOpen=true;shareActionOpen=true;shareDirOpen=false;
         shareActionChoice=0;
         shareJob.error.clear();
@@ -1494,7 +1499,10 @@ int main() {
                     ui.text(426,124,"保存到夸克网盘",28,white,570);
                     ui.rect(872,165,122,46,RGBA8_MAXALPHA(36,91,86));
                     ui.text(887,175,"更改  ZL",18,accent,100);
-                    ui.filename(426,175,"保存到  "+saveTarget.name,19,white,428);
+                    const bool legacyPath=saveTarget.fid!="0" && saveTarget.name.compare(0,std::string("根目录 / ").size(),"根目录 / ")!=0;
+                    const auto pathText="保存到  "+saveTarget.name+(legacyPath?"（更改以显示完整路径）":"");
+                    const auto elapsed=std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now()-sharePathOpened).count();
+                    scrollSharePath=ui.scrollingFilename(426,175,pathText,19,white,428,elapsed);
                     static constexpr const char* actions[]={
                         "保存到我的网盘",
                         "保存并下载安装"

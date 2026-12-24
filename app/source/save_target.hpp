@@ -16,7 +16,7 @@ class SaveTargetStore {
     static constexpr const char* path = "sdmc:/switch/Ntream/save-target.dat";
     static constexpr const char* temp = "sdmc:/switch/Ntream/save-target.tmp";
     static bool cleanName(const std::string& value, std::string& out) {
-        if (value.empty() || value.size() > 256) return false;
+        if (value.empty() || value.size() > 4096) return false;
         for (unsigned char c : value) if (c < 32 || c == 127) return false;
         out = value;
         return true;
@@ -29,7 +29,7 @@ public:
         SaveTarget out;
         std::FILE* file = std::fopen(path, "rb");
         if (!file) return out;
-        char buffer[512] = {};
+        char buffer[4352] = {};
         const auto size = std::fread(buffer, 1, sizeof(buffer) - 1, file);
         std::fclose(file);
         if (!size || buffer[size - 1] != '\n') return out;
