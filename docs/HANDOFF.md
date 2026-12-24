@@ -375,7 +375,7 @@ XCZ 与 XCI 使用相同的 HEAD 卡头、根 HFS0 与 secure HFS0 容器，区�
 
 ## v0.0.74 分享面板交互与视觉整理
 
-openShareMenu 原先把 shareMenuOpen 与 shareActionOpen 同时置 true；返回根目录时按 B 只把 shareActionOpen=false，于是露出了遗留的 shareMenuOpen 列表页（显示「夸克分享 1」）。v0.0.74 让 openShareMenu 只置 shareActionOpen=true、shareMenuOpen=false，根目录按 B 直接调用 closeShareMenu 关闭弹窗；多夸克链接通过 ZR 切换 shareChoice 后 resetPreview。勾选框由 drawCheckBox 用 ui.rect 绘制，不再用文本符号；非光标行恢复 ui.filename。版本号 0.0.74。
+openShareMenu 原先把 shareMenuOpen 与 shareActionOpen 同时置 true；返回根目录时按 B 只把 shareActionOpen=false，于是露出了遗留的 shareMenuOpen 列表页（显示「夸克分享 1」）。v0.0.74 让 openShareMenu 只置 shareActionOpen=true、shareMenuOpen=false，根目录按 B 直接调用 closeShareMenu 关闭弹窗；多夸克链接通过 ZR 切换 shareChoice 后 resetPreview。勾选框由 drawCheckBox 用 ui.rect 绘制，不再用文本符号；非光标行恢复 ui.filename。版本号 0.0.74。 CI #118（run 51595558096，提交 2ba30ea）build 与 host-tests 均 success，NRO sha256 `93fe6edf56bfee291051071bb6cf86e2f321c157d86bfee5903e7442a10d9c2a`，已部署至 192.168.1.171（回读一致，备份 Ntream-before-v0.0.74.nro）。
 
 ## v0.0.73 分享列表文件名滚动显示
 
