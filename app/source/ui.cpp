@@ -240,7 +240,6 @@ void SearchUi::iosIcon(int x, int y, int size, int kind, std::uint32_t color) {
     }else if(kind==2){ // folder
         rect(x+2,y+5,8,2,color);
         roundRect(x+2,y+7,s-4,s-10,3,color);
-        rect(x+3,y+9,s-6,1,RGBA8_MAXALPHA(255,255,255),35);
     }else if(kind==3){ // square.and.arrow.down (optically centered)
         rect(x+cx-1,y+3,2,9,color);
         triangleDown(x+cx-4,y+10,8,color);
