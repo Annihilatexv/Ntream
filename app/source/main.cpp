@@ -27,7 +27,7 @@
 
 namespace {
 using namespace ntream;
-constexpr const char* Version = "0.0.88";
+constexpr const char* Version = "0.0.89";
 std::string readFile(const std::string& path, std::size_t limit) {
     std::ifstream file(path, std::ios::binary);
     if (!file) throw std::runtime_error("Cannot open configuration/resource file");
@@ -281,7 +281,7 @@ int main() {
     if (!ui.initialize()) {
         ui.close();
         consoleInit(nullptr);
-        std::printf("Ntream v0.0.88: graphics/shared font initialization failed. Press + to exit.\n");
+        std::printf("Ntream v0.0.89: graphics/shared font initialization failed. Press + to exit.\n");
         padConfigureInput(1, HidNpadStyleSet_NpadStandard);
         PadState fallbackPad;
         padInitializeDefault(&fallbackPad);
@@ -525,6 +525,7 @@ int main() {
         }
         return false;
     };
+    std::string shareHint;
     auto previewMark=[&](std::size_t root) {
         bool any=false,all=true;
         for(std::size_t j=root;j<shareJob.selected.size();++j) if(inPreviewBranch(j,root)) {
@@ -533,6 +534,7 @@ int main() {
         return all?2:any?1:0;
     };
     auto togglePreview=[&](std::size_t root) {
+        shareHint.clear();
         const bool value=previewMark(root)!=2;
         for(std::size_t j=root;j<shareJob.selected.size();++j)
             if(inPreviewBranch(j,root)) shareJob.selected[j]=value;
@@ -546,7 +548,7 @@ int main() {
         dirty=true;
     };
     auto resetPreview=[&] {
-        previewNameRow=ntream::QuarkShareRoot;previewNameScrolling=false;
+        previewNameRow=ntream::QuarkShareRoot;previewNameScrolling=false;shareHint.clear();
         sharePathOpened=Clock::now();
         confirmShareSave=false;previewRequested=false;previewCursor=0;previewDirectory=ntream::QuarkShareRoot;
         shareJob.selected.clear();shareJob.preview={};
@@ -668,8 +670,11 @@ int main() {
             return;
         }
         if(shareJob.accountEpoch!=downloads.accountGeneration() ||
-           !shareJob.preview.error.empty() ||
-           std::none_of(shareJob.selected.begin(),shareJob.selected.end(),[](bool picked){return picked;}))return;
+           !shareJob.preview.error.empty())return;
+        if(std::none_of(shareJob.selected.begin(),shareJob.selected.end(),[](bool picked){return picked;})){
+            shareHint="请先按 X 勾选要保存的文件";
+            dirty=true;return;
+        }
         shareActionOpen=false;
         shareJob.previewOnly=false;
         shareJob.url=shareLinks[shareChoice];
@@ -689,8 +694,12 @@ int main() {
     };
     auto confirmSaveOptions=[&](ShareSaveMode mode) {
         if(downloads.quarkSession().empty()) {startShareSave(mode);return;}
-        if(shareJob.active || !shareJob.preview.error.empty() ||
-           std::none_of(shareJob.selected.begin(),shareJob.selected.end(),[](bool picked){return picked;})) return;
+        if(shareJob.active || !shareJob.preview.error.empty()) return;
+        if(std::none_of(shareJob.selected.begin(),shareJob.selected.end(),[](bool picked){return picked;})){
+            shareHint="请先按 X 勾选要保存的文件";
+            dirty=true;return;
+        }
+        shareHint.clear();
         confirmedShareMode=mode;
         confirmShareSave=true;
         dirty=true;
@@ -740,6 +749,11 @@ int main() {
         screenshotIndex=0; detailScroll=0; detailMaxScroll=0; detailGesture=false;detailDragged=false;
         accountButtonTop=-1000;accountMessage.clear();dirty=true;
     };
+    auto browseFilterY=[&] {
+        const int rows=std::max(1,static_cast<int>((sources.size()+3)/4));
+        return 16+rows*46+6;
+    };
+    auto browseGridTop=[&] { return browseFilterY()+38+10; };
     load();
     while (appletMainLoop()) {
         for (auto& job : jobs) {
@@ -1003,10 +1017,10 @@ int main() {
                     sourceFocus = true;
                     switchSource(static_cast<std::size_t>(row * 4 + col));
                 }
-            } else if (!detail && mode != BrowseMode::Search && x >= 274 && x < 1010 && y >= 110 && y < 148) {
+            } else if (!detail && mode != BrowseMode::Search && x >= 274 && x < 1010 && y >= browseFilterY() && y < browseFilterY()+38) {
                 openFilter(static_cast<std::size_t>((x-274)/372));
-            } else if (!detail && x >= 274 && x < 1246 && y >= 160 && y < 640) {
-                const auto index = selected/12*12 + (y-160)/158*4 + (x-274)/242;
+            } else if (!detail && x >= 274 && x < 1246 && y >= browseGridTop() && y < browseGridTop()+3*158) {
+                const auto index = selected/12*12 + (y-browseGridTop())/158*4 + (x-274)/242;
                 if (index < games.size()) { sourceFocus = false; selected = index; buttons |= HidNpadButton_A; }
             } else if (y >= 674 && x >= 274) {
                 if (detail) buttons |= HidNpadButton_B;
@@ -1535,15 +1549,15 @@ int main() {
                 const auto filters = currentFilters();
                 for (std::size_t i = 0; i < filters.size(); ++i) {
                     const int x = 274 + static_cast<int>(i)*372;
-                    ui.roundRect(x, 110, 360, 38, ntream::theme::radiusSmall, ntream::theme::cardElevated, 230);
-                    ui.text(x+14, 116, filters[i].label + "  " +
+                    ui.roundRect(x, browseFilterY(), 360, 38, ntream::theme::radiusSmall, ntream::theme::cardElevated, 230);
+                    ui.text(x+14, browseFilterY()+6, filters[i].label + "  " +
                         filters[i].options[siteFilterIndex(filters[i],prefs)].label, 19, mint, 310);
-                    ui.themedIcon(x+326, 117, 9, accent);
+                    ui.themedIcon(x+326, browseFilterY()+7, 9, accent);
                 }
-                if (filters.empty()) ui.text(280,120,nativeBrowse()?"Switch 游戏历史目录 / 按更新时间":"自定义来源 / 原始订阅",19,muted,720);
+                if (filters.empty()) ui.text(280,browseFilterY()+10,nativeBrowse()?"Switch 游戏历史目录 / 按更新时间":"自定义来源 / 原始订阅",19,muted,720);
                 // Page indicator sits right of the filter buttons.
-                ui.roundRect(1024, 110, 212, 38, ntream::theme::radiusSmall, ntream::theme::card, 220);
-                ui.text(1044, 116, "第 " + std::to_string(page) + " 页", 19, mint, 180);
+                ui.roundRect(1024, browseFilterY(), 212, 38, ntream::theme::radiusSmall, ntream::theme::card, 220);
+                ui.text(1044, browseFilterY()+6, "第 " + std::to_string(page) + " 页", 19, mint, 180);
             } else if (!detail) {
                 int row = 112;
                 for (const auto& result : loaded) {
@@ -1577,8 +1591,9 @@ int main() {
                     (detailData.error.empty()?"详情未返回资源诊断":detailData.error):detailData.resourceDiagnostics,88):std::vector<std::string>{};
                 if(diagnostic)quickRows=std::max(1,std::min(3,static_cast<int>(diagnosticLines.size())));
                 const int heroH=std::max(180,64+quickRows*62+(accountAvailable?46:0));
-                const int galleryH=174,introH=static_cast<int>(intro.size())*29+20;
-                const int total=heroH+14+galleryH+16+introH+20;
+                const int galleryBlockH=30+174+10;
+                const int introH=static_cast<int>(intro.size())*29+20;
+                const int total=heroH+14+galleryBlockH+36+introH+16;
                 detailMaxScroll=std::max(0,total-(bottom-top));
                 detailScroll=std::clamp(detailScroll,0,detailMaxScroll);
                 int y=top-detailScroll;
@@ -1611,16 +1626,16 @@ int main() {
                         const bool transferable=listing.sourceId=="gamer520" &&
                             !quarkShareLink(link.url).empty() && !parseQuarkShareUrl(link.url).pwdId.empty();
                         ui.roundRect(rx,ry,rw,56,ntream::theme::radiusSmall,ntream::theme::cardElevated);
-                        ui.text(rx+12,ry+8,link.label,17,white,rw-190);
+                        ui.text(rx+12,ry+8,link.label,17,white,rw-130);
                         // Show the actual share link (host + path), never credentials.
                         ui.filename(rx+12,ry+32,link.url,14,muted,rw-24);
                         if(transferable){
-                            ui.roundRect(rx+rw-162,ry+13,150,30,ntream::theme::radiusSmall,ntream::theme::accent,42);
-                            ui.text(rx+rw-148,ry+18,"转存到网盘",16,mint,132);
+                            ui.roundRect(rx+rw-104,ry+13,92,30,ntream::theme::radiusSmall,ntream::theme::accent,42);
+                            ui.text(rx+rw-104,ry+18,"转存",16,mint,92,true);
                             const auto found=std::find(shareLinks.begin(),shareLinks.end(),link.url);
                             if(found!=shareLinks.end())
                                 linkRowHits.push_back({ry,ry+60,static_cast<std::size_t>(found-shareLinks.begin())});
-                        }else ui.text(rx+rw-130,ry+18,"查看详情",16,muted,120);
+                        }else ui.text(rx+rw-104,ry+18,"详情",16,muted,92,true);
                         ry+=62;
                     }
                     if(detailData.links.size()>maxQuick)
@@ -1637,25 +1652,27 @@ int main() {
                 ui.text(x+12,y+4,"游戏截图",22,white,500);
                 const auto n=detailData.screenshots.size();
                 if(n){
-                    ui.text(x+700,y+7,std::to_string(screenshotIndex+1)+" / "+std::to_string(n),17,accent,180);
+                    ui.text(x+700,y+7,std::to_string(screenshotIndex+1)+" / "+std::to_string(n),17,accent,180,true);
                     ui.roundRect(x,y+30,w,174,ntream::theme::radiusCard,panel);
                     ui.themedIcon(x+8,y+96,10,accent);
-                    ui.themedIcon(x+w-24,y+96,10,accent);
-                    for(std::size_t i=0;i<std::min<std::size_t>(3,n);++i){
-                        const int xx=x+40+static_cast<int>(i)*298;
-                        if(i==0) ui.rect(xx-2,y+37,288,160,accent);
-                        drawImage(xx,y+39,284,156,detailData.screenshots[(screenshotIndex+i)%n]);
+                    ui.themedIcon(x+w-32,y+96,11,accent);
+                    const std::size_t show=std::min<std::size_t>(3,n);
+                    const int thumbW=272, gap=10;
+                    for(std::size_t i=0;i<show;++i){
+                        const int xx=x+40+static_cast<int>(i)*(thumbW+gap);
+                        if(i==0) ui.rect(xx-2,y+37,thumbW+4,160,accent);
+                        drawImage(xx,y+39,thumbW,156,detailData.screenshots[(screenshotIndex+i)%n]);
                     }
                 }else{
                     ui.roundRect(x,y+30,w,174,ntream::theme::radiusCard,panel);
                     ui.text(x+24,y+97,detailLoading?"正在获取游戏截图…":"来源未提供可识别的截图",21,muted,900);
                 }
-                y+=galleryH+16;
+                y+=galleryBlockH;
                 ui.text(x+12,y+2,"游戏介绍",22,white,600);
                 y+=36;
                 ui.roundRect(x,y,w,introH,ntream::theme::radiusCard,panel);
                 for(std::size_t i=0;i<intro.size();++i)
-                    ui.text(x+14,y+8+static_cast<int>(i)*29,intro[i],20,white,930);
+                    ui.text(x+14,y+8+static_cast<int>(i)*29,intro[i],20,white,w-28);
                 ui.resetClip();
                 if(detailMaxScroll>0){
                     const int track=bottom-top, thumb=std::max(25,track*track/(track+detailMaxScroll));
@@ -1665,10 +1682,11 @@ int main() {
             } else {
             for (auto i = firstCard; i < std::min(firstCard + 12, games.size()); ++i) {
                     int x = 274 + int((i-firstCard)%4)*242;
-                    int y = 160 + int((i-firstCard)/4)*158;
+                    int y = browseGridTop() + int((i-firstCard)/4)*158;
                     const bool focused = i == selected && !sourceFocus;
                     ui.shadowRect(x,y,232,150,ntream::theme::radiusCard);
-                    ui.roundRect(x,y,232,150,ntream::theme::radiusCard,
+                    ui.roundRect(x,y,232,150,ntream::theme::radiusCard,ntream::theme::cardBorder);
+                    ui.roundRect(x+1,y+1,230,148,ntream::theme::radiusCard-1,
                         focused ? ntream::theme::cardFocused : ntream::theme::card);
                     if (focused) ui.roundRect(x,y,232,150,ntream::theme::radiusCard,ntream::theme::accent,42);
                     const auto& url = bestCover(games[i]);
@@ -1885,7 +1903,8 @@ int main() {
                     ui.rect(720,520,274,50,buttonColor);
                     ui.text(442,533,"L  保存所选项",19,white,250);
                     ui.text(735,533,"R  保存并下载",19,white,250);
-                    ui.text(426,580,"↑/↓ 选择   X 勾选   A 打开   B 返回",16,muted,560);
+                    if(!shareHint.empty()) ui.text(426,580,shareHint,17,RGBA8_MAXALPHA(245,174,113),560);
+                    else ui.text(426,580,"↑/↓ 选择   X 勾选   A 打开   B 返回",16,muted,560);
                 } else {
                     ui.text(426,124,"保存到夸克网盘",28,white,570);
                     ui.text(426,170,"保存目录："+saveTarget.name,18,white,570);

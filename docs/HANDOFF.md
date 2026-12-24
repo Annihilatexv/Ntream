@@ -373,6 +373,10 @@ XCZ 与 XCI 使用相同的 HEAD 卡头、根 HFS0 与 secure HFS0 容器，区�
 转存先确认目标和所选条目，运行中锁定选择，结果保留在面板。仅在成功加入下载队列后进入下载管理。下载列表支持 ZL/ZR 与顶部上一页和下一页按钮，文件夹内显示组名和返回提示。真机待复测。
 
 
+## v0.0.89 分享保存提示、间距收紧、对比度与详情布局修复
+
+main.cpp 新增 shareHint（在 previewMark 前声明）：confirmSaveOptions/startShareSave 在未勾选时设置提示并 dirty，不再静默返回；弹窗底部显示提示。browseFilterY()/browseGridTop() 动态计算筛选行与网格起点；筛选/页码/卡片触摸热区同步。theme.hpp 新增 cardBorder 与 shadowFar/shadowNear，ui.cpp shadowRect 按主题取强度；游戏卡片加 1px 描边。资源按钮改「转存」「详情」右对齐。详情页 galleryBlockH 修正高度累计、右箭头 kind=11、缩略图 thumbW=272/gap=10 按实际数量布局、介绍宽 w-28。版本号 0.0.89。
+
 ## v0.0.88 图标解码修复、顶部重排与截图查看器闪屏修复
 
 themedIcon 改为 data[py*24+px] 单 hex 字符解码（v0.0.87 误按每字节 2 像素解码导致图标错位）；icons.hpp 增加 file/package/archive；download_ui 类型映射改为 分组=文件夹(2)、游戏包=archive(14)、NRO=package(13)、普通=file(12)。main.cpp 顶部：来源胶囊 y=16、主题按钮 (1178,14)、筛选 y=110（宽 360）、页码 (1024,110)，网格 y=160 步长 158 高 150。详情 x=293 w=940；资源条目高 56 含 link.url；截图查看器移入同帧绘制避免二次提交闪屏。版本号 0.0.88。 CI run 51646662624（提交 4602c8a）build+host-tests 均 success，ZIP sha256 `f1fdec95421e422c0f9eb031e75b95deb842bf75709a02585bd393d4f974260e`，NRO sha256 `fdceb84096498e113031fcab36d8ea166c129c82d8c4c9da3f1d2d966b8d8cbc`（4027868 B）。部署时设备报 Device or resource busy（Ntream 运行中锁定 NRO），用户退出应用后完成换入，已部署至 192.168.1.171（回读一致，备份 Ntream-before-v0.0.88.nro）。

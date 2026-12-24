@@ -28,6 +28,9 @@ inline std::uint32_t panelAlpha   = 0xd236241cu;     // dark glass card
 inline std::uint32_t imageAlpha   = 0xd7281a12u;     // dark glass image well
 inline std::uint32_t veil         = 0xaa0a0e18u;     // dark veil over blurred cover
 inline std::uint32_t rowDanger    = RGBA8_MAXALPHA(94, 42, 40);
+inline std::uint32_t cardBorder   = RGBA8_MAXALPHA(64, 80, 108);
+inline unsigned int shadowFar     = 70;
+inline unsigned int shadowNear    = 45;
 
 inline constexpr int radiusCard   = 14;
 inline constexpr int radiusPill   = 18;
@@ -51,9 +54,11 @@ inline void setMode(Mode m) {
         rowSelected=RGBA8_MAXALPHA(36,91,86);
         panelAlpha=0xd236241cu; imageAlpha=0xd7281a12u; veil=0xaa0a0e18u;
         rowDanger=RGBA8_MAXALPHA(94,42,40);
+        cardBorder=RGBA8_MAXALPHA(64,80,108);
+        shadowFar=70; shadowNear=45;
     } else {
-        backdrop=RGBA8_MAXALPHA(242,244,248); sidebar=RGBA8_MAXALPHA(232,236,243);
-        card=RGBA8_MAXALPHA(255,255,255); cardElevated=RGBA8_MAXALPHA(246,248,252);
+        backdrop=RGBA8_MAXALPHA(233,237,243); sidebar=RGBA8_MAXALPHA(226,231,239);
+        card=RGBA8_MAXALPHA(255,255,255); cardElevated=RGBA8_MAXALPHA(247,249,253);
         glass=0xe6ffffffu; separator=RGBA8_MAXALPHA(205,212,224);
         accent=RGBA8_MAXALPHA(0,108,235); mint=RGBA8_MAXALPHA(20,148,112);
         gold=RGBA8_MAXALPHA(184,134,32); danger=RGBA8_MAXALPHA(215,62,56);
@@ -63,6 +68,8 @@ inline void setMode(Mode m) {
         rowSelected=RGBA8_MAXALPHA(214,234,255);
         panelAlpha=0xe8ffffffu; imageAlpha=0xe8f1f5fau; veil=0xaaf2f4f8u;
         rowDanger=RGBA8_MAXALPHA(255,226,222);
+        cardBorder=RGBA8_MAXALPHA(206,214,227);
+        shadowFar=22; shadowNear=12;
     }
 }
 inline Mode current() { return mode; }

@@ -91,8 +91,8 @@ void SearchUi::roundRect(int x, int y, int width, int height, int radius, std::u
     }
 }
 void SearchUi::shadowRect(int x, int y, int width, int height, int radius) {
-    roundRect(x+2, y+6, width, height, radius, 0x000000u, 90);
-    roundRect(x+1, y+3, width, height, radius, 0x000000u, 60);
+    roundRect(x+2, y+5, width, height, radius, 0x000000u, ntream::theme::shadowFar);
+    roundRect(x+1, y+2, width, height, radius, 0x000000u, ntream::theme::shadowNear);
 }
 void SearchUi::blurredCover(int x, int y, int width, int height, const Cover& cover) {
     if (!pixels || cover.pixels.empty() || cover.width<=0 || cover.height<=0) return;
