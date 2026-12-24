@@ -308,12 +308,12 @@ class DownloadCenter {
         if(autoInstall){
             if(files.empty()){message="没有可安装的文件";return false;}
             for(const auto& e:files){
-                [](const auto& e){return ntream::isNroName(e.name);});
+                if(!ntream::isNroName(e.name)&&!ntream::isGamePackageName(e.name)){
                     message="仅支持安装 NRO、NSP、NSZ、XCI 或 XCZ 文件";return false;
                 }
             }
             for(const auto& e:files){
-                [](const auto& e){return ntream::isNroName(e.name);});
+                if(ntream::isNroName(e.name)&&!ntream::nroInstallTargetAvailable("sdmc:/switch",e.name)){
                     message="SD:/switch/ 下已有同名文件或不可访问，未覆盖";return false;
                 }
             }
