@@ -375,7 +375,7 @@ XCZ 与 XCI 使用相同的 HEAD 卡头、根 HFS0 与 secure HFS0 容器，区�
 
 ## v0.0.85 按游戏折叠下载列表与 iOS 风格统一
 
-main.cpp blurredCover 改为 (sidebarWidth=246,0,1034,720)，detail 模式顶栏/底条用 panelAlpha 半透明；ui.cpp 新增 iosIcon(x,y,size,kind,color) 与 triangleDown/Left/Right；download_ui.hpp Task 新增 gameKey、gameKeyFor() 归一化，visibleTaskRows 按 gameKey 折叠，expandedGame 替代 openBatch，A 键展开/折叠，历史读写兼容 game 字段。弹窗统一 roundRect。版本号 0.0.85。
+main.cpp blurredCover 改为 (sidebarWidth=246,0,1034,720)，detail 模式顶栏/底条用 panelAlpha 半透明；ui.cpp 新增 iosIcon(x,y,size,kind,color) 与 triangleDown/Left/Right；download_ui.hpp Task 新增 gameKey、gameKeyFor() 归一化，visibleTaskRows 按 gameKey 折叠，expandedGame 替代 openBatch，A 键展开/折叠，历史读写兼容 game 字段。弹窗统一 roundRect。版本号 0.0.85。 CI run 51635019121（提交 2c2266d，首轮 b8bd6a4 因 gameOf/expandedGame 声明遗漏编译失败）build+host-tests 均 success，ZIP sha256 `6aadbac4b96fd16d5111668ed5149d421bf8948ff38cb1fcb15d3adbb13f7b24`，NRO sha256 `59623dd5e5b1916fd4031a2bfd842a3459f67d88b8a5bd72b5b3baa98d739f8d`（4023772 B）。已部署至 192.168.1.171（回读一致，备份 Ntream-before-v0.0.85.nro）。
 
 ## v0.0.84 修复主题切换重复触发
 
