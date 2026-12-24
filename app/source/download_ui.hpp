@@ -892,7 +892,7 @@ public:
         ui.begin();
         ui.rect(0,0,246,720,RGBA8_MAXALPHA(20,28,44));
         ui.text(28,26,"Ntream",34,white,210);
-        ui.text(30,72,"v0.0.77 / 文件管理",18,muted,210);
+        ui.text(30,72,"v0.0.78 / 文件管理",18,muted,210);
         const char* labels[]={"游戏源","聚合搜索","我的网盘","下载管理"};
         for (int i=0;i<4;++i) {
             const bool active=i==(cloudPage?2:3);
@@ -919,7 +919,21 @@ public:
         if(openBatch && !rows.empty()) {
             const auto& relative=tasks[rows.front()]->relativeDirectory;
             const auto folder=relative.empty()?"批量下载":relative.substr(0,relative.find('/'));
-            ui.filename(286,164,folder+" · "+std::to_string(rows.size())+" 个文件",16,muted,690);
+            std::uint64_t batchReceived=0,batchTotal=0,batchRate=0;
+            unsigned batchDone=0;
+            for(const auto idx:rows){
+                const auto& t=*tasks[idx];
+                batchReceived+=t.progress.received.load();
+                batchTotal+=t.progress.total.load();
+                batchRate+=t.currentRate;
+                if(t.state==State::Complete)++batchDone;
+            }
+            const int pct=batchTotal?static_cast<int>(std::min<std::uint64_t>(100,batchReceived*100/batchTotal)):
+                (batchDone==rows.size()?100:0);
+            ui.text(286,158,folder+" · "+std::to_string(batchDone)+"/"+std::to_string(rows.size())+" 完成 · "+std::to_string(pct)+"%",16,muted,620);
+            if(batchRate)ui.text(920,158,ntream::formatDownloadBytes(batchRate)+"/s",16,accent,310,true);
+            ui.rect(286,179,946,4,RGBA8_MAXALPHA(64,76,95));
+            if(pct)ui.rect(286,179,946*pct/100,4,accent);
         }
         if(rows.size()>8) {
             if(current>=8) {ui.rect(994,119,111,38,focus);ui.text(1004,125,"ZL 上页",16,accent,94);}
@@ -932,13 +946,21 @@ public:
             ui.rect(274,y,970,51,i==current?focus:panel);
             if(t.batchId && !openBatch) {
                 unsigned count=0, done=0;
+                std::uint64_t groupReceived=0,groupTotal=0,groupRate=0;
                 for(const auto& member:tasks) if(member->batchId==t.batchId) {
                     ++count;
-                    if(member->state==State::Complete) ++done;
+                    if(member->state==State::Complete)++done;
+                    groupReceived+=member->progress.received.load();
+                    groupTotal+=member->progress.total.load();
+                    groupRate+=member->currentRate;
                 }
+                const int pct=groupTotal?static_cast<int>(std::min<std::uint64_t>(100,groupReceived*100/groupTotal)):
+                    (done==count?100:0);
                 ui.filename(286,y+3,groupLabel(t),20,white,674);
-                ui.text(286,y+27,"A 整组操作",15,muted,410);
-                ui.text(966,y+11,std::to_string(done)+" / "+std::to_string(count)+" 已完成",18,accent,262,true);
+                ui.text(286,y+27,groupRate?ntream::formatDownloadBytes(groupRate)+"/s · ":"",15,accent,240);
+                ui.text(966,y+7,std::to_string(done)+" / "+std::to_string(count)+" 已完成  "+std::to_string(pct)+"%",17,accent,262,true);
+                ui.rect(286,y+44,946,4,RGBA8_MAXALPHA(64,76,95));
+                if(pct)ui.rect(286,y+44,946*pct/100,4,accent);
                 continue;
             }
             const auto received=t.progress.received.load(), total=t.progress.total.load();

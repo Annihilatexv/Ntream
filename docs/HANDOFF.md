@@ -373,6 +373,10 @@ XCZ 与 XCI 使用相同的 HEAD 卡头、根 HFS0 与 secure HFS0 容器，区�
 转存先确认目标和所选条目，运行中锁定选择，结果保留在面板。仅在成功加入下载队列后进入下载管理。下载列表支持 ZL/ZR 与顶部上一页和下一页按钮，文件夹内显示组名和返回提示。真机待复测。
 
 
+## v0.0.78 文件夹汇总进度条与分段下载提速
+
+download_ui.hpp：openBatch 视图顶部按 rows 汇总 received/total/currentRate 绘制 946×4 进度条与百分比；组行（t.batchId && !openBatch）同样汇总并在 y+44 绘制进度条。download.cpp：CURLOPT_BUFFERSIZE 256KB、TCP_NODELAY、#ifdef CURLOPT_TCP_FASTOPEN、curl_multi_poll 20ms、RangeSpeeds parts 与 complete 数组扩到 6、attempt(bytes>=8MiB?6:4) 回退 2；download-speed.log 模式文案补 six ranges。tests/run_http.py 与 tests/http_test.cpp 新增 /range-six、/range-etag-mismatch。版本号 0.0.78。
+
 ## v0.0.77 分享列表精确坐标对齐
 
 按用户正式批准的 7 步计划对齐 main.cpp 精确坐标：勾选框 drawCheckBox(432,y+12,18)、图标 drawRowIcon(460,y+9)、类型文字 (494,y+11,宽52)、文件名 (552,y+9,宽378 即 552..930)、触屏勾选区分界 x<548。版本号 0.0.77。 CI #127（run 51602283863，提交 345213e）build+host-tests 均 success，ZIP sha256 `85b7873e18ebbb00ec49c70c91ab9a61bc666f4dc65916a0ffe16a0664610582`，NRO sha256 `85f217076b5cea26a44f027235caa96c7fd984cfa7cf53516a0e6d08389266d5`（3991004 B）。已通过 FTP 部署至 192.168.1.171 的 SD:/switch/Ntream/Ntream.nro，上传与最终回读哈希一致，内嵌版本串 Ntream/0.0.77，旧版备份 Ntream-before-v0.0.77.nro。

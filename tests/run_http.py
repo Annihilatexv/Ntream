@@ -16,10 +16,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if self.path == '/requires-referer' and self.headers.get('Referer') != 'https://pan.quark.cn/':
             self.send_error(403)
             return
-        if self.path in ('/range', '/range-ignored', '/range-invalid', '/range-two'):
+        if self.path in ('/range', '/range-ignored', '/range-invalid', '/range-two', '/range-six', '/range-etag-mismatch'):
             data = b'0123456789abcdef' * 65536
             value = self.headers.get('Range')
-            if self.path in ('/range', '/range-two') and not value:
+            if self.path in ('/range', '/range-two', '/range-six', '/range-etag-mismatch') and not value:
                 self.send_error(400)
                 return
             if value and self.path != '/range-ignored':
@@ -30,7 +30,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 self.send_response(206)
                 declared_end = end + int(self.path == '/range-invalid' and end != 0)
                 self.send_header('Content-Range', f'bytes {start}-{declared_end}/{len(data)}')
-                self.send_header('ETag', '"fixture-v1"')
+                self.send_header('ETag', '"fixture-wrong"' if self.path == '/range-etag-mismatch' else '"fixture-v1"')
                 data = data[start:end + 1]
             else:
                 self.send_response(200)
