@@ -373,6 +373,12 @@ XCZ 与 XCI 使用相同的 HEAD 卡头、根 HFS0 与 secure HFS0 容器，区�
 转存先确认目标和所选条目，运行中锁定选择，结果保留在面板。仅在成功加入下载队列后进入下载管理。下载列表支持 ZL/ZR 与顶部上一页和下一页按钮，文件夹内显示组名和返回提示。真机待复测。
 
 
+## v0.0.75 封面兜底、网盘目录加速与勾选标记
+
+封面网络诊断：设备原无封面日志；v0.0.75 在 app/source/cover.cpp 新增 logCoverAttempt 写入 sdmc:/switch/Ntream/cover-network.log（上限 96KB 循环覆盖，记录 host 而非完整 URL 参数、阶段 direct/extra-roots/weserv-direct/weserv-roots/decode-failed、HTTP 码或 curl 错误）。主机实测 assets.nintendo.com 与 img-eshop.cdn.nintendo.net 直连 TCP connect timeout，images.weserv.nl 镜像 1.1s 返回 JPEG；img.odbgo.com 链为 Let's Encrypt Root YR。公开图片额外根包 resources/public-image-roots.pem（4 张自签根）。
+
+网盘加速在 app/source/cloud_ui.hpp：cache 按 folderId:page 缓存 120s，schedulePrefetches 用独立小线程预取下一页与第一个子文件夹；start(login,forceRefresh) 在缓存命中或已有列表时 silentLoading=true 保留 entries，input 中 job 活动期间仍允许 Up/Down/A(enterFolderNow)。勾选 X 改由 drawCheckBox 画两条对角像素线（仅 mark>0 时画）。版本号 0.0.75。
+
 ## v0.0.74 分享面板交互与视觉整理
 
 openShareMenu 原先把 shareMenuOpen 与 shareActionOpen 同时置 true；返回根目录时按 B 只把 shareActionOpen=false，于是露出了遗留的 shareMenuOpen 列表页（显示「夸克分享 1」）。v0.0.74 让 openShareMenu 只置 shareActionOpen=true、shareMenuOpen=false，根目录按 B 直接调用 closeShareMenu 关闭弹窗；多夸克链接通过 ZR 切换 shareChoice 后 resetPreview。勾选框由 drawCheckBox 用 ui.rect 绘制，不再用文本符号；非光标行恢复 ui.filename。版本号 0.0.74。 CI #118（run 51595558096，提交 2ba30ea）build 与 host-tests 均 success，NRO sha256 `93fe6edf56bfee291051071bb6cf86e2f321c157d86bfee5903e7442a10d9c2a`，已部署至 192.168.1.171（回读一致，备份 Ntream-before-v0.0.74.nro）。

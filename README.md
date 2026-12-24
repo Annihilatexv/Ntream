@@ -2,7 +2,7 @@
 
 面向 Nintendo Switch 1 的纯本地聚合搜索、夸克网盘与下载客户端。
 
-**开发状态：v0.0.74 分享弹窗直接打开文件列表、仅选中行滚动、矢量勾选框与板块分隔。**
+**开发状态：v0.0.75 封面连接失败兜底、网盘目录缓存加速、选中才显示 X。**
 
 其他 Agent 接手请先阅读 [开发交接与当前进度](docs/HANDOFF.md)。
 
@@ -195,6 +195,12 @@ NSP/XCI：新增只读容器结构预检，在下载管理任务菜单选择「�
 - 新增 `core/source/share_save.cpp` 与 `tests/run_share_save.py`；主机测试覆盖链接解析、URL/请求体构造、令牌/列表/任务状态解析、授权失效与取消，接入 Actions host-tests。
 - 真机转存结果依赖用户本人夸克账号与分享权限，需实机验收；转存后可在「我的网盘」下载或下载并安装。
 
+
+## v0.0.75 封面兜底、网盘目录加速与勾选标记
+
+- 勾选标记：分享文件列表不再默认画框；只有按 X（或 Y 全选）勾选后才在左侧显示红色 X，取消勾选即消失（文件夹半选同样显示 X）。
+- 封面修复：Gamer520 部分封面来自任天堂 CDN（assets.nintendo.com、img-eshop.cdn.nintendo.net），国内直连 TCP 超时导致 Couldn't connect to server；另有图床（如 img.odbgo.com）使用旧 Switch 信任库未内置的 Let's Encrypt Root YR。封面请求现在依次尝试：默认系统库直连 → 内置公开图片根证书包（Root YR/YE/X1、GlobalSign Root CA，仅用于封面）→ 任天堂图床经公共图片代理 images.weserv.nl 回源缩放。同时在 SD:/switch/Ntream/cover-network.log 记录每张封面各阶段 HTTP 状态与错误（不含 Cookie）。
+- 网盘浏览器加速：加入目录缓存（120 秒内进目录/返回上级先秒显缓存、后台静默同步，Y 强制刷新）；加载中不再清空当前列表，仍可上下移动光标、勾选或直接 A 进入下一个文件夹；后台预取下一页及当前首个子文件夹目录。真机验收待用户完成。
 
 ## v0.0.74 分享面板交互与视觉整理
 

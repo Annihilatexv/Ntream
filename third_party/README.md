@@ -19,3 +19,7 @@ Vendored unmodified lib/ sources and LICENSE from https://github.com/dlbeer/quir
 resources/gamer520-root-yr.pem 与 resources/qrserver-root-ye.pem 取自
 https://letsencrypt.org/certificates/（ISRG Root YR、ISRG Root YE 自签根），
 仅用于上述两个公开主机的 TLS 信任锚，未修改证书内容。
+
+
+resources/public-image-roots.pem 为公开图片请求兜底使用的额外信任锚组合（均为自签根证书，内容未修改）：
+ISRG Root YR、ISRG Root YE、ISRG Root X1（https://letsencrypt.org/certificates/）以及 GlobalSign Root CA。仅用于封面、截图等公开图片请求。

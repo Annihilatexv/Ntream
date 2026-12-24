@@ -25,7 +25,7 @@
 
 namespace {
 using namespace ntream;
-constexpr const char* Version = "0.0.74";
+constexpr const char* Version = "0.0.75";
 std::string readFile(const std::string& path, std::size_t limit) {
     std::ifstream file(path, std::ios::binary);
     if (!file) throw std::runtime_error("Cannot open configuration/resource file");
@@ -279,7 +279,7 @@ int main() {
     if (!ui.initialize()) {
         ui.close();
         consoleInit(nullptr);
-        std::printf("Ntream v0.0.74: graphics/shared font initialization failed. Press + to exit.\n");
+        std::printf("Ntream v0.0.75: graphics/shared font initialization failed. Press + to exit.\n");
         padConfigureInput(1, HidNpadStyleSet_NpadStandard);
         PadState fallbackPad;
         padInitializeDefault(&fallbackPad);
@@ -1615,21 +1615,14 @@ int main() {
                 const auto panelElapsed=std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now()-sharePathOpened).count();
                 const auto card=RGBA8_MAXALPHA(20,28,44),cardAlt=RGBA8_MAXALPHA(28,39,58);
                 const auto lineColor=RGBA8_MAXALPHA(52,68,94);
-                // state: 0 unchecked, 1 partial, 2 checked. Vector-drawn box.
-                auto drawCheckBox=[&](int x,int y,int size,int state,std::uint32_t accent,std::uint32_t inactive) {
-                    const auto border=state?accent:inactive;
-                    ui.rect(x,y,size,size,border);
-                    ui.rect(x+2,y+2,size-4,size-4,state?accent:cardAlt);
-                    if(state==2){
-                        // Draw check mark from axis-aligned pixel segments.
-                        ui.rect(x+4,y+size/2-1,3,2,RGBA8_MAXALPHA(14,24,36));
-                        ui.rect(x+5,y+size/2+1,3,3,RGBA8_MAXALPHA(14,24,36));
-                        ui.rect(x+7,y+size/2,3,3,RGBA8_MAXALPHA(14,24,36));
-                        ui.rect(x+9,y+size/2-2,3,3,RGBA8_MAXALPHA(14,24,36));
-                        ui.rect(x+11,y+size/2-4,3,3,RGBA8_MAXALPHA(14,24,36));
-                        ui.rect(x+12,y+size/2-5,3,3,RGBA8_MAXALPHA(14,24,36));
-                    }else if(state==1){
-                        ui.rect(x+5,y+size/2-1,size-10,3,RGBA8_MAXALPHA(14,24,36));
+                // Draw an X mark only for rows the user explicitly marked (or all
+                // rows after "select all"). Unmarked rows show nothing.
+                auto drawCheckBox=[&](int x,int y,int size,int state,std::uint32_t accent,std::uint32_t /*inactive*/) {
+                    if(!state)return;
+                    const auto ink=RGBA8_MAXALPHA(255,112,124);
+                    for(int i=0;i<size-4;++i){
+                        ui.rect(x+2+i,y+2+i,2,2,ink);
+                        ui.rect(x+size-4-i,y+2+i,2,2,ink);
                     }
                 };
                 ui.rect(380,86,660,566,RGBA8_MAXALPHA(12,20,33));
@@ -1726,7 +1719,7 @@ int main() {
                                 ui.rect(420,y,4,40,accent);
                             }
                             if(i>first)ui.rect(432,y-2,562,1,RGBA8_MAXALPHA(38,50,72));
-                            drawCheckBox(436,y+10,20,mark,accent,muted);
+                            drawCheckBox(436,y+12,18,mark?2:0,accent,muted);
                             if(i==previewCursor) {
                                 const auto now=Clock::now();
                                 if(previewNameRow!=row) {previewNameRow=row;previewNameSince=now;}

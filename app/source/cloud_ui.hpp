@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <chrono>
 #include <fstream>
+#include <map>
 #include <memory>
 #include <utility>
 #include <set>
@@ -39,7 +40,52 @@ class CloudBrowser {
     std::unique_ptr<Job> job;
     Thread worker{};
     bool connected=false,hasNext=false,loaded=false,opened=false,qrDrawn=false;
+    bool silentLoading=false;
     bool sessionLoaded=false;
+    struct CacheItem { ntream::CloudPage page; std::chrono::steady_clock::time_point saved; };
+    std::map<std::string,CacheItem> cache;
+    static std::string cacheKey(const std::string& id,unsigned p){return id+":"+std::to_string(p);}
+    void putCache(const std::string& id,unsigned p,const ntream::CloudPage& pg){
+        cache[cacheKey(id,p)]={pg,std::chrono::steady_clock::now()};
+        if(cache.size()>48){
+            auto oldest=cache.begin();
+            for(auto it=cache.begin();it!=cache.end();++it)if(it->second.saved<oldest->second.saved)oldest=it;
+            cache.erase(oldest);
+        }
+    }
+    // Lightweight background prefetch for next page and first subfolder.
+    struct PrefetchJob { std::string session,id,key; unsigned page=1; Thread thread{}; std::atomic<bool> done{false},cancel{false}; ntream::CloudPage result; bool active=false; };
+    std::vector<std::unique_ptr<PrefetchJob>> prefetches;
+    static void prefetchWork(void* opaque){
+        auto* p=static_cast<PrefetchJob*>(opaque);
+        p->result=ntream::listQuarkFolder(p->session,p->id,p->page,&p->cancel);
+        erase(p->session);p->done.store(true,std::memory_order_release);
+    }
+    void collectPrefetches(){
+        for(auto it=prefetches.begin();it!=prefetches.end();){
+            auto& p=**it;
+            if(p.done.load(std::memory_order_acquire)){
+                threadWaitForExit(&p.thread);threadClose(&p.thread);
+                if(!p.cancel.load()&&p.result.ok())cache[p.key]={std::move(p.result),std::chrono::steady_clock::now()};
+                it=prefetches.erase(it);
+            }else ++it;
+        }
+    }
+    void schedulePrefetches(const std::string& dirId,const std::vector<ntream::CloudEntry>& list,unsigned curPage,bool nextOk){
+        std::vector<std::pair<std::string,unsigned>> tasks;
+        if(nextOk)tasks.emplace_back(dirId,curPage+1);
+        for(const auto& e:list){if(e.directory){tasks.emplace_back(e.id,1);break;}}
+        for(const auto& [id,pg]:tasks){
+            const auto key=cacheKey(id,pg);
+            if(prefetches.size()>=2)break;
+            if(cache.count(key)||std::any_of(prefetches.begin(),prefetches.end(),[&](const auto& p){return p->key==key;}))continue;
+            auto jobp=std::make_unique<PrefetchJob>();
+            jobp->session=session;jobp->id=id;jobp->key=key;jobp->page=pg;
+            if(R_FAILED(threadCreate(&jobp->thread,prefetchWork,jobp.get(),nullptr,256*1024,0x2c,-2)))continue;
+            if(R_FAILED(threadStart(&jobp->thread))){threadClose(&jobp->thread);continue;}
+            jobp->active=true;prefetches.push_back(std::move(jobp));
+        }
+    }
     unsigned page=1;
     std::size_t selected=0,restoreSelected=0;
     std::uint64_t generation=1;
@@ -143,22 +189,45 @@ class CloudBrowser {
         }catch(...){j.error="网盘后台任务失败";}
         j.done.store(true,std::memory_order_release);
     }
-    void reset(){closeMenu();marked.clear();path={{"0","根目录"}};page=1;entries.clear();selected=0;restoreSelected=0;loaded=false;hasNext=false;}
-    void start(bool login) {
+    void reset(){closeMenu();marked.clear();path={{"0","根目录"}};page=1;entries.clear();selected=0;restoreSelected=0;loaded=false;hasNext=false;silentLoading=false;}
+    // forceRefresh=true (Y button) ignores fresh cache and re-reads from server.
+    void start(bool login,bool forceRefresh=false) {
         if(job)return;
         if(!login&&session.empty()){notice="请先扫码登录";return;}
-        closeMenu();entries.clear();marked.clear();selected=0;loaded=false;hasNext=false;
+        closeMenu();marked.clear();
+        const auto key=login?std::string{}:cacheKey(path.back().id,page);
+        bool freshCache=false;
+        if(!login){
+            const auto it=cache.find(key);
+            if(it!=cache.end()){
+                const auto age=std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now()-it->second.saved).count();
+                if(forceRefresh||age<120000){
+                    freshCache=true;
+                    entries=it->second.page.entries;hasNext=it->second.page.hasNext;loaded=true;connected=true;
+                    selected=entries.empty()?0:std::min(restoreSelected,entries.size()-1);restoreSelected=0;
+                    if(freshCache){
+                        notice="目录已就绪（缓存，Y 强制刷新）";
+                        schedulePrefetches(path.back().id,entries,page,hasNext);
+                        // Still refresh in background without disrupting the view.
+                    }
+                }
+            }
+        }
+        if(login){entries.clear();loaded=false;hasNext=false;selected=0;}
+        const bool keepView=!login&&loaded&&!entries.empty();
+        silentLoading=keepView;
         auto next=std::make_unique<Job>();
         next->login=login;
         if(!login)next->session=session;
         next->id=path.back().id;next->page=page;
         if(R_FAILED(threadCreate(&worker,work,next.get(),nullptr,384*1024,0x2c,-2))){
-            erase(next->session);notice="无法启动网盘任务";return;
+            erase(next->session);notice="无法启动网盘任务";silentLoading=false;return;
         }
-        if(R_FAILED(threadStart(&worker))){threadClose(&worker);erase(next->session);notice="无法启动网盘任务";return;}
-        job=std::move(next);qrDrawn=false;notice=login?"正在获取登录二维码…":"正在请求远程目录…";
+        if(R_FAILED(threadStart(&worker))){threadClose(&worker);erase(next->session);notice="无法启动网盘任务";silentLoading=false;return;}
+        job=std::move(next);qrDrawn=false;
+        notice=login?"正在获取登录二维码…":(silentLoading?"已显示缓存列表，后台更新中…":"正在请求远程目录…");
     }
-    void request(){start(false);}
+    void request(){start(false,false);}
     void startExpand(const std::vector<ntream::CloudEntry>& seeds,bool install=true){
         if(job||seeds.empty()||session.empty())return;
         closeMenu();
@@ -177,6 +246,13 @@ class CloudBrowser {
         if(path.size()>=32){notice="目录层级已达上限";return;}
         const auto e=entries[selected];path.push_back({e.id,e.name,page,selected});
         page=1;restoreSelected=0;request();
+    }
+    // Allow entering folders even while a background refresh is in flight.
+    void enterFolderNow(){
+        if(!loaded||selected>=entries.size()||!entries[selected].directory)return;
+        if(job){job->cancel.store(true);threadWaitForExit(&worker);threadClose(&worker);erase(job->session);job.reset();}
+        silentLoading=false;
+        enterFolder();
     }
     void goParent(){
         if(path.size()<=1)return;
@@ -220,6 +296,7 @@ public:
         if(!session.empty())request();else start(true);
     }
     bool tick(const Enqueue& enqueue={}) {
+        collectPrefetches();
         if(!job)return false;
         if(!job->done.load(std::memory_order_acquire)){
             if(!qrDrawn&&job->qrReady.load(std::memory_order_acquire)){qrDrawn=true;return true;}
@@ -239,13 +316,17 @@ public:
             auto& result=job->result;
             if(job->error.empty()&&result.ok()){
                 if(job->login)session.swap(job->session);
+                putCache(job->id,job->page,result);
                 entries=std::move(result.entries);hasNext=result.hasNext;connected=true;loaded=true;
                 selected=entries.empty()?0:std::min(restoreSelected,entries.size()-1);restoreSelected=0;
-                notice=page==ntream::CloudMaxPage?"已到本版分页上限":"远程目录已读取";
+                notice=silentLoading?"远程目录已同步":(page==ntream::CloudMaxPage?"已到本版分页上限":"远程目录已读取");
+                silentLoading=false;
                 if(job->login&&!saveSession(session))notice="登录成功，但会话未能保存；本次仍可使用";
+                schedulePrefetches(job->id,entries,job->page,hasNext);
             }else{
+                silentLoading=false;
                 if(result.authRejected||job->login){
-                    ++generation;erase(session);connected=false;reset();
+                    cache.clear();++generation;erase(session);connected=false;reset();
                     if(!removeSession()){notice="会话失效且本地删除失败";erase(job->session);job.reset();return true;}
                 }
                 notice=job->error.empty()?result.error:job->error;
@@ -254,7 +335,11 @@ public:
         erase(job->session);job.reset();return true;
     }
     void stop() {
+        for(auto& p:prefetches){p->cancel.store(true);threadWaitForExit(&p->thread);threadClose(&p->thread);erase(p->session);}
+        prefetches.clear();
         if(job){job->cancel.store(true);threadWaitForExit(&worker);threadClose(&worker);erase(job->session);job.reset();}
+        silentLoading=false;
+        cache.clear();
         erase(session);
     }
     void toggleMark(){
@@ -382,11 +467,24 @@ public:
         }
         if(buttons&HidNpadButton_X){
             if(!connected){login();return true;}
-            if(!job&&loaded)toggleMark();
+            if(loaded)toggleMark();
             return true;
         }
-        if(job)return true;
-        if(buttons&HidNpadButton_Y){if(session.empty())login();else {restoreSelected=selected;request();}return true;}
+        // Allow moving the highlight and entering cached folders even while a
+        // background refresh is in progress.
+        if(buttons&HidNpadButton_Y){
+            if(session.empty()){login();return true;}
+            if(job){job->cancel.store(true);threadWaitForExit(&worker);threadClose(&worker);erase(job->session);job.reset();}
+            restoreSelected=selected;start(false,true);return true;
+        }
+        if(job){
+            if((buttons&HidNpadButton_Up)&&selected>0)--selected;
+            if((buttons&HidNpadButton_Down)&&selected+1<entries.size())++selected;
+            if((buttons&HidNpadButton_A)&&loaded&&selected<entries.size()){
+                if(entries[selected].directory)enterFolderNow();else openMenu(Menu::File);
+            }
+            return true;
+        }
         if((buttons&HidNpadButton_ZL)&&page>1){--page;request();return true;}
         if((buttons&HidNpadButton_ZR)&&hasNext){++page;request();return true;}
         if((buttons&HidNpadButton_Up)&&selected>0)--selected;
@@ -443,7 +541,7 @@ public:
         const auto white=RGBA8_MAXALPHA(236,241,252),muted=RGBA8_MAXALPHA(153,168,193),
             accent=RGBA8_MAXALPHA(85,217,179),panel=RGBA8_MAXALPHA(25,35,53),focus=RGBA8_MAXALPHA(36,91,86);
         ui.text(280,26,"我的网盘 / 夸克",32,white,940);
-        ui.text(280,76,job?(job->login?"扫码登录进行中":"正在验证会话或读取目录"):
+        ui.text(280,76,job?(job->login?"扫码登录进行中":(silentLoading?"后台正在更新目录…":"正在读取目录…")):
             connected?"已通过远程目录验证":"未连接 · 使用夸克 App 扫码",20,connected?accent:muted,940);
         std::string breadcrumb;
         for(const auto& p:path){if(!breadcrumb.empty())breadcrumb+=" / ";breadcrumb+=p.name;}

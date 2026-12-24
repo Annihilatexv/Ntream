@@ -119,10 +119,12 @@ jobs:
           grep -aFq 'sdmc:/switch/Ntream/download-history.json' Ntream.nro
           grep -aFq 'romfs:/gamer520-root-yr.pem' Ntream.nro
           grep -aFq 'romfs:/qrserver-root-ye.pem' Ntream.nro
+          grep -aFq 'romfs:/public-image-roots.pem' Ntream.nro
+          grep -aFq 'sdmc:/switch/Ntream/cover-network.log' Ntream.nro
           sha256sum Ntream.nro > checksums.sha256
       - uses: actions/upload-artifact@v4
         with:
-          name: Ntream-v0.0.74
+          name: Ntream-v0.0.75
           path: |
             Ntream.nro
             checksums.sha256
@@ -138,4 +140,5 @@ jobs:
             third_party/quirc/LICENSE
             resources/gamer520-root-yr.pem
             resources/qrserver-root-ye.pem
+            resources/public-image-roots.pem
           if-no-files-found: error

@@ -38,6 +38,16 @@ print(f"PASS gamer520 TLS handshake with bundled root (HTTP {probe.stdout.strip(
 
 probe = subprocess.run(
     ["curl", "--silent", "--show-error", "--output", "/dev/null", "--write-out", "%{http_code}",
+     "--head", "--max-time", "20", "--cacert", str(root / "resources" / "public-image-roots.pem"),
+     "https://www.gamer520.com/"],
+    capture_output=True, text=True, timeout=40)
+if probe.returncode != 0:
+    print(f"FAIL gamer520 TLS handshake with image root bundle: curl {probe.returncode}")
+    sys.exit(1)
+print("PASS gamer520 TLS handshake with bundled image roots")
+
+probe = subprocess.run(
+    ["curl", "--silent", "--show-error", "--output", "/dev/null", "--write-out", "%{http_code}",
      "--head", "--max-time", "20", "--cacert", str(root / "resources" / "qrserver-root-ye.pem"),
      "https://api.qrserver.com/"],
     capture_output=True, text=True, timeout=40)
