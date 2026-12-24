@@ -25,7 +25,7 @@
 
 namespace {
 using namespace ntream;
-constexpr const char* Version = "0.0.66";
+constexpr const char* Version = "0.0.67";
 std::string readFile(const std::string& path, std::size_t limit) {
     std::ifstream file(path, std::ios::binary);
     if (!file) throw std::runtime_error("Cannot open configuration/resource file");
@@ -280,7 +280,7 @@ int main() {
     if (!ui.initialize()) {
         ui.close();
         consoleInit(nullptr);
-        std::printf("Ntream v0.0.66: graphics/shared font initialization failed. Press + to exit.\n");
+        std::printf("Ntream v0.0.67: graphics/shared font initialization failed. Press + to exit.\n");
         padConfigureInput(1, HidNpadStyleSet_NpadStandard);
         PadState fallbackPad;
         padInitializeDefault(&fallbackPad);
@@ -545,6 +545,11 @@ int main() {
         dirty=true;
     };
     auto openShareDir=[&] {
+        if(downloads.quarkSessionPending()) return;
+        if(downloads.quarkSession().empty()) {
+            shareMenuOpen=false;shareActionOpen=false;shareDirOpen=false;
+            downloads.show(false);dirty=true;return;
+        }
         shareActionOpen=false;shareDirOpen=true;
         shareDirEntries.clear();shareDirLoaded=false;shareDirHasNext=false;
         shareDirSelected=0;
@@ -571,9 +576,10 @@ int main() {
         if (shareJob.active || shareLinks.empty()) return;
         auto session=downloads.quarkSession();
         if (session.empty()) {
+            if(downloads.quarkSessionPending()) {dirty=true;return;}
             shareMenuOpen=false;shareActionOpen=false;shareDirOpen=false;
             message="请先在「我的网盘」扫码登录夸克";
-            downloads.show(true);
+            downloads.show(false);
             dirty=true;
             return;
         }
@@ -597,6 +603,7 @@ int main() {
         refreshShareLinks();
         if (shareLinks.empty()) return;
         shareChoice=std::min(index,shareLinks.size()-1);
+        downloads.restoreQuarkSession();
         sharePathOpened=Clock::now();
         shareMenuOpen=true;shareActionOpen=true;shareDirOpen=false;
         shareActionChoice=0;
@@ -677,6 +684,7 @@ int main() {
         const bool newTouch=touching && !touchHeld;
         const int touchX=newTouch?touch.touches[0].x:0, touchY=newTouch?touch.touches[0].y:0;
         const bool downloadChanged=downloads.tick();
+        if(downloadChanged && (shareMenuOpen || shareActionOpen || shareDirOpen)) dirty=true;
         if (!downloads.open() && !detail && !filterOpen && !loginOpen &&
             ((buttons & HidNpadButton_StickR) || (newTouch && touchX<246 &&
                 ((touchY>=272 && touchY<324) || (touchY>=338 && touchY<390))))) {
@@ -733,7 +741,6 @@ int main() {
                         const auto i=static_cast<std::size_t>((y-224)/48);
                         shareChoice=i;
                         if(shareJob.active) {message="转存进行中";}
-                        else if(downloads.quarkSession().empty()) {message="请先在「我的网盘」扫码登录夸克";downloads.show(true);shareMenuOpen=false;}
                         else {shareActionOpen=true;shareActionChoice=0;}
                         dirty=true;
                     } else if (x>=430 && x<990 && y>=520 && y<570) {
@@ -1518,13 +1525,13 @@ int main() {
                     if(saveTargetFailed)
                         ui.text(426,470,"记住目录写入失败，本次仍有效",17,RGBA8_MAXALPHA(245,174,113),570);
                     ui.rect(430,520,560,50,RGBA8_MAXALPHA(36,91,86));
-                    ui.text(450,532,"A 确认",22,accent,520);
+                    ui.text(450,532,downloads.quarkSessionPending()?"正在验证夸克登录…":session.empty()?"A 前往我的网盘登录":"A 确认",22,accent,520);
                     ui.text(426,580,"↑/↓ 选择   A 确认   ZL 更改目录   B 返回",16,muted,560);
                 } else {
                     ui.text(426,124,"保存到夸克网盘",28,white,570);
                     ui.text(426,170,"保存目录："+saveTarget.name+(saveTarget.remember?" [已记住]":" [仅本次]"),18,
                         saveTarget.remember?accent:white,570);
-                    ui.text(426,196,session.empty()?"尚未登录夸克，按 A 前往扫码登录":"ZL 更换目录   Y 记住目录",
+                    ui.text(426,196,downloads.quarkSessionPending()?"正在验证夸克登录…":session.empty()?"按 A 前往我的网盘登录":"ZL 更换目录   Y 记住目录",
                         16,session.empty()?RGBA8_MAXALPHA(245,174,113):muted,570);
                     for(std::size_t i=0;i<std::min<std::size_t>(shareLinks.size(),8);++i) {
                         const int rowY=224+static_cast<int>(i)*48;

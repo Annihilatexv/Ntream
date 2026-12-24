@@ -493,12 +493,28 @@ class DownloadCenter {
         saveHistory();
     }
 public:
+    void sortCompletedDownloads() {
+        const auto* selected=taskSelected<tasks.size()?tasks[taskSelected].get():nullptr;
+        std::stable_sort(tasks.begin(),tasks.end(),[](const auto& a,const auto& b) {
+            const bool aComplete=a->state==State::Complete, bComplete=b->state==State::Complete;
+            if(aComplete!=bComplete) return aComplete;
+            return aComplete && a->completedAt>b->completedAt;
+        });
+        if(selected) {
+            const auto it=std::find_if(tasks.begin(),tasks.end(),[&](const auto& task){return task.get()==selected;});
+            taskSelected=static_cast<std::size_t>(it-tasks.begin());
+        }
+    }
     explicit DownloadCenter(bool networkReady):ready(networkReady) {
         mkdir("sdmc:/switch",0777);mkdir("sdmc:/switch/Ntream",0777);mkdir(root,0777);
         if (!readHistory(historyPath)) historyLoadedFromBackup = readHistory(historyBackup);
+        sortCompletedDownloads();
+        taskSelected=0;
     }
     bool open() const { return visible; }
     std::uint64_t accountGeneration() const { return cloud.accountGeneration(); }
+    void restoreQuarkSession() { if(ready) cloud.restoreSessionForShare(); }
+    bool quarkSessionPending() const { return cloud.sessionCheckPending(); }
     std::string quarkSession() const { return cloud.connectedSession(); }
     bool enqueueCloud(const std::vector<ntream::CloudEntry>& files,std::uint64_t epoch,std::string& message,bool autoInstall){
         return enqueueCloudImpl(files,epoch,message,autoInstall);
@@ -535,6 +551,7 @@ public:
             if (running->state==State::Complete && running->installAfterDownload && !running->cancelRequested)
                 queueInstall(root,running->name);
             running=nullptr;
+            sortCompletedDownloads();
             saveHistory();
             changed=true;
         }
@@ -718,7 +735,7 @@ public:
         ui.begin();
         ui.rect(0,0,246,720,RGBA8_MAXALPHA(20,28,44));
         ui.text(28,26,"Ntream",34,white,210);
-        ui.text(30,72,"v0.0.66 / 文件管理",18,muted,210);
+        ui.text(30,72,"v0.0.67 / 文件管理",18,muted,210);
         const char* labels[]={"游戏源","聚合搜索","我的网盘","下载管理"};
         for (int i=0;i<4;++i) {
             const bool active=i==(cloudPage?2:3);

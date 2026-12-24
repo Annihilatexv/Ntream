@@ -39,6 +39,7 @@ class CloudBrowser {
     std::unique_ptr<Job> job;
     Thread worker{};
     bool connected=false,hasNext=false,loaded=false,opened=false,qrDrawn=false;
+    bool sessionLoaded=false;
     unsigned page=1;
     std::size_t selected=0,restoreSelected=0;
     std::uint64_t generation=1;
@@ -199,9 +200,18 @@ public:
     std::uint64_t accountGeneration() const { return generation; }
     std::string sessionFor(std::uint64_t epoch) const { return connected&&epoch==generation?session:std::string{}; }
     std::string connectedSession() const { return connected?session:std::string{}; }
+    void restoreSessionForShare() {
+        if(sessionLoaded)return;
+        sessionLoaded=true;
+        loadSession();
+        if(!session.empty())request();
+    }
+    bool sessionCheckPending() const {return job && !connected && !job->login;}
     void show() {
         if(opened)return;
-        opened=true;loadSession();
+        opened=true;
+        restoreSessionForShare();
+        if(job || connected)return;
         if(!session.empty())request();else start(true);
     }
     bool tick(const Enqueue& enqueue={}) {
