@@ -375,7 +375,7 @@ XCZ 与 XCI 使用相同的 HEAD 卡头、根 HFS0 与 secure HFS0 容器，区�
 
 ## v0.0.83 一键切换深浅色与界面细节修复
 
-移除 settingsOpen / drawSettingsDialog / bindSettingsFlag（DownloadCenter 与 main.cpp），改为 themeIconTap 直接调用 toggleTheme()（theme::setMode + settings::save），并用 !themeIconTap 防止穿透底层触摸。blurredCover 改为 (274,0,1006,720)，置于侧栏绘制之前。ui.cpp/ui.hpp 新增 triangleDown/Left/Right，替换筛选按钮 ▾ 与弹窗 ‹ ›。版本号 0.0.83。
+移除 settingsOpen / drawSettingsDialog / bindSettingsFlag（DownloadCenter 与 main.cpp），改为 themeIconTap 直接调用 toggleTheme()（theme::setMode + settings::save），并用 !themeIconTap 防止穿透底层触摸。blurredCover 改为 (274,0,1006,720)，置于侧栏绘制之前。ui.cpp/ui.hpp 新增 triangleDown/Left/Right，替换筛选按钮 ▾ 与弹窗 ‹ ›。版本号 0.0.83。 CI run 51628070247（提交 4c0837e）build+host-tests 均 success，ZIP sha256 `b89b9c0f35d6d95fae870f19e62d1a11cfaa46965aee3cbd020b81bceb81eb1d`，NRO sha256 `cb4b61c2d387306cc58d8e3a62cac266b6c520fd0c782dc07cbcfa82c868c539`（4019676 B）。已部署至 192.168.1.171（回读一致，备份 Ntream-before-v0.0.83.nro）。
 
 ## v0.0.82 下载勾选操作与亮/暗色主题切换
 
