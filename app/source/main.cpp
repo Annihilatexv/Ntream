@@ -550,17 +550,17 @@ int main() {
     std::size_t shareDirNameSelected=0;
     auto shareDirNameSince=Clock::now();
     // Unified touch gesture state for share dialog and cloud directory.
+    constexpr int kTouchThreshold = 26;
     struct TouchGesture {
         bool active=false, dragged=false;
         int startX=0, startY=0, lastX=0, lastY=0;
         int accumY=0;
-        static constexpr int threshold=26;
         void begin(int x,int y){active=true;dragged=false;startX=lastX=x;startY=lastY=y;accumY=0;}
         bool move(int x,int y){
             if(!active)return false;
             const int dy=y-lastY,dx=x-lastX;
             lastX=x;lastY=y;
-            if(!dragged && std::abs(y-startY)>=threshold && std::abs(y-startY)>std::abs(x-startX))
+            if(!dragged && std::abs(y-startY)>=kTouchThreshold && std::abs(y-startY)>std::abs(x-startX))
                 dragged=true;
             if(dragged)accumY+=dy;
             return dragged;
