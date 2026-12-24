@@ -375,7 +375,7 @@ XCZ 与 XCI 使用相同的 HEAD 卡头、根 HFS0 与 secure HFS0 容器，区�
 
 ## v0.0.91 大文件上限、同名跳过、行距与剩余时间
 
-download.hpp MaxDownloadBytes 0xffffffff → 64GiB；download_ui.hpp enqueueCloudImpl 逐项跳过已存在/重复文件并计数；main.cpp 两处已选计数排除目录；download_ui.hpp 行高 62/步距 66/每页 7 行（menuTop/分页/触摸热区 y<646/rowSelection 全部同步），组行与组头部显示 formatDownloadEta 剩余时间。版本号 0.0.91。
+download.hpp MaxDownloadBytes 0xffffffff → 64GiB；download_ui.hpp enqueueCloudImpl 逐项跳过已存在/重复文件并计数；main.cpp 两处已选计数排除目录；download_ui.hpp 行高 62/步距 66/每页 7 行（menuTop/分页/触摸热区 y<646/rowSelection 全部同步），组行与组头部显示 formatDownloadEta 剩余时间。版本号 0.0.91。 CI run 51659504059（提交 c39eec8，首轮 2b4399d 因 MaxDownloadBytes 缺 ntream:: 前缀编译失败）build+host-tests 均 success，ZIP sha256 `1cef26ddd66c19c68320a080ead1a1bd783ae4ab004d54a91d7d3ffc931ea66f`，NRO sha256 `b96372043262e383be47aabd0ff4befc3cfe848aba2dc5c509d8a7bea11629d4`（4031964 B）。已部署至 192.168.1.171（回读一致，备份 Ntream-before-v0.0.91.nro）。
 
 ## v0.0.90 自动安装、分组行信息、浅色弹窗与资源布局修复
 
