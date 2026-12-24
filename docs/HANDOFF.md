@@ -375,7 +375,7 @@ XCZ 与 XCI 使用相同的 HEAD 卡头、根 HFS0 与 secure HFS0 容器，区�
 
 ## v0.0.80 分享默认不勾选与目录触屏滑动手势
 
-main.cpp previewOnly 完成分支由 selected.assign(n,true) 改为 false。新增 TouchGesture（threshold=26，按像素累积 accumY）处理分享面板与网盘目录触摸；shareDirOpen 行坐标对齐 draw() 的 222+i*47，松手 !dragged 才执行进入/勾选。CloudBrowser 新增 touchDrag(step)/touchTap(x,y,buttons)，DownloadCenter 转发 cloudTouchDrag，main.cpp 仅在非拖动时调用 downloads.input。版本号 0.0.80。
+main.cpp previewOnly 完成分支由 selected.assign(n,true) 改为 false。新增 TouchGesture（threshold=26，按像素累积 accumY）处理分享面板与网盘目录触摸；shareDirOpen 行坐标对齐 draw() 的 222+i*47，松手 !dragged 才执行进入/勾选。CloudBrowser 新增 touchDrag(step)/touchTap(x,y,buttons)，DownloadCenter 转发 cloudTouchDrag，main.cpp 仅在非拖动时调用 downloads.input。版本号 0.0.80。 CI run 51615889526（提交 d11c5a3，首轮 a12570e 因局部类静态成员编译失败）build+host-tests 均 success，ZIP sha256 `f4d0458939ba2a512d5cd570ba778e1f9b36c3af0f311a870c0bd54c00d2b86b`，NRO sha256 `93e290dc6faaaa19b191a3508111aa3c3e063326501c70e2a4c538328b42dc29`（3999196 B）。已部署至 192.168.1.171（回读一致，备份 Ntream-before-v0.0.80.nro）。
 
 ## v0.0.79 下载管理图标与多选、浏览与布局优化
 
