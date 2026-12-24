@@ -77,7 +77,6 @@ class DownloadCenter {
     std::uint64_t openBatch=0;
     std::uint64_t lastBatch=0;
     bool visible = false, ready = false;
-    bool* settingsOpenPtr = nullptr;
     CloudBrowser cloud;
     bool cloudPage = true, returnToCloud = false, taskDetails = false;
     Task* running = nullptr;
@@ -775,7 +774,6 @@ public:
         taskSelected=0;
     }
     bool open() const { return visible; }
-    void bindSettingsFlag(bool& flag) { settingsOpenPtr=&flag; }
     std::uint64_t accountGeneration() const { return cloud.accountGeneration(); }
     void restoreQuarkSession() { if(ready) cloud.restoreSessionForShare(); }
     bool quarkSessionPending() const { return cloud.sessionCheckPending(); }
@@ -1034,7 +1032,7 @@ public:
         ui.roundRect(30,32,42,42,9,RGBA8_MAXALPHA(255,255,255),235);
         ui.text(36,40,"N",30,ntream::theme::accent,32);
         ui.text(90,30,"Ntream",30,white,145);
-        ui.text(90,68,"v0.0.82 · Switch",15,textTertiary,145);
+        ui.text(90,68,"v0.0.83 · Switch",15,textTertiary,145);
         const char* labels[]={"游戏源","聚合搜索","我的网盘","下载管理"};
         const int iconKinds[]={0,1,2,3};
         for (int i=0;i<4;++i) {
@@ -1288,24 +1286,6 @@ public:
             ui.rect(770,476,330,56,ntream::theme::rowDanger);
             ui.text(788,490,cancel?"A 确认取消":"A 确认删除",22,danger,300);
         }
-        ui.end();
-        if (settingsOpenPtr && *settingsOpenPtr) drawSettingsDialog(ui);
-    }
-    void drawSettingsDialog(SearchUi& ui) {
-        const auto white=ntream::theme::textPrimary, muted=ntream::theme::textSecondary,
-            accent=ntream::theme::accent;
-        ui.beginOverlay();
-        ui.blendRect(380,160,660,460,RGBA8_MAXALPHA(12,20,33),120);
-        ui.roundRect(410,190,600,400,ntream::theme::radiusCard,ntream::theme::card);
-        ui.text(440,212,"设置",30,white,540);
-        ui.rect(430,262,560,1,ntream::theme::separator);
-        ui.text(440,290,"界面模式",22,white,300);
-        ui.roundRect(430,340,560,60,ntream::theme::radiusSmall,ntream::theme::cardElevated);
-        const bool dark=ntream::theme::current()==ntream::theme::Mode::Dark;
-        ui.text(452,358,dark?"暗色模式  ☾":"亮色模式  ☀",22,accent,420);
-        ui.text(465,402,"A / 点击切换",15,muted,300);
-        ui.roundRect(430,520,560,50,ntream::theme::radiusSmall,ntream::theme::focus);
-        ui.text(452,532,"B / 点击  完成",21,accent,420);
         ui.end();
     }
 };

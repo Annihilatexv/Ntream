@@ -187,6 +187,25 @@ void SearchUi::checkBox(int x, int y, int size, bool checked, std::uint32_t acce
     rect(x+11,y+size/2-5,3,3,ink);
 }
 
+void SearchUi::triangleDown(int x, int y, int size, std::uint32_t color) {
+    for (int row = 0; row < size; ++row) {
+        const int half = size * (size - 1 - row) / (2 * size) + 1;
+        rect(x + size/2 - half, y + row, half*2, 1, color);
+    }
+}
+void SearchUi::triangleLeft(int x, int y, int size, std::uint32_t color) {
+    for (int col = 0; col < size; ++col) {
+        const int half = size * col / (2 * size) + 1;
+        rect(x + col, y + size/2 - half, 1, half*2, color);
+    }
+}
+void SearchUi::triangleRight(int x, int y, int size, std::uint32_t color) {
+    for (int col = 0; col < size; ++col) {
+        const int half = size * (size - 1 - col) / (2 * size) + 1;
+        rect(x + col, y + size/2 - half, 1, half*2, color);
+    }
+}
+
 int SearchUi::layoutText(int x, int y, std::string_view value, int size, std::uint32_t color,
                          int maxWidth, bool alignRight, bool measure, int scroll) {
     if (fonts.empty() || (!measure && (!pixels || y+size+8<clipTop || y>=clipBottom))) return 0;

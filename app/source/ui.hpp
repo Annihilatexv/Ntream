@@ -34,6 +34,9 @@ public:
     void fileIcon(int x, int y, int kind, bool focused = false);
     // Check box: unchecked draws nothing; checked draws a filled box with a check.
     void checkBox(int x, int y, int size, bool checked, std::uint32_t accent);
+    void triangleDown(int x, int y, int size, std::uint32_t color);
+    void triangleLeft(int x, int y, int size, std::uint32_t color);
+    void triangleRight(int x, int y, int size, std::uint32_t color);
 private:
     int layoutText(int x, int y, std::string_view value, int size, std::uint32_t color,
                    int width, bool alignRight, bool measure, int scroll);

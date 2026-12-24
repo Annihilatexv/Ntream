@@ -27,7 +27,7 @@
 
 namespace {
 using namespace ntream;
-constexpr const char* Version = "0.0.82";
+constexpr const char* Version = "0.0.83";
 std::string readFile(const std::string& path, std::size_t limit) {
     std::ifstream file(path, std::ios::binary);
     if (!file) throw std::runtime_error("Cannot open configuration/resource file");
@@ -281,7 +281,7 @@ int main() {
     if (!ui.initialize()) {
         ui.close();
         consoleInit(nullptr);
-        std::printf("Ntream v0.0.82: graphics/shared font initialization failed. Press + to exit.\n");
+        std::printf("Ntream v0.0.83: graphics/shared font initialization failed. Press + to exit.\n");
         padConfigureInput(1, HidNpadStyleSet_NpadStandard);
         PadState fallbackPad;
         padInitializeDefault(&fallbackPad);
@@ -302,8 +302,11 @@ int main() {
     const bool networkReady = R_SUCCEEDED(sockets) && initializeHttp();
     const bool romfsReady = R_SUCCEEDED(romfsInit());
     DownloadCenter downloads(networkReady);
-    bool settingsOpen = false;
-    downloads.bindSettingsFlag(settingsOpen);
+    auto toggleTheme=[&] {
+        ntream::theme::setMode(ntream::theme::current()==ntream::theme::Mode::Dark ?
+            ntream::theme::Mode::Light : ntream::theme::Mode::Dark);
+        settings::save(ntream::theme::current());
+    };
     std::vector<SearchSource> sources;
     std::vector<SourceResult> loaded;
     std::vector<std::unique_ptr<Job>> jobs;
@@ -714,23 +717,6 @@ int main() {
         dirty=true;
     };
     auto closeLogin=[&] { if(loginJob.active) loginJob.cancel.store(true);loginOpen=false;loginCode.clear();loginQr={};dirty=true; };
-    auto drawSettingsDialog=[&](SearchUi& ui) {
-        const auto white=ntream::theme::textPrimary, muted=ntream::theme::textSecondary,
-            accent=ntream::theme::accent;
-        ui.beginOverlay();
-        ui.blendRect(380,160,660,460,RGBA8_MAXALPHA(12,20,33),120);
-        ui.roundRect(410,190,600,400,ntream::theme::radiusCard,ntream::theme::card);
-        ui.text(440,212,"设置",30,white,540);
-        ui.rect(430,262,560,1,ntream::theme::separator);
-        ui.text(440,290,"界面模式",22,white,300);
-        ui.roundRect(430,340,560,60,ntream::theme::radiusSmall,ntream::theme::cardElevated);
-        const bool dark=ntream::theme::current()==ntream::theme::Mode::Dark;
-        ui.text(452,358,dark?"暗色模式  ☾":"亮色模式  ☀",22,accent,420);
-        ui.text(465,402,"A / 点击切换",15,muted,300);
-        ui.roundRect(430,520,560,50,ntream::theme::radiusSmall,ntream::theme::focus);
-        ui.text(452,532,"B / 点击  完成",21,accent,420);
-        ui.end();
-    };
     auto moveShot=[&](int direction) {
         const auto n=detailData.screenshots.size();
         if(n) {
@@ -818,27 +804,7 @@ int main() {
         if (downloads.open()) {
             if (buttons & HidNpadButton_Plus) break;
             if (newTouch && touchX>=1180 && touchX<1238 && touchY>=24 && touchY<76) {
-                settingsOpen=true;dirty=true;touchHeld=touching;svcSleepThread(16000000);continue;
-            }
-            if (settingsOpen) {
-                if (buttons & HidNpadButton_B) settingsOpen=false;
-                if (buttons & HidNpadButton_A) {
-                    ntream::theme::setMode(ntream::theme::current()==ntream::theme::Mode::Dark ?
-                        ntream::theme::Mode::Light : ntream::theme::Mode::Dark);
-                    settings::save(ntream::theme::current());
-                }
-                if (newTouch && touchY>=290 && touchY<360 && touchX>=430 && touchX<1050) {
-                    ntream::theme::setMode(ntream::theme::current()==ntream::theme::Mode::Dark ?
-                        ntream::theme::Mode::Light : ntream::theme::Mode::Dark);
-                    settings::save(ntream::theme::current());
-                }
-                if (newTouch && ((touchX<410 || touchX>1070 || touchY<170 || touchY>600) ||
-                                 (touchY>=520 && touchY<570 && touchX>=430 && touchX<1050)))
-                    settingsOpen=false;
-                downloads.draw(ui);
-                touchHeld=touching;
-                svcSleepThread(16000000);
-                continue;
+                toggleTheme();dirty=true;touchHeld=touching;downloads.draw(ui);svcSleepThread(16000000);continue;
             }
             if (touching && !touchHeld) cloudTouch.begin(touch.touches[0].x,touch.touches[0].y);
             else if (touching && touchHeld && cloudTouch.active) {
@@ -860,8 +826,13 @@ int main() {
             svcSleepThread(16000000);
             continue;
         }
-        if (shareMenuOpen || shareActionOpen || shareDirOpen) {
-            if (settingsOpen) { shareTouch.end(); dirty=true; svcSleepThread(16000000); continue; }
+        if (newTouch && touchX>=1180 && touchX<1238 && touchY>=24 && touchY<76) {
+            toggleTheme();dirty=true;touchHeld=touching;
+            if(!downloads.open()) { buttons=0; }
+        }
+        const bool themeIconTap = newTouch && touchX>=1180 && touchX<1238 && touchY>=24 && touchY<76;
+        if (themeIconTap) { toggleTheme(); dirty=true; }
+        if (!themeIconTap && (shareMenuOpen || shareActionOpen || shareDirOpen)) {
             // Continuous drag tracking: only a tap (no drag) triggers actions.
             if (touching && !touchHeld) {
                 const int x=touch.touches[0].x, y=touch.touches[0].y;
@@ -955,14 +926,14 @@ int main() {
                 }
                 buttons=0;
             }
-        } else if(loginOpen) {
+        } else if (!themeIconTap && loginOpen) {
             if(touching && !touchHeld) {
                 const int x=touch.touches[0].x,y=touch.touches[0].y;
                 if(x>=610 && x<1060 && y>=300 && y<360) {loginFocus=0;buttons|=HidNpadButton_A;}
                 else if(x>=610 && x<1060 && y>=380 && y<440) {loginFocus=1;buttons|=HidNpadButton_A;}
                 else if(x<350 || x>1130 || y<150 || y>580) buttons|=HidNpadButton_B;
             }
-        } else if (detail && !games.empty()) {
+        } else if (!themeIconTap && detail && !games.empty()) {
             if(touching && !touchHeld) {
                 detailTouchX=touch.touches[0].x; detailTouchY=touch.touches[0].y;
                 detailGesture=true;detailDragged=false;
@@ -990,20 +961,9 @@ int main() {
                 }
                 detailGesture=false;
             }
-        } else if (touching && !touchHeld) {
+        } else if (!themeIconTap && touching && !touchHeld) {
             const int x = touch.touches[0].x, y = touch.touches[0].y;
-            if (settingsOpen) {
-                if (y>=290 && y<360 && x>=430 && x<1050) {
-                    ntream::theme::setMode(ntream::theme::current()==ntream::theme::Mode::Dark ?
-                        ntream::theme::Mode::Light : ntream::theme::Mode::Dark);
-                    settings::save(ntream::theme::current());
-                    dirty=true;
-                } else if (y>=520 && y<570 && x>=430 && x<1050) settingsOpen=false;
-                else if (x<410 || x>1070 || y<170 || y>600) settingsOpen=false;
-                buttons=0;
-            } else if (x>=1180 && x<1238 && y>=24 && y<76) {
-                settingsOpen=true;dirty=true;buttons=0;
-            } else if (filterOpen) {
+            if (filterOpen) {
                 const auto filters=currentFilters();
                 if (filterGroup<filters.size()) {
                     const auto count=filters[filterGroup].options.size();
@@ -1052,16 +1012,6 @@ int main() {
             }
         }
         touchHeld = touching;
-        if (settingsOpen) {
-            if (buttons & HidNpadButton_B) settingsOpen=false;
-            if (buttons & HidNpadButton_A) {
-                ntream::theme::setMode(ntream::theme::current()==ntream::theme::Mode::Dark ?
-                    ntream::theme::Mode::Light : ntream::theme::Mode::Dark);
-                settings::save(ntream::theme::current());
-            }
-            if (buttons) dirty=true;
-            buttons=0;
-        }
         if (buttons & HidNpadButton_Plus) break;
         if(loginOpen) {
             if(buttons & HidNpadButton_B) closeLogin();
@@ -1507,6 +1457,14 @@ int main() {
             const std::uint32_t accent = ntream::theme::accent;
             const std::uint32_t mint = ntream::theme::mint;
             ui.rect(0, 0, 1280, 720, ntream::theme::backdrop);
+            if (detail && !games.empty()) {
+                // Blurred cover only fills the content area on the right of the sidebar.
+                auto bgIt=cache.find(wantedCover);
+                if(bgIt!=cache.end() && !bgIt->second.pixels.empty()) {
+                    ui.blurredCover(274,0,1280-274,720,bgIt->second);
+                    ui.blendRect(274,0,1280-274,720,ntream::theme::backdrop,170);
+                }
+            }
             ui.rect(0, 0, ntream::theme::sidebarWidth, 720, ntream::theme::sidebar);
             ui.rect(ntream::theme::sidebarWidth-1, 0, 1, 720, ntream::theme::separator);
             // App icon tile (iOS rounded square)
@@ -1572,7 +1530,8 @@ int main() {
                     const int x = 274 + static_cast<int>(i)*486;
                     ui.roundRect(x, 200, 478, 38, ntream::theme::radiusSmall, ntream::theme::cardElevated, 230);
                     ui.text(x+14, 206, filters[i].label + "  " +
-                        filters[i].options[siteFilterIndex(filters[i],prefs)].label + "  ▾", 20, mint, 450);
+                        filters[i].options[siteFilterIndex(filters[i],prefs)].label, 20, mint, 420);
+                    ui.triangleDown(x+442, 214, 12, accent);
                 }
                 if (filters.empty()) ui.text(280,210,nativeBrowse()?"Switch 游戏历史目录 / 按更新时间":"自定义来源 / 原始订阅",19,muted,950);
             } else if (!detail) {
@@ -1589,13 +1548,6 @@ int main() {
             }
             if (detail && !games.empty()) {
                 const auto& game=games[selected];const auto& listing=game.listings[detailSource];
-                // iOS App Store style: blurred cover fills the whole screen behind
-                // translucent glass cards, then a dark veil keeps text legible.
-                auto bgIt=cache.find(wantedCover);
-                if(bgIt!=cache.end() && !bgIt->second.pixels.empty()) {
-                    ui.blurredCover(0,0,1280,720,bgIt->second);
-                    ui.blendRect(0,0,1280,720,ntream::theme::backdrop,170);
-                }
                 refreshShareLinks();
                 linkRowHits.clear();
                 const int top=110,bottom=650,x=274,w=970;
@@ -1768,8 +1720,14 @@ int main() {
                         ui.rect(x+2,y+2,filterCellW-12,34,chosen?RGBA8_MAXALPHA(36,91,86):RGBA8_MAXALPHA(20,28,44));
                         ui.text(x+10,y+6,filter.options[i].label,20,chosen?accent:white,filterCellW-28);
                     }
-                    if (base>0) ui.text(filterX+20,footer+6,"‹ 上一组",18,accent,155);
-                    if (base+filterPageSize<count) ui.text(filterX+filterW-160,footer+6,"下一组 ›",18,accent,145);
+                    if (base>0) {
+                        ui.triangleLeft(filterX+20,footer+11,12,accent);
+                        ui.text(filterX+38,footer+6,"上一组",18,accent,120);
+                    }
+                    if (base+filterPageSize<count) {
+                        ui.text(filterX+filterW-145,footer+6,"下一组",18,accent,105);
+                        ui.triangleRight(filterX+filterW-32,footer+11,12,accent);
+                    }
                     ui.text(filterX+190,footer+6,"A 确定  L/R 筛选组  B 关闭",18,muted,440);
                 }
             }
@@ -1946,7 +1904,6 @@ int main() {
                 }
             }
             ui.end();
-            if (settingsOpen) drawSettingsDialog(ui);
             dirty = false;
         }
         svcSleepThread(16000000);
