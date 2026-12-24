@@ -396,7 +396,7 @@ class DownloadCenter {
             if(e.directory||!validRelativeDirectory(e.relativeDirectory)||!ntream::validCloudId(e.id)||!ntream::validDownloadName(e.name)){
                 message="所选文件名不符合 SD 卡规则或不是文件";return false;
             }
-            if(e.bytes>MaxDownloadBytes){message="所选文件超过单文件上限 64 GiB";return false;}
+            if(e.bytes>ntream::MaxDownloadBytes){message="所选文件超过单文件上限 64 GiB";return false;}
             const auto key=foldName(taskDirectory(e.relativeDirectory)+"/"+e.name);
             if(!names.insert(key).second){++skipped;continue;}
             struct stat st{};
