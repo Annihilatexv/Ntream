@@ -375,7 +375,7 @@ XCZ 与 XCI 使用相同的 HEAD 卡头、根 HFS0 与 secure HFS0 容器，区�
 
 ## v0.0.81 iOS App Store 风格界面重构
 
-theme.hpp 统一配色/圆角/间距；ui.cpp 新增 blendRect/roundRect/shadowRect/blurredCover（CPU 两遍盒式模糊，缓存键 cover.url+尺寸，避免逐帧重算）。main.cpp 详情页在 ui.begin() 后、绘制内容前调用 ui.blurredCover(0,0,1280,720,bgIt->second) + ui.blendRect(...,170) 暗色遮罩，面板改为半透明 0xd236241c / 0xd7281a12 圆角卡片；首页卡片与左侧栏、download_ui.hpp、cloud_ui.hpp 全部套用圆角玻璃风格。所有触摸坐标、交互与功能保持不变。版本号 0.0.81。
+theme.hpp 统一配色/圆角/间距；ui.cpp 新增 blendRect/roundRect/shadowRect/blurredCover（CPU 两遍盒式模糊，缓存键 cover.url+尺寸，避免逐帧重算）。main.cpp 详情页在 ui.begin() 后、绘制内容前调用 ui.blurredCover(0,0,1280,720,bgIt->second) + ui.blendRect(...,170) 暗色遮罩，面板改为半透明 0xd236241c / 0xd7281a12 圆角卡片；首页卡片与左侧栏、download_ui.hpp、cloud_ui.hpp 全部套用圆角玻璃风格。所有触摸坐标、交互与功能保持不变。版本号 0.0.81。 CI run 51617950784（提交 464e11d，首轮 5171556 因 auto 类型推导与 color alias 编译失败）build+host-tests 均 success，ZIP sha256 `12f5885090615aada1ec0d3fce5d432dbb9e1a4816d7924cfe5bf6850c5498bb`，NRO sha256 `440094dec8c68cdbf53a2bcf9387618c40b1e5b41c4e561bfb84013ccae2d06c`（4007388 B）。已部署至 192.168.1.171（回读一致，备份 Ntream-before-v0.0.81.nro）。
 
 ## v0.0.80 分享默认不勾选与目录触屏滑动手势
 
