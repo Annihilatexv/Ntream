@@ -79,7 +79,8 @@ class DownloadCenter {
     Task* running = nullptr;
     Thread worker{};
     Task* removalTask = nullptr;
-    enum class DownloadAction { Details, Retry, Pause, InspectPackage, Install, Remove };
+    std::uint64_t removalBatch=0, pendingBatchDeletion=0;
+    enum class DownloadAction { Details, Retry, Pause, ResumeBatch, InspectPackage, Install, Remove };
     bool actionMenu = false;
     std::size_t selectedAction = 0;
     std::vector<DownloadAction> actions;
@@ -454,7 +455,74 @@ class DownloadCenter {
         return S_ISREG(info.st_mode) && info.st_size>=0 &&
             static_cast<std::uint64_t>(info.st_size)==expected ? OutputState::Present : OutputState::Changed;
     }
+    std::uint64_t selectedGroup() const {
+        return !openBatch && taskSelected<tasks.size() ? tasks[taskSelected]->batchId : 0;
+    }
+    std::string groupLabel(const Task& task) const {
+        if(task.relativeDirectory.empty()) return "批量下载 · "+task.name;
+        return "文件夹 · "+task.relativeDirectory.substr(0,task.relativeDirectory.find('/'));
+    }
+    void deleteBatchFiles(std::uint64_t id) {
+        std::size_t failures=0;
+        for(auto it=tasks.begin();it!=tasks.end();) {
+            const auto& task=**it;
+            if(task.batchId!=id) {++it;continue;}
+            const auto path=taskDirectory(task.relativeDirectory)+"/"+task.name;
+            const auto state=outputState(task);
+            if((task.state==State::Complete && state==OutputState::Changed) ||
+               (task.state==State::Complete && state==OutputState::Present && !deleteLocal(path,false))) {
+                ++failures;++it;continue;
+            }
+            it=tasks.erase(it);
+        }
+        taskSelected=tasks.empty()?0:std::min(taskSelected,tasks.size()-1);
+        notice=failures?"部分文件未删除，已保留对应任务":"整组下载已删除";
+        saveHistory();
+    }
+    void applyBatchAction(DownloadAction action) {
+        const auto id=selectedGroup();
+        if(!id)return;
+        actionMenu=false;
+        if(action==DownloadAction::Details) {openBatch=id;return;}
+        if(action==DownloadAction::Remove) {
+            removalBatch=id;removalName=groupLabel(*tasks[taskSelected]);
+            confirmRemoval=true;return;
+        }
+        if(action==DownloadAction::Pause || action==DownloadAction::ResumeBatch) {
+            const bool pause=action==DownloadAction::Pause;
+            for(auto& member:tasks) if(member->batchId==id &&
+                (member->state==State::Running || member->state==State::Waiting)) {
+                member->progress.pause.store(pause);
+                member->currentRate=0;
+                member->sampledAt=Clock::now();
+                member->sampledBytes=member->progress.received.load();
+            }
+            notice=pause?"已暂停整组下载":"已继续整组下载";return;
+        }
+        std::size_t count=0;
+        for(auto& member:tasks) if(member->batchId==id && retryTask(*member))++count;
+        if(count)saveHistory();
+        notice=count?"已重新排队 "+std::to_string(count)+" 项":"没有可重试的任务，旧会话请从网盘重新添加";
+    }
     void openActionMenu() {
+        if(const auto id=selectedGroup()) {
+            if(id==pendingBatchDeletion) {notice="正在停止该组下载并清理文件";return;}
+            actions={DownloadAction::Details};
+            bool canPause=false, canResume=false, canRetry=false;
+            for(const auto& task:tasks) if(task->batchId==id) {
+                if(task->state==State::Running || task->state==State::Waiting) {
+                    if(task->progress.pause.load())canResume=true;
+                    else canPause=true;
+                }
+                if(!task->historyOnly && task->accountEpoch==cloud.accountGeneration() &&
+                   (task->state==State::Failed || task->state==State::Cancelled))canRetry=true;
+            }
+            if(canPause)actions.push_back(DownloadAction::Pause);
+            if(canResume)actions.push_back(DownloadAction::ResumeBatch);
+            if(canRetry)actions.push_back(DownloadAction::Retry);
+            actions.push_back(DownloadAction::Remove);
+            selectedAction=0;actionMenu=true;return;
+        }
         actions = {DownloadAction::Details};
         const auto& task = *tasks[taskSelected];
         if (task.state == State::Running && !task.authorizing.load() && !task.cancelRequested)
@@ -473,6 +541,7 @@ class DownloadCenter {
         actionMenu = true;
     }
     void selectAction() {
+        if(selectedGroup()) {applyBatchAction(actions[selectedAction]);return;}
         if (actions[selectedAction] == DownloadAction::InspectPackage) {
             actionMenu=false;
             inspectSelectedPackage();
@@ -505,6 +574,7 @@ class DownloadCenter {
     }
     void requestRemoval() {
         if (taskSelected >= tasks.size()) return;
+        removalBatch=0;
         removalTask = tasks[taskSelected].get();
         removalName = removalTask->name;
         confirmRemoval = true;
@@ -512,6 +582,17 @@ class DownloadCenter {
     void finishRemoval() {
         confirmRemoval = false;
         actionMenu = false;
+        if(removalBatch) {
+            const auto id=removalBatch;
+            removalBatch=0;
+            if(running && running->batchId==id) {
+                pendingBatchDeletion=id;
+                running->cancelRequested=true;
+                running->progress.cancel.store(true);
+                notice="正在停止下载，随后删除整组文件…";
+            } else deleteBatchFiles(id);
+            return;
+        }
         auto& task = *removalTask;
         if (task.state == State::Running) {
             task.cancelRequested = true;
@@ -535,21 +616,22 @@ class DownloadCenter {
         }
         saveHistory();
     }
-    void retry() {
-        if (tasks.empty()) return;
-        auto& t=*tasks[taskSelected];
+    bool retryTask(Task& t) {
         if (t.historyOnly) {
             if (t.state != State::Complete)
                 notice=t.fromCloud?"请从我的网盘重新添加下载":"旧版直链记录，仅可查看或删除";
-            return;
+            return false;
         }
-        if (t.state!=State::Failed && t.state!=State::Cancelled) return;
-        if(t.fromCloud&&t.accountEpoch!=cloud.accountGeneration()){notice="账号会话已切换，请从网盘重新添加文件";return;}
+        if (t.state!=State::Failed && t.state!=State::Cancelled) return false;
+        if(t.fromCloud&&t.accountEpoch!=cloud.accountGeneration()){notice="账号会话已切换，请从网盘重新添加文件";return false;}
         t.cancelRequested=false;
         t.progress.pause.store(false);
         t.progress.cancel.store(false);t.progress.received.store(0);t.progress.total.store(t.fromCloud?t.cloudFile.bytes:0);
         t.done.store(false);t.error.clear();t.state=State::Waiting;notice="已重新排队（从头下载）";
-        saveHistory();
+        return true;
+    }
+    void retry() {
+        if(taskSelected<tasks.size() && retryTask(*tasks[taskSelected]))saveHistory();
     }
 public:
     void sortCompletedDownloads() {
@@ -614,8 +696,12 @@ public:
             saveHistory();
             changed=true;
         }
+        if(pendingBatchDeletion && !running) {
+            const auto id=pendingBatchDeletion;pendingBatchDeletion=0;
+            deleteBatchFiles(id);changed=true;
+        }
         if (!running && ready) {
-            for (auto& t:tasks) if (t->state==State::Waiting) {
+            for (auto& t:tasks) if (t->state==State::Waiting && !t->progress.pause.load()) {
                 if(t->fromCloud){
                     t->session=cloud.sessionFor(t->accountEpoch);
                     if(t->session.empty()){t->state=State::Failed;t->error="网盘会话已失效，请重新添加";saveHistory();changed=true;break;}
@@ -774,8 +860,7 @@ public:
         if ((buttons & HidNpadButton_Down) && rowSelection+1<rows.size()) ++rowSelection;
         taskSelected=rows[rowSelection];
         if (buttons & HidNpadButton_A) {
-            if(!openBatch && tasks[taskSelected]->batchId) openBatch=tasks[taskSelected]->batchId;
-            else openActionMenu();
+            openActionMenu();
         }
     }
     void drawInstallStrip(SearchUi& ui) {
@@ -807,7 +892,7 @@ public:
         ui.begin();
         ui.rect(0,0,246,720,RGBA8_MAXALPHA(20,28,44));
         ui.text(28,26,"Ntream",34,white,210);
-        ui.text(30,72,"v0.0.70 / 文件管理",18,muted,210);
+        ui.text(30,72,"v0.0.71 / 文件管理",18,muted,210);
         const char* labels[]={"游戏源","聚合搜索","我的网盘","下载管理"};
         for (int i=0;i<4;++i) {
             const bool active=i==(cloudPage?2:3);
@@ -851,8 +936,8 @@ public:
                     ++count;
                     if(member->state==State::Complete) ++done;
                 }
-                ui.filename(286,y+3,t.relativeDirectory.empty()?"批量下载 · "+t.name:"文件夹 · "+t.relativeDirectory.substr(0,t.relativeDirectory.find('/')),20,white,674);
-                ui.text(286,y+27,"A 查看文件",15,muted,410);
+                ui.filename(286,y+3,groupLabel(t),20,white,674);
+                ui.text(286,y+27,"A 整组操作",15,muted,410);
                 ui.text(966,y+11,std::to_string(done)+" / "+std::to_string(count)+" 已完成",18,accent,262,true);
                 continue;
             }
@@ -867,7 +952,7 @@ public:
                 if(!date.empty()) ui.text(966,y+27,date,15,muted,262,true);
                 continue;
             }
-            const auto status=t.progress.pause.load() && t.state==State::Running ? "已暂停" :
+            const auto status=t.progress.pause.load() && (t.state==State::Running || t.state==State::Waiting) ? "已暂停" :
                 t.authorizing.load() ? "获取授权" : stateText(t.state);
             const auto statusColor = t.state==State::Failed || t.state==State::Interrupted ?
                 RGBA8_MAXALPHA(245,174,113) : t.state==State::Running ? accent : muted;
@@ -900,7 +985,7 @@ public:
         if(!rows.empty()) {
             ui.rect(1000,680,244,34,focus);
             const bool grouped=!openBatch && tasks[rows[current]]->batchId;
-            ui.text(1016,685,grouped?"A 查看文件":"A 操作菜单",17,accent,214);
+            ui.text(1016,685,grouped?"A 整组操作":"A 操作菜单",17,accent,214);
         }
         if(taskDetails&&taskSelected<tasks.size()){
             const auto& t=*tasks[taskSelected];
@@ -927,8 +1012,9 @@ public:
             const int top=menuTop();
             ui.rect(menuLeft-2,top-2,menuWidth+4,menuHeight()+4,focus);
             ui.rect(menuLeft,top,menuWidth,menuHeight(),panel);
-            ui.text(menuLeft+12,top+8,"下载任务操作",20,white,menuWidth-24);
-            ui.filename(menuLeft+12,top+34,tasks[taskSelected]->name,16,muted,menuWidth-24);
+            const bool group=selectedGroup()!=0;
+            ui.text(menuLeft+12,top+8,group?"整组下载操作":"下载任务操作",20,white,menuWidth-24);
+            ui.filename(menuLeft+12,top+34,group?groupLabel(*tasks[taskSelected]):tasks[taskSelected]->name,16,muted,menuWidth-24);
             const auto danger=RGBA8_MAXALPHA(250,145,123);
             for (std::size_t i=0;i<actions.size();++i) {
                 const int y=top+61+static_cast<int>(i)*menuRowHeight;
@@ -936,7 +1022,10 @@ public:
                 if (i==selectedAction) ui.rect(menuLeft+8,y,menuWidth-16,35,focus);
                 const bool cancel=tasks[taskSelected]->state==State::Waiting ||
                     tasks[taskSelected]->state==State::Running;
-                const char* label=action==DownloadAction::Details?"查看详情":
+                const char* label=group ?
+                    (action==DownloadAction::Details?"查看文件":action==DownloadAction::Pause?"暂停整组":
+                     action==DownloadAction::ResumeBatch?"继续整组":action==DownloadAction::Retry?"重试整组":"删除整组") :
+                    action==DownloadAction::Details?"查看详情":
                     action==DownloadAction::Retry?"重试下载":
                     action==DownloadAction::Install?
                         (ntream::isGamePackageName(tasks[taskSelected]->name)?"安装游戏":"安装 NRO"):
@@ -979,12 +1068,12 @@ public:
         }
         if (confirmRemoval) {
             const auto danger = RGBA8_MAXALPHA(250,145,123);
-            const bool cancel = removalTask && (removalTask->state == State::Waiting ||
+            const bool cancel = !removalBatch && removalTask && (removalTask->state == State::Waiting ||
                 removalTask->state == State::Running);
             ui.rect(410,200,720,355,panel);
-            ui.text(440,226,cancel?"取消下载？":"删除所选项目？",30,danger,660);
+            ui.text(440,226,removalBatch?"删除整组下载？":cancel?"取消下载？":"删除所选项目？",30,danger,660);
             ui.filename(440,292,removalName,21,white,660);
-            ui.text(440,354,cancel?"停止任务并清理本次下载的数据。":
+            ui.text(440,354,removalBatch?"将停止该组任务并删除组内已下载文件。":cancel?"停止任务并清理本次下载的数据。":
                 "将删除对应的 SD 卡文件，此操作无法撤销。",19,muted,660);
             ui.rect(440,476,310,56,focus);
             ui.text(458,490,"B 返回",22,accent,280);

@@ -25,7 +25,7 @@
 
 namespace {
 using namespace ntream;
-constexpr const char* Version = "0.0.70";
+constexpr const char* Version = "0.0.71";
 std::string readFile(const std::string& path, std::size_t limit) {
     std::ifstream file(path, std::ios::binary);
     if (!file) throw std::runtime_error("Cannot open configuration/resource file");
@@ -279,7 +279,7 @@ int main() {
     if (!ui.initialize()) {
         ui.close();
         consoleInit(nullptr);
-        std::printf("Ntream v0.0.70: graphics/shared font initialization failed. Press + to exit.\n");
+        std::printf("Ntream v0.0.71: graphics/shared font initialization failed. Press + to exit.\n");
         padConfigureInput(1, HidNpadStyleSet_NpadStandard);
         PadState fallbackPad;
         padInitializeDefault(&fallbackPad);
@@ -497,6 +497,9 @@ int main() {
     std::size_t shareChoice=0, shareDirSelected=0;
     std::size_t previewDirectory=ntream::QuarkShareRoot, previewCursor=0;
     bool previewRequested=false, confirmShareSave=false;
+    bool previewNameScrolling=false;
+    std::size_t previewNameRow=ntream::QuarkShareRoot;
+    auto previewNameSince=Clock::now();
     ShareSaveMode confirmedShareMode=ShareSaveMode::SaveOnly;
     auto previewRows=[&]{
         std::vector<std::size_t> rows;
@@ -532,6 +535,7 @@ int main() {
         dirty=true;
     };
     auto resetPreview=[&] {
+        previewNameRow=ntream::QuarkShareRoot;previewNameScrolling=false;
         confirmShareSave=false;previewRequested=false;previewCursor=0;previewDirectory=ntream::QuarkShareRoot;
         shareJob.selected.clear();shareJob.preview={};
     };
@@ -1643,7 +1647,8 @@ int main() {
                     else {
                         const auto rows=previewRows();
                         const auto folder=previewDirectory==ntream::QuarkShareRoot?"分享目录":shareJob.preview.nodes[previewDirectory].entry.name;
-                        ui.filename(426,228,folder+" · 已选 "+std::to_string(count)+" 项",17,white,380);
+                        ui.filename(426,228,folder,17,white,276);
+                        ui.text(710,228,"已选 "+std::to_string(count),16,muted,105);
                         ui.rect(820,218,174,40,RGBA8_MAXALPHA(36,91,86));
                         ui.text(835,227,"Y 全选 / 清空",17,accent,148);
                         const auto first=previewCursor/5*5;
@@ -1654,7 +1659,12 @@ int main() {
                             const int y=270+static_cast<int>(i-first)*45;
                             ui.rect(426,y,568,40,i==previewCursor?RGBA8_MAXALPHA(36,91,86):RGBA8_MAXALPHA(20,28,44));
                             ui.text(442,y+7,mark==2?"[✓]":mark==1?"[−]":"[ ]",19,accent,48);
-                            ui.filename(490,y+8,entry.name,18,white,460);
+                            if(i==previewCursor) {
+                                const auto now=Clock::now();
+                                if(previewNameRow!=row) {previewNameRow=row;previewNameSince=now;}
+                                const auto elapsedName=std::chrono::duration_cast<std::chrono::milliseconds>(now-previewNameSince).count();
+                                previewNameScrolling=ui.scrollingFilename(490,y+8,entry.name,18,white,460,elapsedName);
+                            } else ui.filename(490,y+8,entry.name,18,white,460);
                             if(entry.directory) ui.text(965,y+7,">",18,muted,20);
                         }
                         if(rows.empty())ui.text(426,285,"目录为空",17,muted,570);
