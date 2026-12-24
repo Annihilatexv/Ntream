@@ -373,6 +373,10 @@ XCZ 与 XCI 使用相同的 HEAD 卡头、根 HFS0 与 secure HFS0 容器，区�
 转存先确认目标和所选条目，运行中锁定选择，结果保留在面板。仅在成功加入下载队列后进入下载管理。下载列表支持 ZL/ZR 与顶部上一页和下一页按钮，文件夹内显示组名和返回提示。真机待复测。
 
 
+## v0.0.77 分享列表精确坐标对齐
+
+按用户正式批准的 7 步计划对齐 main.cpp 精确坐标：勾选框 drawCheckBox(432,y+12,18)、图标 drawRowIcon(460,y+9)、类型文字 (494,y+11,宽52)、文件名 (552,y+9,宽378 即 552..930)、触屏勾选区分界 x<548。版本号 0.0.77。
+
 ## v0.0.76 分享列表类型标签、像素图标与勾选方框
 
 分享预览列表（main.cpp shareActionOpen 分支）每行布局改为：drawCheckBox(434, y+12, 18)（仅勾选时画实心 accent 方框+对勾像素）+ drawRowIcon(460, y+9)（金色文件夹/绿色游戏卡带/蓝色 NRO/灰色纸片）+ 固定类型文字（490, y+11）+ 文件名（550, y+9，maxWidth 380，仅光标行滚动）。gamePackageFormat() 来自 package_inspect.hpp（经 download_ui.hpp 包含），isNroName 来自 nro_install.hpp。触屏 x<544 切换勾选。版本号 0.0.76。 CI #121（run 51601568927，提交 a5306c3）build+host-tests 均 success，NRO sha256 `790ad98ade7d362f0a56a2238444b4a9e8363e41727bb93d869ccfdf40eb4d72`，已部署至 192.168.1.171（备份 Ntream-before-v0.0.76.nro）。

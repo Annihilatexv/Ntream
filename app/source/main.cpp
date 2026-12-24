@@ -25,7 +25,7 @@
 
 namespace {
 using namespace ntream;
-constexpr const char* Version = "0.0.76";
+constexpr const char* Version = "0.0.77";
 std::string readFile(const std::string& path, std::size_t limit) {
     std::ifstream file(path, std::ios::binary);
     if (!file) throw std::runtime_error("Cannot open configuration/resource file");
@@ -279,7 +279,7 @@ int main() {
     if (!ui.initialize()) {
         ui.close();
         consoleInit(nullptr);
-        std::printf("Ntream v0.0.76: graphics/shared font initialization failed. Press + to exit.\n");
+        std::printf("Ntream v0.0.77: graphics/shared font initialization failed. Press + to exit.\n");
         padConfigureInput(1, HidNpadStyleSet_NpadStandard);
         PadState fallbackPad;
         padInitializeDefault(&fallbackPad);
@@ -824,7 +824,7 @@ int main() {
                         const auto row=previewCursor/5*5+static_cast<std::size_t>((y-276)/44);
                         if(row<rows.size()) {
                             previewCursor=row;
-                            if(x<544)togglePreview(rows[row]);else {
+                            if(x<548)togglePreview(rows[row]);else {
                                 if(shareJob.preview.nodes[rows[row]].entry.directory) buttons|=HidNpadButton_A;
                                 else togglePreview(rows[row]);
                             }
@@ -1748,7 +1748,7 @@ int main() {
                                 ui.rect(420,y,4,40,accent);
                             }
                             if(i>first)ui.rect(432,y-2,562,1,RGBA8_MAXALPHA(38,50,72));
-                            drawCheckBox(434,y+12,18,mark?2:0,accent,muted);
+                            drawCheckBox(432,y+12,18,mark?2:0,accent,muted);
                             const auto fmt=ntream::gamePackageFormat(entry.name);
                             const bool nro=!entry.directory && fmt==ntream::GamePackageFormat::Unsupported && ntream::isNroName(entry.name);
                             drawRowIcon(460,y+9,entry.directory,fmt,nro,i==previewCursor);
@@ -1761,14 +1761,14 @@ int main() {
                             const auto tagColor=entry.directory?RGBA8_MAXALPHA(224,184,93):
                                 fmt!=ntream::GamePackageFormat::Unsupported?accent:
                                 nro?RGBA8_MAXALPHA(102,176,255):muted;
-                            ui.text(490,y+11,kindLabel,15,tagColor,56);
+                            ui.text(494,y+11,kindLabel,15,tagColor,52);
                             if(i==previewCursor) {
                                 const auto now=Clock::now();
                                 if(previewNameRow!=row) {previewNameRow=row;previewNameSince=now;}
                                 const auto elapsedName=std::chrono::duration_cast<std::chrono::milliseconds>(now-previewNameSince).count();
-                                previewNameScrolling=ui.scrollingFilename(550,y+9,entry.name,18,white,380,elapsedName);
+                                previewNameScrolling=ui.scrollingFilename(552,y+9,entry.name,18,white,378,elapsedName);
                             } else {
-                                ui.filename(550,y+9,entry.name,18,white,380);
+                                ui.filename(552,y+9,entry.name,18,white,378);
                             }
                             if(entry.directory) ui.text(958,y+9,">",18,muted,20);
                         }
