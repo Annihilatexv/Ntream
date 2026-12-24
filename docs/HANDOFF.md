@@ -375,7 +375,7 @@ XCZ 与 XCI 使用相同的 HEAD 卡头、根 HFS0 与 secure HFS0 容器，区�
 
 ## v0.0.77 分享列表精确坐标对齐
 
-按用户正式批准的 7 步计划对齐 main.cpp 精确坐标：勾选框 drawCheckBox(432,y+12,18)、图标 drawRowIcon(460,y+9)、类型文字 (494,y+11,宽52)、文件名 (552,y+9,宽378 即 552..930)、触屏勾选区分界 x<548。版本号 0.0.77。
+按用户正式批准的 7 步计划对齐 main.cpp 精确坐标：勾选框 drawCheckBox(432,y+12,18)、图标 drawRowIcon(460,y+9)、类型文字 (494,y+11,宽52)、文件名 (552,y+9,宽378 即 552..930)、触屏勾选区分界 x<548。版本号 0.0.77。 CI #127（run 51602283863，提交 345213e）build+host-tests 均 success，ZIP sha256 `85b7873e18ebbb00ec49c70c91ab9a61bc666f4dc65916a0ffe16a0664610582`，NRO sha256 `85f217076b5cea26a44f027235caa96c7fd984cfa7cf53516a0e6d08389266d5`（3991004 B）。已通过 FTP 部署至 192.168.1.171 的 SD:/switch/Ntream/Ntream.nro，上传与最终回读哈希一致，内嵌版本串 Ntream/0.0.77，旧版备份 Ntream-before-v0.0.77.nro。
 
 ## v0.0.76 分享列表类型标签、像素图标与勾选方框
 
