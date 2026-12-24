@@ -19,6 +19,10 @@ public:
     void resetClip();
     void end();
     void rect(int x, int y, int width, int height, std::uint32_t color);
+    void blendRect(int x, int y, int width, int height, std::uint32_t color, unsigned int alpha = 255);
+    void roundRect(int x, int y, int width, int height, int radius, std::uint32_t color, unsigned int alpha = 255);
+    void shadowRect(int x, int y, int width, int height, int radius);
+    void blurredCover(int x, int y, int width, int height, const Cover& cover);
     void text(int x, int y, const std::string& value, int size = 22,
               std::uint32_t color = RGBA8_MAXALPHA(230, 235, 245), int maxWidth = 1200, bool alignRight = false);
     void filename(int x, int y, std::string_view value, int size, std::uint32_t color, int width);
@@ -33,6 +37,8 @@ private:
     int layoutText(int x, int y, std::string_view value, int size, std::uint32_t color,
                    int width, bool alignRight, bool measure, int scroll);
     Framebuffer framebuffer{};
+    std::vector<std::uint32_t> blurCache;
+    std::string blurCacheKey;
     FT_Library library = nullptr;
     std::vector<FT_Face> fonts;
     bool framebufferReady = false;

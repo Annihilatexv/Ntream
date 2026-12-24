@@ -554,15 +554,17 @@ public:
         ui.text(490,570,"A 确认    B 返回",18,muted,566);
     }
     void draw(SearchUi& ui) {
-        const auto white=RGBA8_MAXALPHA(236,241,252),muted=RGBA8_MAXALPHA(153,168,193),
-            accent=RGBA8_MAXALPHA(85,217,179),panel=RGBA8_MAXALPHA(25,35,53),focus=RGBA8_MAXALPHA(36,91,86);
+        const auto white=RGBA8_MAXALPHA(242,245,252),muted=RGBA8_MAXALPHA(158,171,194),
+            accent=RGBA8_MAXALPHA(10,132,255),mint=RGBA8_MAXALPHA(85,217,179),
+            panel=ntream::theme::card,focus=RGBA8_MAXALPHA(36,91,86);
+        ui.rect(274,16,970,92,ntream::theme::sidebar);ui.rect(274,108,970,1,ntream::theme::separator);
         ui.text(280,26,"我的网盘 / 夸克",32,white,940);
         ui.text(280,76,job?(job->login?"扫码登录进行中":(silentLoading?"后台正在更新目录…":"正在读取目录…")):
             connected?"已通过远程目录验证":"未连接 · 使用夸克 App 扫码",20,connected?accent:muted,940);
         std::string breadcrumb;
         for(const auto& p:path){if(!breadcrumb.empty())breadcrumb+=" / ";breadcrumb+=p.name;}
-        ui.rect(274,116,970,44,panel);ui.text(286,124,breadcrumb,19,white,690);
-        ui.rect(985,116,259,44,focus);ui.text(998,124,connected&&loaded?(marked.empty()?"文件操作":"批量操作"):"X 扫码登录",20,accent,240);
+        ui.roundRect(274,116,970,44,ntream::theme::radiusSmall,ntream::theme::sidebar);ui.text(286,124,breadcrumb,19,white,690);
+        ui.roundRect(985,116,259,44,ntream::theme::radiusSmall,focus);ui.text(998,124,connected&&loaded?(marked.empty()?"文件操作":"批量操作"):"X 扫码登录",20,mint,240);
         if(job&&job->login&&!job->cancel.load()&&job->qrReady.load(std::memory_order_acquire)){
             const auto& qr=*job->qr;const int n=qr.getSize(),scale=std::min(8,352/(n+8));
             const int side=(n+8)*scale,x=440,y=186;
@@ -578,7 +580,7 @@ public:
             const auto base=selected/8*8;
             for(std::size_t i=base;i<std::min(base+8,entries.size());++i){
                 const auto& e=entries[i];const int y=184+static_cast<int>(i-base)*55;
-                ui.rect(274,y,970,51,i==selected?focus:panel);
+                ui.roundRect(274,y,970,51,ntream::theme::radiusSmall,i==selected?focus:panel);
                 if(e.directory){
                     const auto gold=RGBA8_MAXALPHA(224,184,93);
                     ui.rect(292,y+13,15,5,gold);ui.rect(292,y+18,35,23,gold);

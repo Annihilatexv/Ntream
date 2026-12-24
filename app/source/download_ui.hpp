@@ -1,5 +1,6 @@
 #pragma once
 #include "ui.hpp"
+#include "theme.hpp"
 #include "cloud_ui.hpp"
 #include "download_format.hpp"
 #include "package_inspect.hpp"
@@ -967,30 +968,41 @@ public:
     }
     void draw(SearchUi& ui) {
         lastPaint=Clock::now();
-        const auto white=RGBA8_MAXALPHA(236,241,252), muted=RGBA8_MAXALPHA(153,168,193),
-            accent=RGBA8_MAXALPHA(85,217,179), panel=RGBA8_MAXALPHA(25,35,53),
+        const auto white=RGBA8_MAXALPHA(242,245,252), muted=RGBA8_MAXALPHA(158,171,194),
+            textTertiary=RGBA8_MAXALPHA(116,130,156),
+            accent=RGBA8_MAXALPHA(10,132,255), panel=ntream::theme::card,
             focus=RGBA8_MAXALPHA(36,91,86);
         ui.begin();
-        ui.rect(0,0,246,720,RGBA8_MAXALPHA(20,28,44));
-        ui.text(28,26,"Ntream",34,white,210);
-        ui.text(30,72,"v0.0.80 / 文件管理",18,muted,210);
+        ui.rect(0,0,246,720,ntream::theme::sidebar);
+        ui.rect(245,0,1,720,ntream::theme::separator);
+        ui.roundRect(22,24,58,58,13,ntream::theme::accent);
+        ui.roundRect(30,32,42,42,9,RGBA8_MAXALPHA(255,255,255),235);
+        ui.text(36,40,"N",30,ntream::theme::accent,32);
+        ui.text(90,30,"Ntream",30,white,145);
+        ui.text(90,68,std::string("v")+Version+" · Switch",15,textTertiary,145);
         const char* labels[]={"游戏源","聚合搜索","我的网盘","下载管理"};
+        const int iconKinds[]={0,1,2,3};
         for (int i=0;i<4;++i) {
             const bool active=i==(cloudPage?2:3);
-            if(active)ui.rect(18,140+i*66,210,52,focus);
-            ui.text(36,150+i*66,labels[i],24,active?accent:muted,190);
+            if(active){
+                ui.roundRect(14,140+i*66,218,52,12,ntream::theme::accent,48);
+                ui.rect(14,152+i*66,4,28,ntream::theme::accent);
+            }
+            ui.fileIcon(30,154+i*66,iconKinds[i],active);
+            ui.text(64,150+i*66,labels[i],23,active?accent:muted,160);
         }
-        ui.text(28,606,"+ 退出",18,muted,210);
+        ui.roundRect(14,596,218,40,10,ntream::theme::card,190);
+        ui.text(28,605,"+ 退出",18,textTertiary,190);
         if(cloudPage){
             cloud.draw(ui);
             if(installing && !cloud.modalOpen()) drawInstallStrip(ui);
             ui.end();return;
         }
-        ui.rect(274,16,970,92,RGBA8_MAXALPHA(20,28,44));
-        ui.rect(274,16,4,92,accent);
+        ui.rect(274,16,970,92,ntream::theme::sidebar);
+        ui.rect(274,108,970,1,ntream::theme::separator);
         ui.text(280,26,"下载管理",32,white,940);
         ui.text(280,76,"Ntream 下载任务与历史",20,muted,940);
-        ui.rect(274,116,970,44,panel);
+        ui.roundRect(274,116,970,44,ntream::theme::radiusSmall,ntream::theme::sidebar);
         const auto completed = std::count_if(tasks.begin(), tasks.end(),
             [](const auto& task) { return task->state == State::Complete; });
         ui.text(286,124,"已完成 "+std::to_string(completed)+"    全部 "+std::to_string(tasks.size())+"/32",19,white,690);
@@ -1026,7 +1038,8 @@ public:
         const auto base=current/8*8;
         for(std::size_t i=base;i<std::min(base+8,rows.size());++i) {
             const auto& t=*tasks[rows[i]];const int y=184+static_cast<int>(i-base)*55;
-            ui.rect(274,y,970,51,i==current?focus:panel);
+            ui.roundRect(274,y,970,51,ntream::theme::radiusSmall,
+                i==current?RGBA8_MAXALPHA(34,46,70):ntream::theme::card);
             if(t.batchId && !openBatch) {
                 unsigned count=0, done=0;
                 std::uint64_t groupReceived=0,groupTotal=0,groupRate=0;
@@ -1090,12 +1103,13 @@ public:
         } else {
             ui.text(280,650,historyError ? "下载历史保存失败，请检查 SD 卡" : notice,16,muted,950);
         }
-        ui.rect(274,680,170,34,panel);
+        ui.roundRect(274,668,970,44,ntream::theme::radiusSmall,ntream::theme::sidebar,230);
+        ui.roundRect(274,680,170,34,ntream::theme::radiusSmall,ntream::theme::card);
         ui.text(288,685,openBatch?"B 返回下载列表":"B 返回",17,muted,156);
         ui.text(460,685,"X 勾选   Y 全选",17,markedTasks.empty()?muted:accent,290);
         ui.text(770,685,"L/R  切换网盘",17,muted,220);
         if(!rows.empty()) {
-            ui.rect(1000,680,244,34,focus);
+            ui.roundRect(1000,680,244,34,ntream::theme::radiusSmall,focus);
             const bool grouped=!openBatch && tasks[rows[current]]->batchId;
             ui.text(1016,685,markedTasks.empty()?(grouped?"A 整组操作":"A 操作菜单"):"A 勾选操作",17,accent,214);
         }

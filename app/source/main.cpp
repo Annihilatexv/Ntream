@@ -1,5 +1,6 @@
 #include <switch.h>
 #include "ui.hpp"
+#include "theme.hpp"
 #include "download_ui.hpp"
 #include "save_target.hpp"
 #include <map>
@@ -25,7 +26,7 @@
 
 namespace {
 using namespace ntream;
-constexpr const char* Version = "0.0.80";
+constexpr const char* Version = "0.0.81";
 std::string readFile(const std::string& path, std::size_t limit) {
     std::ifstream file(path, std::ios::binary);
     if (!file) throw std::runtime_error("Cannot open configuration/resource file");
@@ -279,7 +280,7 @@ int main() {
     if (!ui.initialize()) {
         ui.close();
         consoleInit(nullptr);
-        std::printf("Ntream v0.0.80: graphics/shared font initialization failed. Press + to exit.\n");
+        std::printf("Ntream v0.0.81: graphics/shared font initialization failed. Press + to exit.\n");
         padConfigureInput(1, HidNpadStyleSet_NpadStandard);
         PadState fallbackPad;
         padInitializeDefault(&fallbackPad);
@@ -1432,46 +1433,64 @@ int main() {
         }
         if (dirty) {
             ui.begin();
-            const auto white = RGBA8_MAXALPHA(236, 241, 252);
-            const auto muted = RGBA8_MAXALPHA(153, 168, 193);
-            const auto accent = RGBA8_MAXALPHA(85, 217, 179);
-            ui.rect(0, 0, 246, 720, RGBA8_MAXALPHA(20, 28, 44));
-            ui.text(28, 26, "Ntream", 34, white, 210);
-            ui.text(30, 72, std::string("v") + Version + " / 游戏发现", 18, muted, 210);
+            const auto white = RGBA8_MAXALPHA(242, 245, 252);
+            const auto muted = RGBA8_MAXALPHA(158, 171, 194);
+            const auto textTertiary = RGBA8_MAXALPHA(116, 130, 156);
+            const auto accent = RGBA8_MAXALPHA(10, 132, 255);
+            const auto mint = RGBA8_MAXALPHA(85, 217, 179);
+            ui.rect(0, 0, 1280, 720, ntream::theme::backdrop);
+            ui.rect(0, 0, ntream::theme::sidebarWidth, 720, ntream::theme::sidebar);
+            ui.rect(ntream::theme::sidebarWidth-1, 0, 1, 720, ntream::theme::separator);
+            // App icon tile (iOS rounded square)
+            ui.roundRect(22, 24, 58, 58, 13, ntream::theme::accent);
+            ui.roundRect(30, 32, 42, 42, 9, RGBA8_MAXALPHA(255,255,255), 235);
+            ui.text(36, 40, "N", 30, ntream::theme::accent, 32);
+            ui.text(90, 30, "Ntream", 30, white, 145);
+            ui.text(90, 68, std::string("v") + Version + " · Switch", 15, textTertiary, 145);
             const char* labels[] = {"游戏源", "聚合搜索", "我的网盘", "下载任务"};
+            const int iconKinds[] = {0, 1, 2, 3};
             const int active = mode == BrowseMode::Search ? 1 : 0;
             for (int i = 0; i < 4; ++i) {
-                if (active == i) ui.rect(18, 140 + i * 66, 210, 52, RGBA8_MAXALPHA(35, 65, 72));
-                ui.text(36, 150 + i * 66, labels[i], 24, active == i ? accent : muted, 190);
+                const int y = 140 + i * 66;
+                if (active == i) {
+                    ui.roundRect(14, y, 218, 52, 12, ntream::theme::accent, 48);
+                    ui.rect(14, y+12, 4, 28, ntream::theme::accent);
+                }
+                ui.fileIcon(30, y+14, iconKinds[i], active==i);
+                ui.text(64, y+13, labels[i], 23, active == i ? white : textSecondary, 160);
             }
-            ui.text(28, 410, "按右摇杆：网盘/任务", 18, accent, 210);
-            ui.text(28, 606, "+ 退出", 18, muted, 210);
-            ui.rect(274,16,970,92,RGBA8_MAXALPHA(20,28,44));
-            ui.rect(274,16,4,92,accent);
+            ui.text(28, 410, "右摇杆  网盘/任务", 16, mint, 210);
+            ui.roundRect(14, 596, 218, 40, 10, ntream::theme::card, 190);
+            ui.text(28, 605, "+  退出", 18, textTertiary, 190);
+            // Top header bar
+            ui.rect(ntream::theme::contentX,16,ntream::theme::contentW,92,ntream::theme::sidebar);
+            ui.rect(ntream::theme::contentX,108,ntream::theme::contentW,1,ntream::theme::separator);
             ui.text(280, 26, detail ? "游戏详情" : labels[active], 32, white, 670);
             ui.text(280, 76, detail ? "左右切换截图  上下滚动  Y 重试" :
                 mode == BrowseMode::Search ? "关键词  " + query :
                 "ZL/ZR 切源  X 筛选  " + std::to_string(games.size()) + " 项" +
-                (busy() ? " / 正在加载..." : ""), 19, muted, 950);
-            if(!detail) ui.text(1010, 34, "第 " + std::to_string(page) + " 页", 20, accent, 230);
-            ui.rect(274,108,970,1,RGBA8_MAXALPHA(52,68,94));
+                (busy() ? " / 正在加载..." : ""), 19, textSecondary, 950);
+            if(!detail) {
+                ui.roundRect(1070, 34, 150, 34, ntream::theme::radiusPill, ntream::theme::card, 220);
+                ui.text(1094, 41, "第 " + std::to_string(page) + " 页", 18, mint, 128);
+            }
             if (!detail && mode != BrowseMode::Search) {
                 const auto current = sourceIndex();
                 for (std::size_t i = 0; i < sources.size(); ++i) {
                     const int x = 274 + static_cast<int>(i % 4) * 243;
                     const int y = 112 + static_cast<int>(i / 4) * 44;
                     const bool activeSource = i == current;
-                    if (activeSource && sourceFocus) ui.rect(x, y, 235, 40, accent);
-                    ui.rect(x + 2, y + 2, 231, 36, activeSource ?
-                        RGBA8_MAXALPHA(36,91,86) : RGBA8_MAXALPHA(25,35,53));
-                    ui.text(x + 12, y + 7, sources[i].name, 20, activeSource ? white : muted, 211);
+                    if (activeSource && sourceFocus) ui.roundRect(x, y, 235, 40, ntream::theme::radiusPill, accent);
+                    ui.roundRect(x + 2, y + 2, 231, 36, ntream::theme::radiusPill, activeSource ?
+                        RGBA8_MAXALPHA(10,132,255) : ntream::theme::card, activeSource?210:220);
+                    ui.text(x + 14, y + 7, sources[i].name, 20, activeSource ? white : muted, 211);
                 }
                 const auto filters = currentFilters();
                 for (std::size_t i = 0; i < filters.size(); ++i) {
                     const int x = 274 + static_cast<int>(i)*486;
-                    ui.rect(x, 200, 478, 38, RGBA8_MAXALPHA(35,65,72));
-                    ui.text(x+12, 206, filters[i].label + "  " +
-                        filters[i].options[siteFilterIndex(filters[i],prefs)].label + "  ▼", 20, accent, 450);
+                    ui.roundRect(x, 200, 478, 38, ntream::theme::radiusSmall, ntream::theme::cardElevated, 230);
+                    ui.text(x+14, 206, filters[i].label + "  " +
+                        filters[i].options[siteFilterIndex(filters[i],prefs)].label + "  ▾", 20, mint, 450);
                 }
                 if (filters.empty()) ui.text(280,210,nativeBrowse()?"Switch 游戏历史目录 / 按更新时间":"自定义来源 / 原始订阅",19,muted,950);
             } else if (!detail) {
@@ -1488,11 +1507,18 @@ int main() {
             }
             if (detail && !games.empty()) {
                 const auto& game=games[selected];const auto& listing=game.listings[detailSource];
+                // iOS App Store style: blurred cover fills the whole screen behind
+                // translucent glass cards, then a dark veil keeps text legible.
+                auto bgIt=cache.find(wantedCover);
+                if(bgIt!=cache.end() && !bgIt->second.pixels.empty()) {
+                    ui.blurredCover(0,0,1280,720,bgIt->second);
+                    ui.blendRect(0,0,1280,720,ntream::theme::backdrop,170);
+                }
                 refreshShareLinks();
                 linkRowHits.clear();
                 const int top=110,bottom=650,x=274,w=970;
-                const auto panel=RGBA8_MAXALPHA(25,35,53);
-                const auto imagePanel=RGBA8_MAXALPHA(18,26,40);
+                const auto panel=0xd236241cu;      // #1C2436 @ 82%
+                const auto imagePanel=0xd7281a12u;  // #121A28 @ 84%
                 std::vector<std::vector<std::string>> linkLines;
                 for(const auto& link:detailData.links) linkLines.push_back(detailLines(link.url,76));
                 const auto intro=detailLines(!detailData.introduction.empty()?detailData.introduction:
@@ -1521,7 +1547,7 @@ int main() {
                         ui.coverImage(xx+(ww-it->second.width)/2,yy+(hh-it->second.height)/2,it->second);
                     else ui.text(xx+10,yy+hh/2-10,url.empty()?"暂无图片":it==cache.end()?"加载图片中…":it->second.error,17,muted,ww-20);
                 };
-                ui.rect(x,y,w,180,panel);
+                ui.roundRect(x,y,w,180,ntream::theme::radiusCard,panel);
                 drawImage(x+12,y+10,300,160,wantedCover);
                 ui.text(x+330,y+18,game.title,28,white,620);
                 ui.text(x+330,y+64,listing.sourceName+"  ·  "+std::to_string(detailSource+1)+"/"+std::to_string(game.listings.size()),20,accent,620);
@@ -1534,7 +1560,7 @@ int main() {
                 const auto n=detailData.screenshots.size();
                 if(n) {
                     ui.text(x+760,y+7,std::to_string(screenshotIndex+1)+" / "+std::to_string(n)+"  ‹  ›",20,accent,190);
-                    ui.rect(x,y+38,w,174,panel);
+                    ui.roundRect(x,y+38,w,174,ntream::theme::radiusCard,panel);
                     ui.text(x+8,y+100,"‹",27,accent,34);
                     ui.text(x+w-30,y+100,"›",27,accent,28);
                     for(std::size_t i=0;i<std::min<std::size_t>(3,n);++i) {
@@ -1543,7 +1569,7 @@ int main() {
                         drawImage(xx,y+47,284,156,detailData.screenshots[(screenshotIndex+i)%n]);
                     }
                 } else {
-                    ui.rect(x,y+38,w,174,panel);
+                    ui.roundRect(x,y+38,w,174,ntream::theme::radiusCard,panel);
                     ui.text(x+24,y+105,detailLoading?"正在获取游戏截图…":"来源未提供可识别的截图",21,muted,900);
                 }
                 y+=224;
@@ -1575,7 +1601,7 @@ int main() {
                         const int height=34+static_cast<int>(lines.size())*23;
                         const bool transferable=listing.sourceId=="gamer520" &&
                             !quarkShareLink(link.url).empty() && !parseQuarkShareUrl(link.url).pwdId.empty();
-                        ui.rect(x,y,w,height,panel);
+                        ui.roundRect(x,y,w,height,ntream::theme::radiusSmall,panel);
                         ui.text(x+14,y+4,link.label,20,white,650);
                         if(transferable) {
                             ui.rect(x+w-156,y+3,140,28,RGBA8_MAXALPHA(36,91,86));
@@ -1607,13 +1633,18 @@ int main() {
                 for (auto i = firstCard; i < std::min(firstCard + 6, games.size()); ++i) {
                     int x = 274 + int((i-firstCard)%3)*324;
                     int y = 242 + int((i-firstCard)/3)*202;
-                    ui.rect(x,y,312,196,i == selected && !sourceFocus ? RGBA8_MAXALPHA(36,91,86) : RGBA8_MAXALPHA(25,35,53));
+                    const bool focused = i == selected && !sourceFocus;
+                    ui.shadowRect(x,y,312,196,ntream::theme::radiusCard);
+                    ui.roundRect(x,y,312,196,ntream::theme::radiusCard,
+                        focused ? RGBA8_MAXALPHA(34,46,70) : ntream::theme::card);
+                    if (focused) ui.roundRect(x,y,312,196,ntream::theme::radiusCard,ntream::theme::accent,42);
                     const auto& url = bestCover(games[i]);
                     auto image = cache.find(url);
                     if (image != cache.end() && !image->second.pixels.empty())
                         ui.coverImage(x+16+(280-image->second.width)/2,y+4,image->second);
                     else ui.text(x+16,y+56,url.empty() ? "来源未提供封面" : image == cache.end() ? "加载封面中" : image->second.error,17,muted,280);
-                    ui.text(x+12,y+161,games[i].title,21,white,288);
+                    ui.rect(x, y+154, 312, 1, ntream::theme::separator);
+                    ui.text(x+12,y+161,games[i].title,21,focused?white:textPrimary,288);
                 }
                 if (games.empty() && !busy()) {
                     ui.text(300, 300, "暂无结果", 28, white, 900);
@@ -1622,7 +1653,7 @@ int main() {
                 }
             }
             ui.text(280, 650, preferenceSaveFailed ? "来源选择保存失败，请检查 SD 卡；本次选择仍有效" : message, 15, muted, 950);
-            ui.rect(274,668,970,44,RGBA8_MAXALPHA(20,28,44));
+            ui.roundRect(274,668,970,44,ntream::theme::radiusSmall,ntream::theme::sidebar,230);
             ui.rect(274,668,4,44,accent);
             ui.text(290,680,
                 detail ? (shareLinks.empty() ?

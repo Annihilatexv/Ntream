@@ -373,6 +373,10 @@ XCZ 与 XCI 使用相同的 HEAD 卡头、根 HFS0 与 secure HFS0 容器，区�
 转存先确认目标和所选条目，运行中锁定选择，结果保留在面板。仅在成功加入下载队列后进入下载管理。下载列表支持 ZL/ZR 与顶部上一页和下一页按钮，文件夹内显示组名和返回提示。真机待复测。
 
 
+## v0.0.81 iOS App Store 风格界面重构
+
+theme.hpp 统一配色/圆角/间距；ui.cpp 新增 blendRect/roundRect/shadowRect/blurredCover（CPU 两遍盒式模糊，缓存键 cover.url+尺寸，避免逐帧重算）。main.cpp 详情页在 ui.begin() 后、绘制内容前调用 ui.blurredCover(0,0,1280,720,bgIt->second) + ui.blendRect(...,170) 暗色遮罩，面板改为半透明 0xd236241c / 0xd7281a12 圆角卡片；首页卡片与左侧栏、download_ui.hpp、cloud_ui.hpp 全部套用圆角玻璃风格。所有触摸坐标、交互与功能保持不变。版本号 0.0.81。
+
 ## v0.0.80 分享默认不勾选与目录触屏滑动手势
 
 main.cpp previewOnly 完成分支由 selected.assign(n,true) 改为 false。新增 TouchGesture（threshold=26，按像素累积 accumY）处理分享面板与网盘目录触摸；shareDirOpen 行坐标对齐 draw() 的 222+i*47，松手 !dragged 才执行进入/勾选。CloudBrowser 新增 touchDrag(step)/touchTap(x,y,buttons)，DownloadCenter 转发 cloudTouchDrag，main.cpp 仅在非拖动时调用 downloads.input。版本号 0.0.80。 CI run 51615889526（提交 d11c5a3，首轮 a12570e 因局部类静态成员编译失败）build+host-tests 均 success，ZIP sha256 `f4d0458939ba2a512d5cd570ba778e1f9b36c3af0f311a870c0bd54c00d2b86b`，NRO sha256 `93e290dc6faaaa19b191a3508111aa3c3e063326501c70e2a4c538328b42dc29`（3999196 B）。已部署至 192.168.1.171（回读一致，备份 Ntream-before-v0.0.80.nro）。
