@@ -373,6 +373,10 @@ XCZ 与 XCI 使用相同的 HEAD 卡头、根 HFS0 与 secure HFS0 容器，区�
 转存先确认目标和所选条目，运行中锁定选择，结果保留在面板。仅在成功加入下载队列后进入下载管理。下载列表支持 ZL/ZR 与顶部上一页和下一页按钮，文件夹内显示组名和返回提示。真机待复测。
 
 
+## v0.0.87 开源图标、精简资源区、截图放大与紧凑卡片
+
+app/source/icons.hpp 由 MIT Phosphor Icons regular SVG 离线栅格化（24×24 4-bit alpha）；ui.cpp SearchUi::themedIcon(kind 0..12) 按主题色着色；替换 iosIcon/fileIcon/triangle* 调用。详情首卡动态高度 heroH，右侧紧凑资源面板最多 3 行 + 状态，删除下方游戏资源分区。新增 screenshotViewer 与 coverImageScaled() 全屏放大查看截图。首页 4×3 卡片（232×132，间距 10/8），firstCard=selected/12*12，键盘上下 4 格，更新触摸命中与封面预取窗口。版本号 0.0.87。
+
 ## v0.0.86 Apple HIG 图标规范与详情页顶部标题/资源区重构
 
 ui.cpp iosIcon 按 Apple HIG 重写（24×24 网格、2px stroke、弯月像素差集镂空、新增 kind 7/8）。main.cpp 详情顶部改 filename(game.title) + 来源/版本副标题；首卡右侧改为游戏资源快速面板（前 2 条链接卡片 + linkRowHits），下方资源区从 i=2 开始，linksHeight 同步调整。版本号 0.0.86。 CI run 51638704191（提交 1989794，首轮 495ed37 因 rect 多余参数编译失败）build+host-tests 均 success，ZIP sha256 `df4445e96279edff6b2ba6b0fe390697def25169eb9c08c6b48c5f9b1b9f2b7d`，NRO sha256 `3cd3ac973bca0340825668f095ad47cdd88813a7cecd42cdf72097d3617e1312`（4027868 B）。已部署至 192.168.1.171（回读一致，备份 Ntream-before-v0.0.86.nro）。

@@ -23,3 +23,6 @@ https://letsencrypt.org/certificates/（ISRG Root YR、ISRG Root YE 自签根）
 
 resources/public-image-roots.pem 为公开图片请求兜底使用的额外信任锚组合（均为自签根证书，内容未修改）：
 ISRG Root YR、ISRG Root YE、ISRG Root X1（https://letsencrypt.org/certificates/）以及 GlobalSign Root CA。仅用于封面、截图等公开图片请求。
+
+app/source/icons.hpp 中的图标掩码由 MIT 许可的 Phosphor Icons (regular) SVG
+离线栅格化生成（https://github.com/phosphor-icons/core），运行时按主题色着色。

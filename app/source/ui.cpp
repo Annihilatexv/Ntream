@@ -1,6 +1,7 @@
 #include "filename_layout.hpp"
 #include "ui.hpp"
 #include "theme.hpp"
+#include "icons.hpp"
 #include <algorithm>
 #include <cmath>
 
@@ -152,6 +153,18 @@ bool SearchUi::scrollingFilename(int x, int y, std::string_view value, int size,
     return overflow>0;
 }
 
+void SearchUi::coverImageScaled(int x, int y, int width, int height, const Cover& cover) {
+    if (!pixels || cover.width<=0 || cover.height<=0 ||
+        cover.pixels.size()!=static_cast<std::size_t>(cover.width)*cover.height) return;
+    for (int row = std::max(clipTop, y); row < std::min(clipBottom, y + height); ++row) {
+        const int sy = (row-y)*cover.height/height;
+        for (int col = std::max(0, x); col < std::min(1280, x + width); ++col) {
+            const int sx = (col-x)*cover.width/width;
+            pixels[row*stride+col] = cover.pixels[sy*cover.width+sx];
+        }
+    }
+}
+
 void SearchUi::fileIcon(int x, int y, int kind, bool focused) {
     if(kind==0){
         const auto gold=RGBA8_MAXALPHA(224,184,93);
@@ -204,6 +217,47 @@ void SearchUi::triangleRight(int x, int y, int size, std::uint32_t color) {
     for (int col = 0; col < size; ++col) {
         const int half = size * (size - 1 - col) / (2 * size) + 1;
         rect(x + col, y + size/2 - half, 1, half*2, color);
+    }
+}
+
+void SearchUi::themedIcon(int x, int y, int kind, std::uint32_t color) {
+    if(!pixels)return;
+    const char* data=nullptr;
+    switch(kind){
+        case 0: data=ntream::icons::gamecontroller; break;
+        case 1: data=ntream::icons::magnifyingglass; break;
+        case 2: data=ntream::icons::folder; break;
+        case 3: data=ntream::icons::downloadsimple; break;
+        case 4: data=ntream::icons::moon; break;
+        case 5: data=ntream::icons::sun; break;
+        case 6: data=ntream::icons::gear; break;
+        case 7: data=ntream::icons::check; break;
+        case 8: data=ntream::icons::x; break;
+        case 9: data=ntream::icons::caretdown; break;
+        case 10: data=ntream::icons::caretleft; break;
+        case 11: data=ntream::icons::caretright; break;
+        default: data=ntream::icons::star; break;
+    }
+    const int S=ntream::icons::Size;
+    auto alphaAt=[&](int px,int py)->unsigned int{
+        const int idx=py*S+px;
+        const char c=data[idx/2];
+        const int v=(c>='0'&&c<='9')?c-'0':(c>='a'&&c<='f')?c-'a'+10:0;
+        return static_cast<unsigned int>(((idx&1)?(v&15):(v>>4))*17);
+    };
+    for(int row=std::max(clipTop,y);row<std::min(clipBottom,y+S);++row){
+        const int sy=row-y;
+        auto* line=pixels+row*stride;
+        for(int col=std::max(0,x);col<std::min(1280,x+S);++col){
+            const unsigned int a=alphaAt(col-x,sy);
+            if(!a)continue;
+            const auto old=line[col];
+            const unsigned int inv=255-a;
+            std::uint32_t out=0xff000000u;
+            for(unsigned int sh:{0U,8U,16U})
+                out|=((((color>>sh)&255u)*a+((old>>sh)&255u)*inv)/255u)<<sh;
+            line[col]=out;
+        }
     }
 }
 

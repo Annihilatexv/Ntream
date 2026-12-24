@@ -27,7 +27,7 @@
 
 namespace {
 using namespace ntream;
-constexpr const char* Version = "0.0.86";
+constexpr const char* Version = "0.0.87";
 std::string readFile(const std::string& path, std::size_t limit) {
     std::ifstream file(path, std::ios::binary);
     if (!file) throw std::runtime_error("Cannot open configuration/resource file");
@@ -281,7 +281,7 @@ int main() {
     if (!ui.initialize()) {
         ui.close();
         consoleInit(nullptr);
-        std::printf("Ntream v0.0.86: graphics/shared font initialization failed. Press + to exit.\n");
+        std::printf("Ntream v0.0.87: graphics/shared font initialization failed. Press + to exit.\n");
         padConfigureInput(1, HidNpadStyleSet_NpadStandard);
         PadState fallbackPad;
         padInitializeDefault(&fallbackPad);
@@ -319,6 +319,7 @@ int main() {
     BrowsePreferences prefs;
     theme::setMode(settings::load().mode);
     bool filterOpen = false;
+    bool screenshotViewer = false;
     std::size_t filterGroup = 0, filterChoice = 0;
     try { prefs = parseBrowsePreferences(readFile(BrowseConfig, 4096)); }
     catch (const std::exception&) {
@@ -827,6 +828,15 @@ int main() {
             continue;
         }
         const bool themeIconTap = newTouch && touchX>=1180 && touchX<1238 && touchY>=24 && touchY<76;
+        if (screenshotViewer) {
+            const auto n=detailData.screenshots.size();
+            if(buttons & (HidNpadButton_A|HidNpadButton_B)) {screenshotViewer=false;dirty=true;}
+            else if((buttons & HidNpadButton_Left) && n) {moveShot(-1);dirty=true;}
+            else if((buttons & HidNpadButton_Right) && n) {moveShot(1);dirty=true;}
+            else if(newTouch && (touchX<300 || touchX>980)) {if(n)moveShot(touchX<300?-1:1);dirty=true;}
+            else if(newTouch) {screenshotViewer=false;dirty=true;}
+            buttons=0;
+        }
         if (themeIconTap) { toggleTheme(); dirty=true; }
         if (!themeIconTap && (shareMenuOpen || shareActionOpen || shareDirOpen)) {
             // Continuous drag tracking: only a tap (no drag) triggers actions.
@@ -995,8 +1005,8 @@ int main() {
                 }
             } else if (!detail && mode != BrowseMode::Search && x >= 274 && x < 1246 && y >= 200 && y < 240) {
                 openFilter(static_cast<std::size_t>((x-274)/486));
-            } else if (!detail && x >= 274 && x < 1246 && y >= 242 && y < 646) {
-                const auto index = selected/6*6 + (y-242)/202*3 + (x-274)/324;
+            } else if (!detail && x >= 274 && x < 1246 && y >= 242 && y < 656) {
+                const auto index = selected/12*12 + (y-242)/138*4 + (x-274)/242;
                 if (index < games.size()) { sourceFocus = false; selected = index; buttons |= HidNpadButton_A; }
             } else if (y >= 674 && x >= 274) {
                 if (detail) buttons |= HidNpadButton_B;
@@ -1128,6 +1138,10 @@ int main() {
                 if((buttons & HidNpadButton_R) && detailSource+1<count) {++detailSource;resetDetail();}
                 if(buttons & HidNpadButton_Y) {detailCache.erase(detailKey);resetDetail();}
                 if(buttons & HidNpadButton_A) {
+                    const bool galleryVisible=!detailData.screenshots.empty() &&
+                        galleryTop+174 > detailScroll+110 && galleryTop < detailScroll+650;
+                    if(galleryVisible){screenshotViewer=true;dirty=true;}
+                    else {
                     const auto url=siteAccountPage(games[selected].listings[detailSource]);
                     if(!url.empty()) {
                         loginOpen=true;loginFocus=0;loginCode.clear();loginQr={};
@@ -1142,6 +1156,7 @@ int main() {
                         }
                         if(!loginJob.active) accountMessage="登录页面暂不可读取";
                         dirty=true;
+                    }
                     }
                 }
                 const auto held=padGetButtons(&pad);
@@ -1230,8 +1245,8 @@ int main() {
             if (!detail && !games.empty()) {
                 if ((buttons & HidNpadButton_Right) && selected+1 < games.size()) ++selected;
                 if ((buttons & HidNpadButton_Left) && selected) --selected;
-                if ((buttons & HidNpadButton_Down) && selected+3 < games.size()) selected += 3;
-                if ((buttons & HidNpadButton_Up) && selected >= 3) selected -= 3;
+                if ((buttons & HidNpadButton_Down) && selected+4 < games.size()) selected += 4;
+                if ((buttons & HidNpadButton_Up) && selected >= 4) selected -= 4;
                 if (buttons) dirty = true;
             }
             if (detail && !games.empty()) {
@@ -1383,7 +1398,7 @@ int main() {
             if(cache.count(wantedCover) && !cache.at(wantedCover).error.empty() && !listing.cover.empty())
                 wantedCover=listing.cover;
         } else if(!detailKey.empty()) resetDetail();
-        const auto firstCard = selected / 6 * 6;
+        const auto firstCard = selected / 12 * 12;
         auto bestCover = [&](const GameResult& game) {
             std::string failed;
             for (const auto& listing : game.listings) {
@@ -1410,12 +1425,12 @@ int main() {
         else if (!games.empty()) {
             // Selected card first; all visible cards ahead of next-screen prefetch.
             want(bestCover(games[selected]));
-            for (auto i = firstCard; i < std::min(firstCard + 6, games.size()); ++i)
+            for (auto i = firstCard; i < std::min(firstCard + 12, games.size()); ++i)
                 want(bestCover(games[i]));
             const bool visibleReady = std::all_of(wanted.begin(), wanted.end(),
                 [&](const auto& url) { return cache.count(url) != 0; });
             if (visibleReady)
-                for (auto i = firstCard + 6; i < std::min(firstCard + 12, games.size()); ++i)
+                for (auto i = firstCard + 12; i < std::min(firstCard + 24, games.size()); ++i)
                     want(bestCover(games[i]));
         }
         for (auto& job : coverJobs) {
@@ -1479,7 +1494,7 @@ int main() {
                     ui.roundRect(14, y, 218, 52, 12, ntream::theme::accent, 48);
                     ui.rect(14, y+12, 4, 28, ntream::theme::accent);
                 }
-                ui.iosIcon(30, y+14, 24, iconKinds[i], active == i ? ntream::theme::accent : textSecondary);
+                ui.themedIcon(30, y+14, iconKinds[i], active == i ? ntream::theme::accent : textSecondary);
                 ui.text(64, y+13, labels[i], 23, active == i ? white : textSecondary, 160);
             }
             ui.text(28, 410, "右摇杆  网盘/任务", 16, mint, 210);
@@ -1506,7 +1521,7 @@ int main() {
             }
             // Top-right theme toggle (iOS SF Symbols style moon / sun)
             ui.roundRect(1178,26,62,46,ntream::theme::radiusSmall,ntream::theme::card,230);
-            ui.iosIcon(1197,37,24,ntream::theme::current()==ntream::theme::Mode::Dark?4:5,ntream::theme::gold);
+            ui.themedIcon(1197, 37, ntream::theme::current()==ntream::theme::Mode::Dark?4:5, ntream::theme::gold);
             if (!detail && mode != BrowseMode::Search) {
                 const auto current = sourceIndex();
                 for (std::size_t i = 0; i < sources.size(); ++i) {
@@ -1524,7 +1539,7 @@ int main() {
                     ui.roundRect(x, 200, 478, 38, ntream::theme::radiusSmall, ntream::theme::cardElevated, 230);
                     ui.text(x+14, 206, filters[i].label + "  " +
                         filters[i].options[siteFilterIndex(filters[i],prefs)].label, 20, mint, 420);
-                    ui.triangleDown(x+442, 214, 12, accent);
+                    ui.themedIcon(x+438, 208, 9, accent);
                 }
                 if (filters.empty()) ui.text(280,210,nativeBrowse()?"Switch 游戏历史目录 / 按更新时间":"自定义来源 / 原始订阅",19,muted,950);
             } else if (!detail) {
@@ -1546,152 +1561,119 @@ int main() {
                 const int top=110,bottom=650,x=274,w=1000;
                 const auto panel=ntream::theme::panelAlpha;
                 const auto imagePanel=ntream::theme::imageAlpha;
-                std::vector<std::vector<std::string>> linkLines;
-                for(const auto& link:detailData.links) linkLines.push_back(detailLines(link.url,76));
                 const auto intro=detailLines(!detailData.introduction.empty()?detailData.introduction:
                     !listing.summary.empty()?listing.summary:
                     detailLoading?"正在读取游戏介绍…":"来源未提供可识别的游戏介绍",78);
                 const bool accountAvailable=!siteAccountPage(listing).empty();
                 accountButtonTop=-1000;
-                const bool resourceNote=!accountAvailable && !detailData.links.empty() &&
-                    (resourceLoading || !detailData.resourceStatus.empty());
+                // Compact resource panel on the right of the cover: all resources
+                // live here; no separate redundant "游戏资源" section below.
+                const int maxQuick=3;
+                int quickRows=static_cast<int>(std::min<std::size_t>(detailData.links.size(),maxQuick));
                 const bool diagnostic=!accountAvailable && listing.sourceId=="gamer520" && !detailLoading && detailData.links.empty();
                 const auto diagnosticLines=diagnostic?detailLines(detailData.resourceDiagnostics.empty()?
                     (detailData.error.empty()?"详情未返回资源诊断":detailData.error):detailData.resourceDiagnostics,88):std::vector<std::string>{};
-                int linksHeight=accountAvailable?142:(detailData.links.size()>2?54:0);
-                if(resourceNote) linksHeight+=30;
-                if(diagnostic) linksHeight+=12+static_cast<int>(diagnosticLines.size())*24;
-                for(std::size_t i=2;i<detailData.links.size();++i) linksHeight+=42+static_cast<int>(linkLines[i].size())*23;
-                const int total=190+224+linksHeight+72+static_cast<int>(intro.size())*29;
+                if(diagnostic)quickRows=std::max(1,std::min(3,static_cast<int>(diagnosticLines.size())));
+                const int heroH=std::max(180,62+quickRows*38+(accountAvailable?46:0));
+                const int galleryH=174,introH=static_cast<int>(intro.size())*29+20;
+                const int total=heroH+14+galleryH+16+introH+20;
                 detailMaxScroll=std::max(0,total-(bottom-top));
                 detailScroll=std::clamp(detailScroll,0,detailMaxScroll);
                 int y=top-detailScroll;
                 ui.clipVertical(top,bottom);
                 auto drawImage=[&](int xx,int yy,int ww,int hh,const std::string& url) {
-                    ui.rect(xx,yy,ww,hh,imagePanel);
+                    ui.roundRect(xx,yy,ww,hh,ntream::theme::radiusSmall,imagePanel);
                     const auto it=cache.find(url);
                     if(it!=cache.end() && !it->second.pixels.empty())
                         ui.coverImage(xx+(ww-it->second.width)/2,yy+(hh-it->second.height)/2,it->second);
                     else ui.text(xx+10,yy+hh/2-10,url.empty()?"暂无图片":it==cache.end()?"加载图片中…":it->second.error,17,muted,ww-20);
                 };
-                // Cover on left; "游戏资源" quick panel on right (transferable links).
-                ui.roundRect(x,y,w,180,ntream::theme::radiusCard,panel);
+                ui.roundRect(x,y,w,heroH,ntream::theme::radiusCard,panel);
                 drawImage(x+12,y+10,300,160,wantedCover);
-                ui.text(x+330,y+10,"游戏资源",21,white,300);
+                const int rx=x+330, rw=w-344;
+                ui.text(rx,y+10,"游戏资源",20,white,240);
                 const auto quickStatus=detailLoading?"正在获取完整详情…":
                     detailData.error.empty()?(detailData.links.empty()?
                         (resourceLoading?"正在识别资源二维码…":(detailData.resourceStatus.empty()?"暂无可用资源":detailData.resourceStatus)):
                         "已识别 "+std::to_string(detailData.links.size())+" 条资源"):detailData.error;
-                ui.filename(x+330,y+38,quickStatus,16,muted,640);
-                for(std::size_t i=0;i<detailData.links.size() && i<2;++i) {
-                    const auto& link=detailData.links[i];
-                    const bool transferable=listing.sourceId=="gamer520" &&
-                        !quarkShareLink(link.url).empty() && !parseQuarkShareUrl(link.url).pwdId.empty();
-                    const int ry=y+64+static_cast<int>(i)*52;
-                    ui.roundRect(x+330,ry,650,46,ntream::theme::radiusSmall,ntream::theme::cardElevated);
-                    ui.filename(x+342,ry+12,link.label,17,white,430);
-                    if(transferable){
-                        ui.roundRect(x+796,ry+8,174,30,ntream::theme::radiusSmall,ntream::theme::accent,42);
-                        ui.text(x+810,ry+13,"转存到网盘",16,mint,148);
-                        const auto found=std::find(shareLinks.begin(),shareLinks.end(),link.url);
-                        if(found!=shareLinks.end())
-                            linkRowHits.push_back({ry,ry+50,static_cast<std::size_t>(found-shareLinks.begin())});
-                    }else ui.text(x+810,ry+13,"查看详情",16,muted,148);
-                }
-                y+=190;
-                galleryTop=y+38;
-                ui.text(x+12,y+4,"游戏截图",24,white,500);
-                const auto n=detailData.screenshots.size();
-                if(n) {
-                    ui.text(x+760,y+7,std::to_string(screenshotIndex+1)+" / "+std::to_string(n)+"  ‹  ›",20,accent,190);
-                    ui.roundRect(x,y+38,w,174,ntream::theme::radiusCard,panel);
-                    ui.text(x+8,y+100,"‹",27,accent,34);
-                    ui.text(x+w-30,y+100,"›",27,accent,28);
-                    for(std::size_t i=0;i<std::min<std::size_t>(3,n);++i) {
-                        const int xx=x+40+static_cast<int>(i)*298;
-                        if(i==0) ui.rect(xx-2,y+45,288,160,accent);
-                        drawImage(xx,y+47,284,156,detailData.screenshots[(screenshotIndex+i)%n]);
-                    }
-                } else {
-                    ui.roundRect(x,y+38,w,174,ntream::theme::radiusCard,panel);
-                    ui.text(x+24,y+105,detailLoading?"正在获取游戏截图…":"来源未提供可识别的截图",21,muted,900);
-                }
-                y+=224;
-                const bool hasMoreLinks=detailData.links.size()>2;
-                if(diagnostic || accountAvailable || hasMoreLinks || detailData.links.empty()) {
-                    ui.text(x+12,y+3,"游戏资源",24,white,700);
-                    y+=40;
-                }
-                if(diagnostic) {
-                    for(const auto& line:diagnosticLines) {ui.text(x+14,y,line,17,muted,920);y+=24;}
-                    y+=12;
-                }
-                if(accountAvailable) {
-                    ui.rect(x,y,w,92,panel);
-                    accountButtonTop=y+4;
-                    ui.roundRect(x+14,y+4,w-28,44,ntream::theme::radiusSmall,ntream::theme::focus);
-                    ui.text(x+28,y+12,"A  微信验证码登录",22,accent,900);
-                    ui.text(x+14,y+56,"原生登录面板；认证接口尚待核实",17,muted,920);
-                    y+=102;
-                } else if(detailData.links.empty()) {
-                    ui.roundRect(x,y,w,42,ntream::theme::radiusSmall,panel);
-                    ui.text(x+14,y+6,detailLoading?"正在获取公开资源…":resourceLoading?"正在本地识别二维码…":
-                        !detailData.resourceStatus.empty()?detailData.resourceStatus:!detailData.error.empty()?detailData.error:"本次响应没有资源候选，Y 重试",19,muted,920);
-                    y+=52;
-                } else {
-                    if(resourceNote) {
-                        ui.text(x+14,y+2,resourceLoading?"正在识别其他二维码…":detailData.resourceStatus,17,muted,920);
-                        y+=30;
-                    }
-                    for(std::size_t i=2;i<detailData.links.size();++i) {
-                        const auto& link=detailData.links[i];const auto& lines=linkLines[i];
-                        const int height=34+static_cast<int>(lines.size())*23;
+                ui.filename(rx+110,y+12,quickStatus,15,muted,rw-116);
+                int ry=y+40;
+                if(diagnostic){
+                    for(std::size_t i=0;i<diagnosticLines.size() && i<3;++i){ui.text(rx,ry,diagnosticLines[i],15,muted,rw);ry+=24;}
+                }else if(detailData.links.empty()){
+                    ui.text(rx,ry,detailLoading?"正在获取公开资源…":resourceLoading?"正在本地识别二维码…":"本次响应没有资源候选，Y 重试",16,muted,rw);
+                    ry+=30;
+                }else{
+                    for(std::size_t i=0;i<detailData.links.size() && i<maxQuick;++i) {
+                        const auto& link=detailData.links[i];
                         const bool transferable=listing.sourceId=="gamer520" &&
                             !quarkShareLink(link.url).empty() && !parseQuarkShareUrl(link.url).pwdId.empty();
-                        ui.roundRect(x,y,w,height,ntream::theme::radiusSmall,panel);
-                        ui.text(x+14,y+4,link.label,20,white,650);
-                        if(transferable) {
-                            ui.rect(x+w-156,y+3,140,28,RGBA8_MAXALPHA(36,91,86));
-                            ui.text(x+w-144,y+6,"转存到网盘",16,accent,120);
-                        }
-                        for(std::size_t j=0;j<lines.size();++j)
-                            ui.text(x+14,y+30+static_cast<int>(j)*23,lines[j],17,white,920);
-                        if(transferable) {
+                        ui.roundRect(rx,ry,rw,32,ntream::theme::radiusSmall,ntream::theme::cardElevated);
+                        ui.filename(rx+10,ry+7,link.label,16,white,rw-190);
+                        if(transferable){
+                            ui.roundRect(rx+rw-168,ry+3,160,26,ntream::theme::radiusSmall,ntream::theme::accent,42);
+                            ui.text(rx+rw-154,ry+6,"转存到网盘",15,mint,136);
                             const auto found=std::find(shareLinks.begin(),shareLinks.end(),link.url);
                             if(found!=shareLinks.end())
-                                linkRowHits.push_back({y,y+height+8,static_cast<std::size_t>(found-shareLinks.begin())});
-                        }
-                        y+=height+8;
+                                linkRowHits.push_back({ry,ry+36,static_cast<std::size_t>(found-shareLinks.begin())});
+                        }else ui.text(rx+rw-120,ry+6,"查看详情",15,muted,110);
+                        ry+=36;
                     }
+                    if(detailData.links.size()>maxQuick)
+                        ui.text(rx,ry,std::to_string(detailData.links.size()-maxQuick)+" 条更多资源请在此滚动查看",14,muted,rw);
                 }
-                y+=12;
-                ui.text(x+12,y+2,"游戏介绍",24,white,600);
-                y+=42;
-                ui.rect(x,y,w,static_cast<int>(intro.size())*29+20,panel);
+                if(accountAvailable){
+                    const int ay=y+heroH-42;
+                    accountButtonTop=ay;
+                    ui.roundRect(rx,ay,rw,36,ntream::theme::radiusSmall,ntream::theme::focus);
+                    ui.text(rx+12,ay+7,"A  微信验证码登录",18,accent,rw-24);
+                }
+                y+=heroH+14;
+                galleryTop=y+30;
+                ui.text(x+12,y+4,"游戏截图",22,white,500);
+                const auto n=detailData.screenshots.size();
+                if(n){
+                    ui.text(x+760,y+7,std::to_string(screenshotIndex+1)+" / "+std::to_string(n)+"  A 放大",17,accent,220);
+                    ui.roundRect(x,y+30,w,174,ntream::theme::radiusCard,panel);
+                    ui.themedIcon(x+8,y+96,10,accent);
+                    ui.themedIcon(x+w-24,y+96,10,accent);
+                    for(std::size_t i=0;i<std::min<std::size_t>(3,n);++i){
+                        const int xx=x+40+static_cast<int>(i)*298;
+                        if(i==0) ui.rect(xx-2,y+37,288,160,accent);
+                        drawImage(xx,y+39,284,156,detailData.screenshots[(screenshotIndex+i)%n]);
+                    }
+                }else{
+                    ui.roundRect(x,y+30,w,174,ntream::theme::radiusCard,panel);
+                    ui.text(x+24,y+97,detailLoading?"正在获取游戏截图…":"来源未提供可识别的截图",21,muted,900);
+                }
+                y+=galleryH+16;
+                ui.text(x+12,y+2,"游戏介绍",22,white,600);
+                y+=36;
+                ui.roundRect(x,y,w,introH,ntream::theme::radiusCard,panel);
                 for(std::size_t i=0;i<intro.size();++i)
                     ui.text(x+14,y+8+static_cast<int>(i)*29,intro[i],20,white,930);
                 ui.resetClip();
-                if(detailMaxScroll>0) {
+                if(detailMaxScroll>0){
                     const int track=bottom-top, thumb=std::max(25,track*track/(track+detailMaxScroll));
                     ui.rect(1254,top,4,track,imagePanel);
                     ui.rect(1254,top+(track-thumb)*detailScroll/detailMaxScroll,4,thumb,accent);
                 }
             } else {
-                for (auto i = firstCard; i < std::min(firstCard + 6, games.size()); ++i) {
-                    int x = 274 + int((i-firstCard)%3)*324;
-                    int y = 242 + int((i-firstCard)/3)*202;
+            for (auto i = firstCard; i < std::min(firstCard + 12, games.size()); ++i) {
+                    int x = 274 + int((i-firstCard)%4)*242;
+                    int y = 242 + int((i-firstCard)/4)*138;
                     const bool focused = i == selected && !sourceFocus;
-                    ui.shadowRect(x,y,312,196,ntream::theme::radiusCard);
-                    ui.roundRect(x,y,312,196,ntream::theme::radiusCard,
-                        focused ? RGBA8_MAXALPHA(34,46,70) : ntream::theme::card);
-                    if (focused) ui.roundRect(x,y,312,196,ntream::theme::radiusCard,ntream::theme::accent,42);
+                    ui.shadowRect(x,y,232,132,ntream::theme::radiusCard);
+                    ui.roundRect(x,y,232,132,ntream::theme::radiusCard,
+                        focused ? ntream::theme::cardFocused : ntream::theme::card);
+                    if (focused) ui.roundRect(x,y,232,132,ntream::theme::radiusCard,ntream::theme::accent,42);
                     const auto& url = bestCover(games[i]);
                     auto image = cache.find(url);
                     if (image != cache.end() && !image->second.pixels.empty())
-                        ui.coverImage(x+16+(280-image->second.width)/2,y+4,image->second);
-                    else ui.text(x+16,y+56,url.empty() ? "来源未提供封面" : image == cache.end() ? "加载封面中" : image->second.error,17,muted,280);
-                    ui.rect(x, y+154, 312, 1, ntream::theme::separator);
-                    ui.text(x+12,y+161,games[i].title,21,focused?white:textPrimary,288);
+                        ui.coverImageScaled(x+4,y+4,224,98,image->second);
+                    else ui.text(x+10,y+40,url.empty() ? "来源未提供封面" : image == cache.end() ? "加载封面中" : image->second.error,15,muted,212);
+                    ui.rect(x, y+102, 232, 1, ntream::theme::separator);
+                    ui.text(x+8,y+106,games[i].title,17,focused?white:textPrimary,216);
                 }
                 if (games.empty() && !busy()) {
                     ui.text(300, 300, "暂无结果", 28, white, 900);
@@ -1699,7 +1681,11 @@ int main() {
                         loaded.front().error : page>1 ? "本页暂无结果，按 L 返回上一页" : "请检查来源状态或修改筛选", 21, muted, 900);
                 }
             }
-            ui.text(280, 650, preferenceSaveFailed ? "来源选择保存失败，请检查 SD 卡；本次选择仍有效" : message, 15, muted, 950);
+                if (!detail && !games.empty()) {
+                    const auto group=selected/12;
+                    const auto groups=(games.size()+11)/12;
+                    ui.text(280, 650, "本页共 "+std::to_string(games.size())+" 项 · 第 "+std::to_string(group+1)+"/"+std::to_string(groups)+" 组  (↑↓ 移动 4 格 / 翻组)", 15, muted, 950);
+                } else ui.text(280, 650, preferenceSaveFailed ? "来源选择保存失败，请检查 SD 卡；本次选择仍有效" : message, 15, muted, 950);
             if(detail) ui.blendRect(ntream::theme::sidebarWidth,668,1280-ntream::theme::sidebarWidth,44,ntream::theme::panelAlpha,215);
             else ui.roundRect(274,668,970,44,ntream::theme::radiusSmall,ntream::theme::sidebar,230);
             ui.rect(274,668,4,44,accent);
@@ -1735,12 +1721,12 @@ int main() {
                         ui.text(x+10,y+6,filter.options[i].label,20,chosen?accent:white,filterCellW-28);
                     }
                     if (base>0) {
-                        ui.triangleLeft(filterX+20,footer+11,12,accent);
+                        ui.themedIcon(filterX+20,footer+6,10,accent);
                         ui.text(filterX+38,footer+6,"上一组",18,accent,120);
                     }
                     if (base+filterPageSize<count) {
                         ui.text(filterX+filterW-145,footer+6,"下一组",18,accent,105);
-                        ui.triangleRight(filterX+filterW-32,footer+11,12,accent);
+                        ui.themedIcon(filterX+filterW-32,footer+6,10,accent);
                     }
                     ui.text(filterX+190,footer+6,"A 确定  L/R 筛选组  B 关闭",18,muted,440);
                 }
@@ -1918,6 +1904,23 @@ int main() {
                 }
             }
             ui.end();
+            if(screenshotViewer && !games.empty()) {
+                const auto& shot=detailData.screenshots.empty()?std::string{}:
+                    detailData.screenshots[screenshotIndex%detailData.screenshots.size()];
+                ui.beginOverlay();
+                ui.blendRect(0,0,1280,720,RGBA8_MAXALPHA(8,10,16),240);
+                auto it=cache.find(shot);
+                if(it!=cache.end() && !it->second.pixels.empty()){
+                    const auto& c=it->second;
+                    const int scale=std::max(1,std::min((1240)/c.width,(640)/c.height));
+                    const int dw=c.width*scale, dh=c.height*scale;
+                    ui.coverImageScaled((1280-dw)/2,(720-dh)/2,dw,dh,c);
+                }else ui.text(400,330,"加载图片中…",22,white,480);
+                ui.text(40,40,detailData.screenshots.empty()?"":
+                    std::to_string(screenshotIndex+1)+" / "+std::to_string(detailData.screenshots.size()),22,white,300);
+                ui.text(40,660,"←/→ 切换   A / B 返回",18,muted,600);
+                ui.end();
+            }
             dirty = false;
         }
         svcSleepThread(16000000);

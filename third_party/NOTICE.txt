@@ -40,3 +40,8 @@ Bundled TLS trust anchors (ISRG Root YR, ISRG Root YE) are the official
 self-signed certificates published at https://letsencrypt.org/certificates/,
 Copyright (c) Internet Security Research Group. They are included unmodified
 and are only used for the two public hosts named in the source tree.
+
+Phosphor Icons (https://github.com/phosphor-icons/core), MIT License,
+Copyright (c) Phosphor Icons contributors. Selected regular-weight SVG icons
+were converted offline to 24x24 alpha masks in app/source/icons.hpp and are
+tinted at runtime by the native UI; no third-party runtime code is included.

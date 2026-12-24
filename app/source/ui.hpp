@@ -14,6 +14,7 @@ public:
     ~SearchUi();
     void close();
     void coverImage(int x, int y, const Cover& cover);
+    void coverImageScaled(int x, int y, int width, int height, const Cover& cover);
     void begin();
     void beginOverlay();
     void clipVertical(int top, int bottom);
@@ -40,6 +41,7 @@ public:
     // SF Symbols inspired vector icons drawn from primitives (no emoji/font glyphs).
     // kind: 0 games, 1 search, 2 folder, 3 downloads, 4 moon, 5 sun, 6 settings.
     void iosIcon(int x, int y, int size, int kind, std::uint32_t color);
+    void themedIcon(int x, int y, int kind, std::uint32_t color);
 private:
     int layoutText(int x, int y, std::string_view value, int size, std::uint32_t color,
                    int width, bool alignRight, bool measure, int scroll);

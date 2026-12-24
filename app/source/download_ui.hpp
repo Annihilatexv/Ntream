@@ -1044,7 +1044,7 @@ public:
         ui.roundRect(30,32,42,42,9,RGBA8_MAXALPHA(255,255,255),235);
         ui.text(36,40,"N",30,ntream::theme::accent,32);
         ui.text(90,30,"Ntream",30,white,145);
-        ui.text(90,68,"v0.0.86 · Switch",15,textTertiary,145);
+        ui.text(90,68,"v0.0.87 · Switch",15,textTertiary,145);
         const char* labels[]={"游戏源","聚合搜索","我的网盘","下载管理"};
         const int iconKinds[]={0,1,2,3};
         for (int i=0;i<4;++i) {
@@ -1053,14 +1053,14 @@ public:
                 ui.roundRect(14,140+i*66,218,52,12,ntream::theme::accent,48);
                 ui.rect(14,152+i*66,4,28,ntream::theme::accent);
             }
-            ui.iosIcon(30,154+i*66,24,iconKinds[i],active?accent:muted);
+            ui.themedIcon(30, 154+i*66, iconKinds[i], active?accent:muted);
             ui.text(64,150+i*66,labels[i],23,active?accent:muted,160);
         }
         ui.roundRect(14,596,218,40,10,ntream::theme::card,190);
         ui.text(28,605,"+ 退出",18,textTertiary,190);
         // Top-right theme icon (iOS SF Symbols style)
         ui.roundRect(1178,26,62,46,ntream::theme::radiusSmall,ntream::theme::card,230);
-        ui.iosIcon(1197,37,24,ntream::theme::current()==ntream::theme::Mode::Dark?4:5,ntream::theme::gold);
+        ui.themedIcon(1197, 37, ntream::theme::current()==ntream::theme::Mode::Dark?4:5, ntream::theme::gold);
         if(cloudPage){
             cloud.draw(ui);
             if(installing && !cloud.modalOpen()) drawInstallStrip(ui);
@@ -1121,7 +1121,7 @@ public:
                 const int pct=groupTotal?static_cast<int>(std::min<std::uint64_t>(100,groupReceived*100/groupTotal)):
                     (done==count?100:0);
                 ui.checkBox(286,y+16,18,markedTasks.count(rows[i])!=0,accent);
-                ui.iosIcon(314,y+13,24,0,ntream::theme::mint);
+                ui.themedIcon(314, y+13, 0, ntream::theme::mint);
                 ui.filename(348,y+3,key,20,white,610);
                 ui.triangleRight(966,y+7,10,accent);
                 ui.text(984,y+7,std::to_string(done)+"/"+std::to_string(count)+"  "+std::to_string(pct)+"%",16,accent,240,true);
@@ -1134,7 +1134,7 @@ public:
             ui.checkBox(286,y+16,18,markedTasks.count(rows[i])!=0,accent);
             const auto fmt=ntream::gamePackageFormat(t.name);
             const int iconKind=fmt!=ntream::GamePackageFormat::Unsupported?1:ntream::isNroName(t.name)?2:3;
-            ui.fileIcon(314,y+13,iconKind,i==current);
+            ui.themedIcon(310,y+13,iconKind==3?8:iconKind==2?6:iconKind==1?1:2,ntream::theme::textSecondary);
             ui.filename(348,y+(completed?12:3),t.name,20,markedTasks.count(rows[i])?accent:white,612);
             if (completed) {
                 std::tm finished{};
