@@ -1044,7 +1044,7 @@ public:
         ui.roundRect(30,32,42,42,9,RGBA8_MAXALPHA(255,255,255),235);
         ui.text(36,40,"N",30,ntream::theme::accent,32);
         ui.text(90,30,"Ntream",30,white,145);
-        ui.text(90,68,"v0.0.89 · Switch",15,textTertiary,145);
+        ui.text(90,68,"v0.0.90 · Switch",15,textTertiary,145);
         const char* labels[]={"游戏源","聚合搜索","我的网盘","下载管理"};
         const int iconKinds[]={0,1,2,3};
         for (int i=0;i<4;++i) {
@@ -1111,9 +1111,13 @@ public:
             if(isGroup) {
                 unsigned count=0, done=0;
                 std::uint64_t groupReceived=0,groupTotal=0,groupRate=0;
+                std::time_t latestComplete=0;
                 for(const auto& member:tasks) if(gameOf(*member)==key) {
                     ++count;
-                    if(member->state==State::Complete)++done;
+                    if(member->state==State::Complete){
+                        ++done;
+                        latestComplete=std::max(latestComplete,member->completedAt);
+                    }
                     groupReceived+=member->progress.received.load();
                     groupTotal+=member->progress.total.load();
                     groupRate+=member->currentRate;
@@ -1122,11 +1126,19 @@ public:
                     (done==count?100:0);
                 ui.checkBox(286,y+16,18,markedTasks.count(rows[i])!=0,accent);
                 ui.themedIcon(312, y+13, 2, ntream::theme::gold);
-                ui.filename(348,y+3,key,20,white,610);
-                ui.themedIcon(964,y+8,11,accent);
+                ui.filename(348,y+3,key,20,white,460);
+                ui.themedIcon(964,y+6,11,accent);
                 ui.text(984,y+7,std::to_string(done)+"/"+std::to_string(count)+"  "+std::to_string(pct)+"%",16,accent,240,true);
-                ui.rect(286,y+44,946,4,RGBA8_MAXALPHA(64,76,95));
-                if(pct)ui.rect(286,y+44,946*pct/100,4,accent);
+                // Second line: aggregated speed (running) or completion date (all done).
+                if(groupRate) ui.text(348,y+27,ntream::formatDownloadBytes(groupRate)+"/s",15,ntream::theme::mint,360);
+                else if(done==count && latestComplete>0){
+                    std::tm finished{};
+                    const auto date=hasToday && localtime_r(&latestComplete,&finished)
+                        ? ntream::formatDownloadDate(finished,today) : std::string{};
+                    if(!date.empty()) ui.text(348,y+27,"完成于 "+date,15,muted,360);
+                } else ui.text(348,y+27,"A 展开查看",15,muted,360);
+                ui.roundRect(286,y+44,946,4,2,RGBA8_MAXALPHA(64,76,95));
+                if(pct)ui.roundRect(286,y+44,946*pct/100,4,2,accent);
                 continue;
             }
             const auto received=t.progress.received.load(), total=t.progress.total.load();

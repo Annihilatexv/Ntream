@@ -27,7 +27,7 @@
 
 namespace {
 using namespace ntream;
-constexpr const char* Version = "0.0.89";
+constexpr const char* Version = "0.0.90";
 std::string readFile(const std::string& path, std::size_t limit) {
     std::ifstream file(path, std::ios::binary);
     if (!file) throw std::runtime_error("Cannot open configuration/resource file");
@@ -281,7 +281,7 @@ int main() {
     if (!ui.initialize()) {
         ui.close();
         consoleInit(nullptr);
-        std::printf("Ntream v0.0.89: graphics/shared font initialization failed. Press + to exit.\n");
+        std::printf("Ntream v0.0.90: graphics/shared font initialization failed. Press + to exit.\n");
         padConfigureInput(1, HidNpadStyleSet_NpadStandard);
         PadState fallbackPad;
         padInitializeDefault(&fallbackPad);
@@ -1294,7 +1294,12 @@ int main() {
                 shareJob.status.clear();
             } else if(!shareJob.downloadFiles.empty()) {
                 std::string queueMessage;
-                if(downloads.enqueueCloud(shareJob.downloadFiles,shareJob.accountEpoch,queueMessage,false)) {
+                const bool wantInstall = shareJob.mode==ShareSaveMode::SaveAndDownload &&
+                    std::all_of(shareJob.downloadFiles.begin(),shareJob.downloadFiles.end(),
+                        [](const ntream::CloudEntry& e){
+                            return ntream::isNroName(e.name) || ntream::isGamePackageName(e.name);
+                        });
+                if(downloads.enqueueCloud(shareJob.downloadFiles,shareJob.accountEpoch,queueMessage,wantInstall)) {
                     downloads.show(true);
                     message=queueMessage;
                     shareMenuOpen=false;shareActionOpen=false;
@@ -1607,13 +1612,13 @@ int main() {
                 };
                 ui.roundRect(x,y,w,heroH,ntream::theme::radiusCard,panel);
                 drawImage(x+12,y+10,300,160,wantedCover);
-                const int rx=x+330, rw=w-344;
+                const int rx=x+326, rw=w-338;
                 ui.text(rx,y+10,"游戏资源",20,white,240);
                 const auto quickStatus=detailLoading?"正在获取完整详情…":
                     detailData.error.empty()?(detailData.links.empty()?
                         (resourceLoading?"正在识别资源二维码…":(detailData.resourceStatus.empty()?"暂无可用资源":detailData.resourceStatus)):
                         "已识别 "+std::to_string(detailData.links.size())+" 条资源"):detailData.error;
-                ui.filename(rx+110,y+12,quickStatus,15,muted,rw-116);
+                ui.filename(rx+110,y+12,quickStatus,15,muted,rw-110);
                 int ry=y+40;
                 if(diagnostic){
                     for(std::size_t i=0;i<diagnosticLines.size() && i<3;++i){ui.text(rx,ry,diagnosticLines[i],15,muted,rw);ry+=24;}
@@ -1626,16 +1631,16 @@ int main() {
                         const bool transferable=listing.sourceId=="gamer520" &&
                             !quarkShareLink(link.url).empty() && !parseQuarkShareUrl(link.url).pwdId.empty();
                         ui.roundRect(rx,ry,rw,56,ntream::theme::radiusSmall,ntream::theme::cardElevated);
-                        ui.text(rx+12,ry+8,link.label,17,white,rw-130);
+                        ui.text(rx+12,ry+8,link.label,17,white,rw-116);
                         // Show the actual share link (host + path), never credentials.
-                        ui.filename(rx+12,ry+32,link.url,14,muted,rw-24);
+                        ui.filename(rx+12,ry+32,link.url,14,muted,rw-116);
                         if(transferable){
-                            ui.roundRect(rx+rw-104,ry+13,92,30,ntream::theme::radiusSmall,ntream::theme::accent,42);
-                            ui.text(rx+rw-104,ry+18,"转存",16,mint,92,true);
+                            ui.roundRect(rx+rw-92,ry+13,80,30,ntream::theme::radiusSmall,ntream::theme::accent,42);
+                            ui.text(rx+rw-92,ry+18,"转存",16,mint,80,true);
                             const auto found=std::find(shareLinks.begin(),shareLinks.end(),link.url);
                             if(found!=shareLinks.end())
                                 linkRowHits.push_back({ry,ry+60,static_cast<std::size_t>(found-shareLinks.begin())});
-                        }else ui.text(rx+rw-104,ry+18,"详情",16,muted,92,true);
+                        }else ui.text(rx+rw-92,ry+18,"详情",16,muted,80,true);
                         ry+=62;
                     }
                     if(detailData.links.size()>maxQuick)
@@ -1652,7 +1657,7 @@ int main() {
                 ui.text(x+12,y+4,"游戏截图",22,white,500);
                 const auto n=detailData.screenshots.size();
                 if(n){
-                    ui.text(x+700,y+7,std::to_string(screenshotIndex+1)+" / "+std::to_string(n),17,accent,180,true);
+                    ui.text(x+w-20,y+7,std::to_string(screenshotIndex+1)+" / "+std::to_string(n),17,accent,180,true);
                     ui.roundRect(x,y+30,w,174,ntream::theme::radiusCard,panel);
                     ui.themedIcon(x+8,y+96,10,accent);
                     ui.themedIcon(x+w-32,y+96,11,accent);
@@ -1723,13 +1728,13 @@ int main() {
                     const auto& filter=filters[filterGroup];
                     const auto count=filter.options.size(), base=filterChoice/filterPageSize*filterPageSize;
                     const int rows=filterRows(count-base), footer=filterY+68+rows*filterCellH;
-                    ui.rect(filterX+5,filterY+6,filterW,footer+44-filterY,RGBA8_MAXALPHA(9,13,22));
-                    ui.rect(filterX,filterY,filterW,footer+44-filterY,RGBA8_MAXALPHA(39,52,72));
-                    ui.rect(filterX+2,filterY+2,filterW-4,footer+40-filterY,RGBA8_MAXALPHA(25,35,53));
+                    ui.blendRect(filterX+5,filterY+6,filterW,footer+44-filterY,RGBA8_MAXALPHA(9,13,22),200);
+                    ui.rect(filterX,filterY,filterW,footer+44-filterY,ntream::theme::cardElevated);
+                    ui.rect(filterX+2,filterY+2,filterW-4,footer+40-filterY,ntream::theme::card);
                     const int tabW=(filterW-40)/static_cast<int>(filters.size());
                     for (std::size_t i=0;i<filters.size();++i) {
                         const int x=filterX+20+static_cast<int>(i)*tabW;
-                        ui.roundRect(x,filterY+12,tabW-8,36,ntream::theme::radiusSmall,i==filterGroup?RGBA8_MAXALPHA(36,91,86):RGBA8_MAXALPHA(20,28,44));
+                        ui.roundRect(x,filterY+12,tabW-8,36,ntream::theme::radiusSmall,i==filterGroup?ntream::theme::focus:ntream::theme::card);
                         ui.text(x+12,filterY+17,filters[i].label,21,i==filterGroup?accent:muted,tabW-28);
                     }
                     const auto chosenIndex=siteFilterIndex(filter,prefs);
@@ -1739,7 +1744,7 @@ int main() {
                                   y=filterY+60+static_cast<int>(local/4)*filterCellH;
                         const bool chosen=i==chosenIndex;
                         if (i==filterChoice) ui.rect(x,y,filterCellW-8,38,accent);
-                        ui.roundRect(x+2,y+2,filterCellW-12,34,ntream::theme::radiusSmall,chosen?RGBA8_MAXALPHA(36,91,86):RGBA8_MAXALPHA(20,28,44));
+                        ui.roundRect(x+2,y+2,filterCellW-12,34,ntream::theme::radiusSmall,chosen?ntream::theme::focus:ntream::theme::card);
                         ui.text(x+10,y+6,filter.options[i].label,20,chosen?accent:white,filterCellW-28);
                     }
                     if (base>0) {
@@ -1754,30 +1759,31 @@ int main() {
                 }
             }
             if(loginOpen) {
-                ui.rect(350,150,780,430,RGBA8_MAXALPHA(39,52,72));
-                ui.rect(352,152,776,426,RGBA8_MAXALPHA(25,35,53));
+                ui.blendRect(350,150,780,430,RGBA8_MAXALPHA(9,13,22),200);
+                ui.roundRect(352,152,776,426,ntream::theme::radiusCard,ntream::theme::card);
                 ui.text(378,172,"Switch618 微信登录",28,white,700);
-                ui.rect(378,226,202,202,RGBA8_MAXALPHA(18,26,40));
+                ui.roundRect(378,226,202,202,ntream::theme::radiusSmall,ntream::theme::imageAlpha);
                 if(!loginQr.pixels.empty()) ui.coverImage(378+(202-loginQr.width)/2,226+(202-loginQr.height)/2,loginQr);
                 else ui.text(390,308,loginJob.active?"读取二维码…":"二维码未获取",18,muted,180);
                 ui.text(610,224,"微信扫码关注，回复“登录”获取验证码",19,white,450);
                 ui.text(610,262,"验证码",18,muted,450);
-                ui.rect(610,300,450,60,loginFocus==0?accent:RGBA8_MAXALPHA(39,52,72));
-                ui.rect(612,302,446,56,RGBA8_MAXALPHA(18,26,40));
+                ui.roundRect(610,300,450,60,ntream::theme::radiusSmall,loginFocus==0?ntream::theme::focus:ntream::theme::card);
+                ui.roundRect(612,302,446,56,ntream::theme::radiusSmall,ntream::theme::imageAlpha);
                 ui.text(626,314,loginCode.empty()?"输入6位验证码":"******",24,white,420);
-                ui.rect(610,380,450,60,loginFocus==1?RGBA8_MAXALPHA(69,82,103):RGBA8_MAXALPHA(39,52,72));
+                ui.roundRect(610,380,450,60,ntream::theme::radiusSmall,loginFocus==1?ntream::theme::cardElevated:ntream::theme::card);
                 ui.text(626,392,"提交（协议未核实）",23,muted,420);
                 ui.text(378,463,accountMessage,19,muted,720);
                 ui.text(378,510,"验证码不上传、不保存；B 关闭",18,muted,700);
             }
             if(shareMenuOpen || shareActionOpen || shareDirOpen) {
                 const auto panelElapsed=std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now()-sharePathOpened).count();
-                const auto card=RGBA8_MAXALPHA(20,28,44),cardAlt=RGBA8_MAXALPHA(28,39,58);
-                const auto lineColor=RGBA8_MAXALPHA(52,68,94);
+                const auto card=ntream::theme::card,cardAlt=ntream::theme::cardElevated;
+                const auto lineColor=ntream::theme::separator;
                 // Shared icons and checkbox are drawn via SearchUi::fileIcon/checkBox.
-                ui.rect(380,86,660,566,RGBA8_MAXALPHA(12,20,33));
-                ui.rect(400,106,620,526,RGBA8_MAXALPHA(39,52,72));
-                ui.rect(402,108,616,522,RGBA8_MAXALPHA(25,35,53));
+                ui.blendRect(380,86,660,566,RGBA8_MAXALPHA(12,20,33),200);
+                ui.roundRect(400,106,620,526,ntream::theme::radiusCard,ntream::theme::card);
+                ui.roundRect(402,108,616,522,ntream::theme::radiusCard-1,ntream::theme::cardBorder);
+                ui.roundRect(402,108,616,522,ntream::theme::radiusCard-1,ntream::theme::card);
                 const auto session=downloads.quarkSession();
                 if(confirmShareSave) {
                     const auto picked=std::count(shareJob.selected.begin(),shareJob.selected.end(),true);
@@ -1785,8 +1791,8 @@ int main() {
                     ui.text(426,185,confirmedShareMode==ShareSaveMode::SaveOnly?"保存所选项":"保存并下载所选项",22,accent,570);
                     ui.text(426,243,"已选 "+std::to_string(picked)+" 项",20,white,570);
                     ui.filename(426,291,"保存到  "+saveTarget.name,20,white,570);
-                    ui.rect(426,520,274,50,RGBA8_MAXALPHA(38,49,66));
-                    ui.rect(720,520,274,50,RGBA8_MAXALPHA(36,91,86));
+                    ui.rect(426,520,274,50,ntream::theme::cardElevated);
+                    ui.rect(720,520,274,50,ntream::theme::focus);
                     ui.text(442,533,"B  返回选择",19,muted,250);
                     ui.text(735,533,"A  确认保存",19,accent,250);
                 } else if(shareDirOpen){
@@ -1810,7 +1816,7 @@ int main() {
                             const auto& e=shareDirEntries[i];
                             const bool selected=i==shareDirSelected;
                             if(selected){
-                                ui.rect(416,rowY,588,43,RGBA8_MAXALPHA(36,91,86));
+                                ui.rect(416,rowY,588,43,ntream::theme::focus);
                                 ui.rect(416,rowY,4,43,accent);
                             }
                             if(i>shareDirFirst())ui.rect(426,rowY-2,564,1,RGBA8_MAXALPHA(38,50,72));
@@ -1826,7 +1832,7 @@ int main() {
                     }
                     ui.text(426,476,shareDirStatus,17,muted,570);
                     ui.rect(424,504,572,1,lineColor);
-                    ui.rect(426,520,568,50,RGBA8_MAXALPHA(36,91,86));
+                    ui.rect(426,520,568,50,ntream::theme::focus);
                     ui.text(450,532,"Y / 点击  选当前目录为保存目录",22,accent,520);
                     ui.text(426,580,"↑/↓ 选择   A 进入文件夹   B 返回",16,muted,560);
                 } else if(shareActionOpen){
@@ -1834,7 +1840,7 @@ int main() {
                     // Save target card (not an option row, so never scrolls)
                     ui.rect(418,162,588,50,card);
                     ui.rect(418,162,4,50,accent);
-                    ui.rect(872,168,122,38,RGBA8_MAXALPHA(36,91,86));
+                    ui.rect(872,168,122,38,ntream::theme::focus);
                     ui.text(887,175,"更改  ZL",18,accent,100);
                     const bool legacyPath=saveTarget.fid!=std::string("0") && saveTarget.name.compare(0,std::string("根目录 / ").size(),"根目录 / ")!=0;
                     const auto pathText="保存到  "+saveTarget.name+(legacyPath?"（更改以显示完整路径）":"");
@@ -1844,7 +1850,7 @@ int main() {
                     const auto count=std::count(shareJob.selected.begin(),shareJob.selected.end(),true);
                     ui.rect(418,218,588,50,cardAlt);
                     ui.text(710,232,"已选 "+std::to_string(count),16,muted,105);
-                    ui.rect(820,224,174,38,RGBA8_MAXALPHA(36,91,86));
+                    ui.rect(820,224,174,38,ntream::theme::focus);
                     ui.text(835,231,"Y 全选 / 清空",17,accent,148);
                     if(shareJob.active)ui.text(434,232,"正在读取分享列表…",19,muted,380);
                     else if(!shareJob.preview.error.empty())ui.filename(434,232,shareJob.preview.error+" · A 重试",17,RGBA8_MAXALPHA(245,174,113),380);
@@ -1865,7 +1871,7 @@ int main() {
                             const auto mark=previewMark(row);
                             const int y=276+static_cast<int>(i-first)*44;
                             if(i==previewCursor){
-                                ui.rect(420,y,584,40,RGBA8_MAXALPHA(36,91,86));
+                                ui.rect(420,y,584,40,ntream::theme::focus);
                                 ui.rect(420,y,4,40,accent);
                             }
                             if(i>first)ui.rect(432,y-2,562,1,RGBA8_MAXALPHA(38,50,72));
@@ -1897,7 +1903,7 @@ int main() {
                         if(first>0)ui.text(430,494,"‹ 上一页",15,accent,180);
                         if(first+5<rows.size())ui.text(860,494,"下一页 ›",15,accent,120);
                     }
-                    const auto buttonColor=count && !shareJob.active?RGBA8_MAXALPHA(36,91,86):RGBA8_MAXALPHA(38,49,66);
+                    const auto buttonColor=count && !shareJob.active?ntream::theme::focus:ntream::theme::cardElevated;
                     ui.rect(424,512,572,1,lineColor);
                     ui.rect(426,520,274,50,buttonColor);
                     ui.rect(720,520,274,50,buttonColor);
@@ -1913,13 +1919,13 @@ int main() {
                     for(std::size_t i=0;i<std::min<std::size_t>(shareLinks.size(),8);++i) {
                         const int rowY=224+static_cast<int>(i)*48;
                         const bool selected=i==shareChoice;
-                        ui.rect(426,rowY,568,42,selected?RGBA8_MAXALPHA(36,91,86):RGBA8_MAXALPHA(20,28,44));
+                        ui.rect(426,rowY,568,42,selected?ntream::theme::focus:ntream::theme::card);
                         ui.text(438,rowY+8,"夸克分享 "+std::to_string(i+1),17,selected?accent:white,544);
                     }
                     const std::string status=!shareJob.error.empty()?shareJob.error:shareJob.status;
                     if(!status.empty())
                         ui.text(426,470,status,17,shareJob.error.empty()?accent:RGBA8_MAXALPHA(245,174,113),570);
-                    ui.rect(430,520,560,50,shareJob.active?RGBA8_MAXALPHA(38,49,66):RGBA8_MAXALPHA(36,91,86));
+                    ui.rect(430,520,560,50,shareJob.active?ntream::theme::cardElevated:ntream::theme::focus);
                     ui.text(450,532,shareJob.active?"正在转存…（X 取消）":
                         !shareJob.status.empty() && shareJob.result.ok()?"A  完成":
                         session.empty()?"A  前往夸克扫码登录":"A  选择保存方式",22,shareJob.active?muted:accent,520);
