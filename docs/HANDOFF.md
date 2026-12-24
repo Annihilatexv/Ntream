@@ -375,7 +375,7 @@ XCZ 与 XCI 使用相同的 HEAD 卡头、根 HFS0 与 secure HFS0 容器，区�
 
 ## v0.0.89 分享保存提示、间距收紧、对比度与详情布局修复
 
-main.cpp 新增 shareHint（在 previewMark 前声明）：confirmSaveOptions/startShareSave 在未勾选时设置提示并 dirty，不再静默返回；弹窗底部显示提示。browseFilterY()/browseGridTop() 动态计算筛选行与网格起点；筛选/页码/卡片触摸热区同步。theme.hpp 新增 cardBorder 与 shadowFar/shadowNear，ui.cpp shadowRect 按主题取强度；游戏卡片加 1px 描边。资源按钮改「转存」「详情」右对齐。详情页 galleryBlockH 修正高度累计、右箭头 kind=11、缩略图 thumbW=272/gap=10 按实际数量布局、介绍宽 w-28。版本号 0.0.89。
+main.cpp 新增 shareHint（在 previewMark 前声明）：confirmSaveOptions/startShareSave 在未勾选时设置提示并 dirty，不再静默返回；弹窗底部显示提示。browseFilterY()/browseGridTop() 动态计算筛选行与网格起点；筛选/页码/卡片触摸热区同步。theme.hpp 新增 cardBorder 与 shadowFar/shadowNear，ui.cpp shadowRect 按主题取强度；游戏卡片加 1px 描边。资源按钮改「转存」「详情」右对齐。详情页 galleryBlockH 修正高度累计、右箭头 kind=11、缩略图 thumbW=272/gap=10 按实际数量布局、介绍宽 w-28。版本号 0.0.89。 CI run 51649887789（提交 71271ff）build+host-tests 均 success，ZIP sha256 `8c096797462b88249b8f7b30bde528c45684d712b127ee8875b3789c330978b3`，NRO sha256 `ef5f99fd4bd5e38871851f6cc92d5663fb03b85d79fabae1890cd699051be2e3`（4027868 B）。已部署至 192.168.1.171（回读一致，备份 Ntream-before-v0.0.89.nro）。
 
 ## v0.0.88 图标解码修复、顶部重排与截图查看器闪屏修复
 
