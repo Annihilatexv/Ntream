@@ -710,7 +710,8 @@ int main() {
                     if (x>=426 && x<994 && y>=224 && y<224+static_cast<int>(std::min<std::size_t>(shareLinks.size()-(shareChoice/5*5),5))*48) {
                         const auto i=static_cast<std::size_t>((y-224)/48);
                         shareChoice=i;
-                        if(shareJob.active) {message="转存进行中";}\r\n                        else if(downloads.quarkSession().empty()) {message="请先在「我的网盘」扫码登录夸克";downloads.show(true);shareMenuOpen=false;}
+                        if(shareJob.active) {message="转存进行中";}
+                        else if(downloads.quarkSession().empty()) {message="请先在「我的网盘」扫码登录夸克";downloads.show(true);shareMenuOpen=false;}
                         else {shareActionOpen=true;shareActionChoice=0;}
                         dirty=true;
                     } else if (x>=430 && x<990 && y>=520 && y<570) {
