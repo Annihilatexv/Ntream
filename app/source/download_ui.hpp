@@ -30,6 +30,7 @@ class DownloadCenter {
         bool fromCloud=false;
         bool historyOnly=false;
         std::time_t completedAt=0;
+        std::uint64_t batchId=0;
         bool installAfterDownload=false;
         bool cancelRequested=false;
         std::atomic<bool> authorizing{false};
@@ -44,6 +45,8 @@ class DownloadCenter {
     std::vector<std::unique_ptr<Task>> tasks;
     std::string notice;
     std::size_t taskSelected = 0;
+    std::uint64_t openBatch=0;
+    std::uint64_t lastBatch=0;
     bool visible = false, ready = false;
     CloudBrowser cloud;
     bool cloudPage = true, returnToCloud = false, taskDetails = false;
@@ -91,6 +94,11 @@ class DownloadCenter {
                 task->name = std::move(name);
                 task->fromCloud = item.value("quark", false);
                 task->historyOnly = true;
+                const auto batch=item.find("batch");
+                if(batch!=item.end() && batch->is_number_unsigned()) {
+                    const auto id=batch->get<std::uint64_t>();
+                    if(id<=0xffffffffULL) task->batchId=id;
+                }
                 task->progress.received.store(received);
                 task->progress.total.store(total);
                 if (status == "complete") {
@@ -115,6 +123,7 @@ class DownloadCenter {
                 restored.push_back(std::move(task));
             }
             tasks = std::move(restored);
+            for(const auto& task:tasks) lastBatch=std::max(lastBatch,task->batchId);
             return true;
         } catch (...) {
             return false;
@@ -127,7 +136,7 @@ class DownloadCenter {
                 const char* status = task->state == State::Complete ? "complete" :
                     task->state == State::Failed ? "failed" :
                     task->state == State::Cancelled ? "cancelled" : "interrupted";
-                rows.push_back({{"name", task->name}, {"state", status}, {"quark", task->fromCloud},
+                rows.push_back({{"name", task->name}, {"batch", task->batchId}, {"state", status}, {"quark", task->fromCloud},
                     {"completedAt", task->state==State::Complete ? task->completedAt : 0}, {"received", task->progress.received.load()}, {"total", task->progress.total.load()}});
             }
             const auto data = nlohmann::json{{"schema", 1}, {"tasks", std::move(rows)}}.dump();
@@ -349,9 +358,11 @@ class DownloadCenter {
             }
         }
         const auto first=tasks.size();
+        const auto batch=files.size()>1 ? ++lastBatch : 0;
+        openBatch=0;
         for(const auto& e:files){
             auto t=std::make_unique<Task>();t->fromCloud=true;t->cloudFile=e;t->name=e.name;
-            t->accountEpoch=epoch;t->installAfterDownload=autoInstall;t->progress.total.store(e.bytes);tasks.push_back(std::move(t));
+            t->accountEpoch=epoch;t->batchId=batch;t->installAfterDownload=autoInstall;t->progress.total.store(e.bytes);tasks.push_back(std::move(t));
         }
         taskSelected=first;cloudPage=false;returnToCloud=true;taskDetails=false;
         notice="已加入 "+std::to_string(files.size())+" 个下载任务";
@@ -379,8 +390,24 @@ class DownloadCenter {
     static constexpr int menuLeft = 888;
     static constexpr int menuWidth = 356;
     static constexpr int menuRowHeight = 40;
+    std::vector<std::size_t> visibleTaskRows() const {
+        std::vector<std::size_t> rows;
+        std::set<std::uint64_t> seen;
+        for(std::size_t i=0;i<tasks.size();++i) {
+            const auto batch=tasks[i]->batchId;
+            if(openBatch ? batch==openBatch : (!batch || seen.insert(batch).second))
+                rows.push_back(i);
+        }
+        return rows;
+    }
+    std::size_t selectedRow(const std::vector<std::size_t>& rows) const {
+        const auto batch=taskSelected<tasks.size()?tasks[taskSelected]->batchId:0;
+        for(std::size_t i=0;i<rows.size();++i)
+            if(rows[i]==taskSelected || (!openBatch && batch && tasks[rows[i]]->batchId==batch)) return i;
+        return 0;
+    }
     int menuTop() const {
-        const auto selected = taskSelected;
+        const auto selected = selectedRow(visibleTaskRows());
         const int rowTop = 184+static_cast<int>(selected%8)*55;
         return std::min(rowTop, 624-menuHeight());
     }
@@ -519,7 +546,7 @@ public:
     bool enqueueCloud(const std::vector<ntream::CloudEntry>& files,std::uint64_t epoch,std::string& message,bool autoInstall){
         return enqueueCloudImpl(files,epoch,message,autoInstall);
     }
-    void show(bool tasksTab) { visible=true;cloudPage=!tasksTab;returnToCloud=false;taskDetails=false;actionMenu=false;confirmRemoval=false;confirmInstall=false;showInspection=false;notice.clear();if(cloudPage&&ready)cloud.show(); }
+    void show(bool tasksTab) { visible=true;openBatch=0;cloudPage=!tasksTab;returnToCloud=false;taskDetails=false;actionMenu=false;confirmRemoval=false;confirmInstall=false;showInspection=false;notice.clear();if(cloudPage&&ready)cloud.show(); }
     // Always call, even while showing the game browser.
     bool tick() {
         bool changed=cloud.tick([&](const auto& files,auto epoch,auto& message,bool install){
@@ -687,24 +714,32 @@ public:
             }))visible=false;
             return;
         }
+        const auto rows=visibleTaskRows();
+        auto rowSelection=selectedRow(rows);
         if (touched && x>=246) {
             if (y>=184 && y<624) {
                 const auto row=static_cast<std::size_t>((y-184)/55);
-                const auto index=taskSelected/8*8+row;
-                if (index<tasks.size()) {taskSelected=index;buttons|=HidNpadButton_A;}
+                const auto index=rowSelection/8*8+row;
+                if (index<rows.size()) {rowSelection=index;buttons|=HidNpadButton_A;}
             } else if (y>=674) {
                 if (x<520) buttons|=HidNpadButton_B;
                 else if (x>=850) buttons|=HidNpadButton_A;
             }
         }
         if (buttons & HidNpadButton_B) {
-            if(returnToCloud){cloudPage=true;returnToCloud=false;notice.clear();}
+            if(openBatch) openBatch=0;
+            else if(returnToCloud){cloudPage=true;returnToCloud=false;notice.clear();}
             else visible=false;
             return;
         }
-        if ((buttons & HidNpadButton_Up) && taskSelected>0) --taskSelected;
-        if ((buttons & HidNpadButton_Down) && taskSelected+1<tasks.size()) ++taskSelected;
-        if ((buttons & HidNpadButton_A) && !tasks.empty()) openActionMenu();
+        if(rows.empty()) return;
+        if ((buttons & HidNpadButton_Up) && rowSelection>0) --rowSelection;
+        if ((buttons & HidNpadButton_Down) && rowSelection+1<rows.size()) ++rowSelection;
+        taskSelected=rows[rowSelection];
+        if (buttons & HidNpadButton_A) {
+            if(!openBatch && tasks[taskSelected]->batchId) openBatch=tasks[taskSelected]->batchId;
+            else openActionMenu();
+        }
     }
     void drawInstallStrip(SearchUi& ui) {
         if (!installing) return;
@@ -735,7 +770,7 @@ public:
         ui.begin();
         ui.rect(0,0,246,720,RGBA8_MAXALPHA(20,28,44));
         ui.text(28,26,"Ntream",34,white,210);
-        ui.text(30,72,"v0.0.67 / 文件管理",18,muted,210);
+        ui.text(30,72,"v0.0.68 / 文件管理",18,muted,210);
         const char* labels[]={"游戏源","聚合搜索","我的网盘","下载管理"};
         for (int i=0;i<4;++i) {
             const bool active=i==(cloudPage?2:3);
@@ -757,10 +792,25 @@ public:
         const auto now=std::time(nullptr);
         std::tm today{};
         const bool hasToday=localtime_r(&now,&today)!=nullptr;
-        const auto base=taskSelected/8*8;
-        for(std::size_t i=base;i<std::min(base+8,tasks.size());++i) {
-            const auto& t=*tasks[i];const int y=184+static_cast<int>(i-base)*55;
-            ui.rect(274,y,970,51,i==taskSelected?focus:panel);
+        const auto rows=visibleTaskRows();
+        const auto current=selectedRow(rows);
+        if(openBatch)
+            ui.text(286,164,"批量下载 / "+std::to_string(rows.size())+" 个文件",16,muted,800);
+        const auto base=current/8*8;
+        for(std::size_t i=base;i<std::min(base+8,rows.size());++i) {
+            const auto& t=*tasks[rows[i]];const int y=184+static_cast<int>(i-base)*55;
+            ui.rect(274,y,970,51,i==current?focus:panel);
+            if(t.batchId && !openBatch) {
+                unsigned count=0, done=0;
+                for(const auto& member:tasks) if(member->batchId==t.batchId) {
+                    ++count;
+                    if(member->state==State::Complete) ++done;
+                }
+                ui.filename(286,y+3,"批量下载 · "+t.name,20,white,674);
+                ui.text(286,y+27,"A 查看文件",15,muted,410);
+                ui.text(966,y+11,std::to_string(done)+" / "+std::to_string(count)+" 已完成",18,accent,262,true);
+                continue;
+            }
             const auto received=t.progress.received.load(), total=t.progress.total.load();
             const bool completed=t.state==State::Complete;
             ui.filename(286,y+(completed?12:3),(t.fromCloud?"[夸克] ":"")+t.name,20,white,674);
@@ -788,7 +838,7 @@ public:
                 if (percent) ui.rect(700,y+34,245*percent/100,4,accent);
             }
         }
-        if(tasks.empty())ui.text(300,285,"暂无任务。请从「我的网盘」选择要下载的文件。",23,muted,920);
+        if(rows.empty())ui.text(300,285,"暂无任务。请从「我的网盘」选择要下载的文件。",23,muted,920);
         if (installing) {
             drawInstallStrip(ui);
         } else if (!installNotice.empty()) {
