@@ -27,7 +27,7 @@
 
 namespace {
 using namespace ntream;
-constexpr const char* Version = "0.2.3";
+constexpr const char* Version = "0.2.4";
 std::string readFile(const std::string& path, std::size_t limit) {
     std::ifstream file(path, std::ios::binary);
     if (!file) throw std::runtime_error("Cannot open configuration/resource file");
@@ -281,7 +281,7 @@ int main() {
     if (!ui.initialize()) {
         ui.close();
         consoleInit(nullptr);
-        std::printf("Ntream v0.2.3: graphics/shared font initialization failed. Press + to exit.\n");
+        std::printf("Ntream v0.2.4: graphics/shared font initialization failed. Press + to exit.\n");
         padConfigureInput(1, HidNpadStyleSet_NpadStandard);
         PadState fallbackPad;
         padInitializeDefault(&fallbackPad);
@@ -982,27 +982,27 @@ int main() {
             if(touching && !touchHeld) {
                 detailTouchX=touch.touches[0].x; detailTouchY=touch.touches[0].y;
                 detailGesture=true;detailDragged=false;
-                if(detailTouchY>=674 || detailTouchX<246) {buttons|=HidNpadButton_B;detailGesture=false;}
+                if(detailTouchY>=674 || detailTouchX<ntream::theme::sidebarWidth) {buttons|=HidNpadButton_B;detailGesture=false;}
             } else if(touching && detailGesture) {
                 const int x=touch.touches[0].x, y=touch.touches[0].y;
                 const int dx=x-detailTouchX,dy=y-detailTouchY;
-                if(detailTouchY>=galleryTop && detailTouchY<galleryTop+190 && std::abs(dx)>75 && std::abs(dx)>std::abs(dy)*2) {
+                if(detailTouchY>=galleryTop && detailTouchY<galleryTop+184 && std::abs(dx)>75 && std::abs(dx)>std::abs(dy)*2) {
                     moveShot(dx<0?1:-1);detailGesture=false;
                 } else if(std::abs(dy)>10) {
                     moveScroll(-dy);detailTouchX=x;detailTouchY=y;detailDragged=true;
                 }
             } else if(!touching && touchHeld && detailGesture) {
                 if(!shareMenuOpen && !shareActionOpen && !shareDirOpen &&
-                   !detailDragged && detailTouchY>=110 && detailTouchY<712 &&
-                   detailTouchX>=288 && detailTouchX<1230) {
+                   !detailDragged && detailTouchY>=116 && detailTouchY<712 &&
+                   detailTouchX>=ntream::theme::contentX && detailTouchX<ntream::theme::contentRight) {
                     bool hitLink=false;
                     for(const auto& row:linkRowHits)
                         if(detailTouchY>=row.top && detailTouchY<row.bottom) {openShareMenu(row.shareIndex);hitLink=true;break;}
                     if(!hitLink && detailTouchY>=accountButtonTop && detailTouchY<accountButtonTop+44)
                         buttons|=HidNpadButton_A;
-                } else if(!detailDragged && detailTouchY>=galleryTop && detailTouchY<galleryTop+190) {
-                    if(detailTouchX<350) moveShot(-1);
-                    else if(detailTouchX>1170) moveShot(1);
+                } else if(!detailDragged && detailTouchY>=galleryTop && detailTouchY<galleryTop+184) {
+                    if(detailTouchX<ntream::theme::contentX+80) moveShot(-1);
+                    else if(detailTouchX>ntream::theme::contentRight-80) moveShot(1);
                 }
                 detailGesture=false;
             }
@@ -1217,7 +1217,7 @@ int main() {
                 if(buttons & HidNpadButton_Y) {detailCache.erase(detailKey);resetDetail();}
                 if(buttons & HidNpadButton_A) {
                     const bool galleryVisible=!detailData.screenshots.empty() &&
-                        galleryTop+174 > detailScroll+110 && galleryTop < detailScroll+712;
+                        galleryTop+184 > 116 && galleryTop < 712;
                     if(galleryVisible){screenshotViewer=true;dirty=true;}
                     else {
                     const auto url=siteAccountPage(games[selected].listings[detailSource]);
@@ -1650,7 +1650,9 @@ int main() {
             if (detail && !games.empty()) {
                 const auto& game=games[selected];const auto& listing=game.listings[detailSource];
                 linkRowHits.clear();
-                const int top=110,bottom=712,x=ntream::theme::contentX+6,w=ntream::theme::contentW-12;
+                const int top=116, bottom=712, x=ntream::theme::contentX+6, w=ntream::theme::contentW-12;
+                const int heroPad=14, resTitleH=32, rowH=56, rowGap=8;
+                const int maxQuick=4;
                 const auto panel=ntream::theme::panelAlpha;
                 const auto imagePanel=ntream::theme::imageAlpha;
                 const auto intro=detailLines(!detailData.introduction.empty()?detailData.introduction:
@@ -1658,116 +1660,118 @@ int main() {
                     detailLoading?"正在读取游戏介绍…":"来源未提供可识别的游戏介绍",78);
                 const bool accountAvailable=!siteAccountPage(listing).empty();
                 accountButtonTop=-1000;
-                // Compact resource panel on the right of the cover: all resources
-                // live here; no separate redundant "游戏资源" section below.
-                const int maxQuick=4;
-                int quickRows=static_cast<int>(std::min<std::size_t>(detailData.links.size(),maxQuick));
                 const bool diagnostic=!accountAvailable && listing.sourceId=="gamer520" && !detailLoading && detailData.links.empty();
                 const auto diagnosticLines=diagnostic?detailLines(detailData.resourceDiagnostics.empty()?
                     (detailData.error.empty()?"详情未返回资源诊断":detailData.error):detailData.resourceDiagnostics,88):std::vector<std::string>{};
-                if(diagnostic)quickRows=std::max(1,std::min(3,static_cast<int>(diagnosticLines.size())));
-                const int heroH=std::max(180,64+quickRows*62+(accountAvailable?46:0));
-                const int galleryBlockH=36+174+10;
-                const int introH=static_cast<int>(intro.size())*29+20;
-                const int total=heroH+14+galleryBlockH+36+introH+16;
-                detailMaxScroll=std::max(0,total-(bottom-top));
-                detailScroll=std::clamp(detailScroll,0,detailMaxScroll);
-                int y=top-detailScroll;
-                ui.clipVertical(top,bottom);
+                int quickRows=static_cast<int>(std::min<std::size_t>(detailData.links.size(),maxQuick));
+                if(diagnostic) quickRows=std::max(1,std::min(3,static_cast<int>(diagnosticLines.size())));
+                const int resRowsH = quickRows>0 ? (quickRows*rowH+(quickRows-1)*rowGap) : rowH;
+                const int accountH = accountAvailable ? 44 : 0;
+                const int heroH = std::max(212, 2*heroPad + resTitleH + resRowsH + accountH);
+                const int galleryPanelH = 184, galleryBlockTotal = 36 + galleryPanelH + 20;
+                const int introH = static_cast<int>(intro.size())*29 + 20;
+                const int totalH = heroH + 16 + galleryBlockTotal + 36 + introH + 16;
+                detailMaxScroll = std::max(0, totalH - (bottom - top));
+                detailScroll = std::clamp(detailScroll, 0, detailMaxScroll);
+                int y = top - detailScroll;
+                ui.clipVertical(top, bottom);
                 auto drawImage=[&](int xx,int yy,int ww,int hh,const std::string& url,bool contain=false) {
                     ui.roundRect(xx,yy,ww,hh,ntream::theme::radiusSmall,imagePanel);
                     const auto it=cache.find(url);
                     if(it!=cache.end() && !it->second.pixels.empty()) {
                         if(contain) ui.coverContained(xx,yy,ww,hh,ntream::theme::radiusSmall,it->second);
                         else ui.coverCropped(xx,yy,ww,hh,ntream::theme::radiusSmall,it->second);
+                    } else {
+                        const auto msg = url.empty()?std::string("暂无图片"):it==cache.end()?std::string("加载图片中…"):it->second.error;
+                        ui.text(xx+14, yy+hh/2-11, msg, 17, muted, ww-28);
                     }
-                    else ui.text(xx+10,yy+hh/2-10,url.empty()?"暂无图片":it==cache.end()?"加载图片中…":it->second.error,17,muted,ww-20);
                 };
-                ui.roundRect(x,y,w,heroH,ntream::theme::radiusCard,panel);
-                drawImage(x+12,y+10,300,160,wantedCover,true);
-                const int rx=x+326, rw=w-338;
-                ui.text(rx,y+10,"游戏资源",20,white,240);
-                const auto quickStatus=detailLoading?"正在获取完整详情…":
-                    detailData.error.empty()?(detailData.links.empty()?
-                        (resourceLoading?"正在识别资源二维码…":(detailData.resourceStatus.empty()?"暂无可用资源":detailData.resourceStatus)):
-                        "已识别 "+std::to_string(detailData.links.size())+" 条资源"):detailData.error;
-                ui.filename(rx+110,y+12,quickStatus,15,muted,rw-110);
-                int ry=y+40;
+                // HERO CARD: left cover well (fills block height), right resources.
+                ui.roundRect(x, y, w, heroH, ntream::theme::radiusCard, panel);
+                const int cw = 300, ch = heroH - 2*heroPad;
+                drawImage(x+heroPad, y+heroPad, cw, ch, wantedCover, true);
+                const int rx = x + heroPad + cw + 16, rw = w - (rx - x) - heroPad;
+                ui.text(rx, y+heroPad, "游戏资源", 20, white, 120);
+                const auto quickStatus = detailLoading ? "正在获取完整详情…" :
+                    detailData.error.empty() ? (detailData.links.empty() ?
+                        (resourceLoading ? "正在识别资源二维码…" : (detailData.resourceStatus.empty() ? "暂无可用资源" : detailData.resourceStatus)) :
+                        "已识别 "+std::to_string(detailData.links.size())+" 条资源") : detailData.error;
+                ui.filename(rx+104, y+heroPad+3, quickStatus, 15, muted, rw-104);
+                int ry = y + heroPad + resTitleH;
                 if(diagnostic){
-                    for(std::size_t i=0;i<diagnosticLines.size() && i<3;++i){ui.text(rx,ry,diagnosticLines[i],15,muted,rw);ry+=24;}
-                }else if(detailData.links.empty()){
-                    ui.text(rx,ry,detailLoading?"正在获取公开资源…":resourceLoading?"正在本地识别二维码…":"本次响应没有资源候选，Y 重试",16,muted,rw);
-                    ry+=30;
-                }else{
-                    for(std::size_t i=0;i<detailData.links.size() && i<maxQuick;++i) {
+                    for(std::size_t i=0; i<diagnosticLines.size() && i<3; ++i){ ui.text(rx, ry+6+static_cast<int>(i)*24, diagnosticLines[i], 15, muted, rw); }
+                    ry += resRowsH + rowGap;
+                } else if(detailData.links.empty()){
+                    ui.text(rx, ry+18, detailLoading?"正在获取公开资源…":resourceLoading?"正在本地识别二维码…":"本次响应没有资源候选，Y 重试", 16, muted, rw);
+                    ry += resRowsH + rowGap;
+                } else {
+                    for(std::size_t i=0; i<detailData.links.size() && i<maxQuick; ++i) {
                         const auto& link=detailData.links[i];
-                        const bool transferable=listing.sourceId=="gamer520" &&
+                        const bool transferable = listing.sourceId=="gamer520" &&
                             !quarkShareLink(link.url).empty() && !parseQuarkShareUrl(link.url).pwdId.empty();
-                        ui.roundRect(rx,ry,rw,56,ntream::theme::radiusSmall,ntream::theme::cardElevated);
-                        ui.text(rx+12,ry+8,link.label,17,white,rw-116);
-                        // Show the actual share link (host + path), never credentials.
-                        ui.filename(rx+12,ry+32,link.url,14,muted,rw-116);
-                        if(transferable){
-                            ui.roundRect(rx+rw-92,ry+13,80,30,ntream::theme::radiusSmall,ntream::theme::accent,42);
-                            ui.text(rx+rw-100,ry+18,"转存",16,mint,80,true);
-                            const auto found=std::find(shareLinks.begin(),shareLinks.end(),link.url);
+                        ui.roundRect(rx, ry, rw, rowH, ntream::theme::radiusSmall, ntream::theme::cardElevated);
+                        ui.text(rx+14, ry+7, link.label, 16, white, rw-120);
+                        ui.filename(rx+14, ry+29, link.url, 14, muted, rw-120);
+                        const int px = rx + rw - 96, pw = 84, py = ry + 12;
+                        ui.roundRect(px, py, pw, 32, ntream::theme::radiusPill,
+                            transferable ? ntream::theme::accent : ntream::theme::card, 42);
+                        ui.text(px+8, py+7, transferable?"转存":"详情", 16, transferable?mint:muted, pw-16, true);
+                        if(transferable) {
+                            const auto found=std::find(shareLinks.begin(), shareLinks.end(), link.url);
                             if(found!=shareLinks.end())
-                                linkRowHits.push_back({ry,ry+60,static_cast<std::size_t>(found-shareLinks.begin())});
-                        }else{
-                            ui.roundRect(rx+rw-92,ry+13,80,30,ntream::theme::radiusSmall,ntream::theme::card,42);
-                            ui.text(rx+rw-100,ry+18,"详情",16,muted,80,true);
+                                linkRowHits.push_back({ry, ry+rowH, static_cast<std::size_t>(found-shareLinks.begin())});
                         }
-                        ry+=62;
+                        ry += rowH + rowGap;
                     }
-                    if(detailData.links.size()>maxQuick)
-                        ui.text(rx,ry,std::to_string(detailData.links.size()-maxQuick)+" 条更多资源请在此滚动查看",14,muted,rw);
                 }
                 if(accountAvailable){
-                    const int ay=y+heroH-42;
-                    accountButtonTop=ay;
-                    ui.roundRect(rx,ay,rw,36,ntream::theme::radiusSmall,ntream::theme::focus);
-                    ui.text(rx+12,ay+7,"A  微信验证码登录",18,accent,rw-24);
+                    const int ay = y + heroH - heroPad - 40;
+                    accountButtonTop = ay;
+                    ui.roundRect(rx, ay, rw, 40, ntream::theme::radiusPill, ntream::theme::focus);
+                    ui.text(rx+14, ay+9, "A  微信验证码登录", 17, accent, rw-28);
                 }
-                y+=heroH+14;
-                galleryTop=y+34;
-                ui.text(x+12,y+4,"游戏截图",22,white,500);
-                const auto n=detailData.screenshots.size();
+
+                // SCREENSHOT GALLERY CARD.
+                y += heroH + 16;
+                ui.text(x+12, y+4, "游戏截图", 22, white, 500);
+                const auto n = detailData.screenshots.size();
+                const int py = y + 36;
+                galleryTop = py; // touch/swipe tests use screen coords with this value
+                ui.roundRect(x, py, w, galleryPanelH, ntream::theme::radiusCard, panel);
                 if(n){
-                    ui.roundRect(x,y+36,w,174,ntream::theme::radiusCard,panel);
-                    // Counter lives inside the panel, clear of its edge.
-                    ui.text(x+w-78,y+44,std::to_string(screenshotIndex+1)+" / "+std::to_string(n),17,accent,64);
-                    // Shift gallery rows below by the extra 4px gap.
-                    const auto shift=[&](int v){ return v+4; };
-                    ui.icon(x+18,y+112,22,21,accent);
-                    ui.icon(x+w-40,y+112,22,22,accent);
-                    // Center the 3 thumbnails in the panel; arrows vertically centered.
-                    constexpr int thumbW=272, gap=10;
-                    const int stripW=3*thumbW+2*gap;
-                    const int startX=x+(w-stripW)/2;
-                    ui.icon(x+18,y+106,22,21,accent);
-                    ui.icon(x+w-40,y+106,22,22,accent);
-                    const std::size_t show=std::min<std::size_t>(3,n);
-                    for(std::size_t i=0;i<show;++i){
-                        const int xx=startX+static_cast<int>(i)*(thumbW+gap);
-                        if(i==0) ui.rect(xx-2,y+43,thumbW+4,160,accent);
-                        drawImage(xx,y+45,thumbW,156,detailData.screenshots[(screenshotIndex+i)%n]);
+                    const int thumbW=280, thumbH=156, gap=14;
+                    const int stripW = 3*thumbW + 2*gap;
+                    const int startX = x + (w - stripW)/2;
+                    const int ty = py + 20;
+                    const std::size_t show = std::min<std::size_t>(3, n);
+                    const std::size_t cur = screenshotIndex % show;
+                    for(std::size_t i=0; i<show; ++i){
+                        const int xx = startX + static_cast<int>(i)*(thumbW+gap);
+                        ui.roundRect(xx-2, ty-2, thumbW+4, thumbH+4, ntream::theme::radiusSmall+2,
+                            i==cur ? accent : ntream::theme::cardBorder);
+                        drawImage(xx, ty, thumbW, thumbH, detailData.screenshots[(screenshotIndex+i)%n]);
                     }
-                }else{
-                    ui.roundRect(x,y+30,w,174,ntream::theme::radiusCard,panel);
-                    ui.text(x+24,y+97,detailLoading?"正在获取游戏截图…":"来源未提供可识别的截图",21,muted,900);
+                    const int arrowY = ty + thumbH/2 - 11;
+                    ui.icon(x+14, arrowY, 22, 21, accent);
+                    ui.icon(x+w-36, arrowY, 22, 22, accent);
+                    ui.text(x+w-92, py+8, std::to_string(cur+1)+" / "+std::to_string(n), 15, accent, 80);
+                } else {
+                    ui.text(x+24, py+galleryPanelH/2-11,
+                        detailLoading?"正在获取游戏截图…":"来源未提供可识别的截图", 21, muted, w-48);
                 }
-                y+=galleryBlockH;
-                ui.text(x+12,y+2,"游戏介绍",22,white,600);
-                y+=36;
-                ui.roundRect(x,y,w,introH,ntream::theme::radiusCard,panel);
-                for(std::size_t i=0;i<intro.size();++i)
-                    ui.text(x+14,y+8+static_cast<int>(i)*29,intro[i],20,white,w-28);
+
+                // INTRO CARD.
+                y = py + galleryPanelH + 20;
+                ui.text(x+12, y+2, "游戏介绍", 22, white, 600);
+                y += 36;
+                ui.roundRect(x, y, w, introH, ntream::theme::radiusCard, panel);
+                for(std::size_t i=0; i<intro.size(); ++i)
+                    ui.text(x+16, y+10+static_cast<int>(i)*29, intro[i], 20, white, w-32);
                 ui.resetClip();
                 if(detailMaxScroll>0){
-                    const int track=bottom-top, thumb=std::max(25,track*track/(track+detailMaxScroll));
-                    // Scrollbar hugs the right edge of the content area, wider for touch.
-                    ui.rect(ntream::theme::contentRight-8,top,8,track,imagePanel);
-                    ui.roundRect(ntream::theme::contentRight-8,top+(track-thumb)*detailScroll/detailMaxScroll,8,thumb,4,accent);
+                    const int track=bottom-top, thumb=std::max(25, track*track/(track+detailMaxScroll));
+                    ui.rect(ntream::theme::contentRight-8, top, 8, track, imagePanel);
+                    ui.roundRect(ntream::theme::contentRight-8, top+(track-thumb)*detailScroll/detailMaxScroll, 8, thumb, 4, accent);
                 }
             } else {
             const int cellW=browseCellW(), cellH=browseCellH();

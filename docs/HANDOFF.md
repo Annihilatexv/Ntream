@@ -479,6 +479,15 @@ v0.0.73 将所有分享文件名行（非光标行用面板打开时刻 `sharePa
 - 真机交互验收待完成：重启应用，检查分享预览第五行与翻页是否各自响应、网盘拖动及跨页、截图导航、亮暗主题可读性。FTP 回读只验证部署，不代表交互已通过。
 
 
+## v0.2.4 游戏详情页布局重构
+
+依据 docs/superpowers/plans/2026-12-26-detail-layout.md 执行（inline）：
+
+- 详情绘制块重写：top=116、heroPad=14、rowH=56、rowGap=8；封面 cw=300、ch=heroH-2*heroPad（coverContained letterbox）；资源行 label 16px(y+7)/URL 14px(y+29)/右侧胶囊 84×32 垂直居中 (py+12)；登录胶囊在底部 (heroH-heroPad-40) 高 40。
+- 画廊：删重复箭头（原 y+112 与 y+106 两套），箭头垂直居中 (ty+thumbH/2-11)；缩略图 280×156、gap 14、居中排布；高亮框为选中 cur=screenshotIndex%show 的 2px accent 外框（原先画在图片前被覆盖且固定 i==0）；序号 cur+1/N 在面板内右上角 py+8；空面板同 py/galleryPanelH=184。
+- 滚动：totalH = heroH+16+(36+184+20)+36+introH+16 与绘制游标一致；触控 detailTouchY 范围 116..712，画廊命中 galleryTop..galleryTop+184（galleryTop 为屏幕坐标已含 -detailScroll）。
+- 版本号同步 0.2.4。ledger：.superpowers/sdd/2026-12-26-detail-layout/progress.md。
+
 ## v0.2.3 顶栏按钮排序调整
 
 - 顶栏右区排序改为 筛选 → 搜索 → 页码（右到左依次锚定），搜索胶囊从「源胶囊之后」移入右区（searchX2=pageX-toolGap-searchW），绘制与触控同步；搜索在浏览/搜索两种模式都显示。
