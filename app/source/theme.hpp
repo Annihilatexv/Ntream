@@ -38,7 +38,7 @@ inline constexpr int radiusCard   = 14;
 inline constexpr int radiusPill   = 18;
 inline constexpr int radiusSmall  = 8;
 // Sidebar geometry is runtime-adjustable: collapsed rail shows icons only.
-inline int sidebarWidth = 200;
+inline int sidebarWidth = 170;
 inline int contentX     = 228;
 inline int contentW     = 1016;
 inline bool sidebarCollapsed = false;

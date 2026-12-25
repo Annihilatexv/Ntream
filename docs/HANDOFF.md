@@ -479,6 +479,13 @@ v0.0.73 将所有分享文件名行（非光标行用面板打开时刻 `sharePa
 - 真机交互验收待完成：重启应用，检查分享预览第五行与翻页是否各自响应、网盘拖动及跨页、截图导航、亮暗主题可读性。FTP 回读只验证部署，不代表交互已通过。
 
 
+## v0.1.15 侧栏收窄与封面拉长
+
+- theme.hpp：sidebarWidth 200→170（contentX=182、contentW=1062）。
+- drawSidebar 元素按 170 重排：头部 x=66 宽 96、导航轨道 8..162（宽 154）、图标 x=20、文字 x=52 宽 112、退出卡片 8..162、hintRow x=14。
+- 看板：kBrowseGap 6→4、kBrowseSidePad 2→0（封面全宽贴边）、cellW=(1062-16)/5=209、coverW=cellW 全宽、coverH=cellH-30（纵向拉长至 123px，label 135..151 在 cellH 153 内）。
+- 版本号同步 0.1.15。
+
 ## v0.1.14 封面横向加宽
 
 - applySidebarLayout contentX = sidebarWidth+14 → +12（contentX=212、contentW=1032）。

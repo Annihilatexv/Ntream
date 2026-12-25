@@ -355,7 +355,7 @@ void SearchUi::drawSidebar(int activeIndex, const std::string& version,
     if (hints && hintCount) {
         const int hintY=std::max(430,652-static_cast<int>(hintCount)*36);
         for(std::size_t i=0;i<hintCount;++i)
-            hintRow(16,hintY+static_cast<int>(i)*36,hints[i]);
+            hintRow(14,hintY+static_cast<int>(i)*36,hints[i]);
     }
     roundRect(12,666,194,40,10,ntream::theme::card,190);
     icon(28,675,22,23,ntream::theme::textTertiary);
