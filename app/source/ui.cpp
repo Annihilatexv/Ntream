@@ -350,8 +350,6 @@ void SearchUi::drawSidebar(int activeIndex, const std::string& version,
         text(58,y+13,labels[i],22,active?ntream::theme::accent:ntream::theme::textSecondary,146);
     }
     if(collapsed) return;
-    // Collapse chevron under the nav; hints sit low near the exit row.
-    icon(20,390,22,14,ntream::theme::textTertiary);
     // Contextual button hints with key-cap icons. Short hints pair two per
     // line; long ones keep a full row.
     if (hints && hintCount) {

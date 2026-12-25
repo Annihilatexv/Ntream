@@ -27,7 +27,7 @@
 
 namespace {
 using namespace ntream;
-constexpr const char* Version = "0.0.98";
+constexpr const char* Version = "0.0.99";
 std::string readFile(const std::string& path, std::size_t limit) {
     std::ifstream file(path, std::ios::binary);
     if (!file) throw std::runtime_error("Cannot open configuration/resource file");
@@ -281,7 +281,7 @@ int main() {
     if (!ui.initialize()) {
         ui.close();
         consoleInit(nullptr);
-        std::printf("Ntream v0.0.98: graphics/shared font initialization failed. Press + to exit.\n");
+        std::printf("Ntream v0.0.99: graphics/shared font initialization failed. Press + to exit.\n");
         padConfigureInput(1, HidNpadStyleSet_NpadStandard);
         PadState fallbackPad;
         padInitializeDefault(&fallbackPad);
@@ -319,6 +319,8 @@ int main() {
     BrowsePreferences prefs;
     theme::setMode(settings::load().mode);
     bool filterOpen = false;
+    bool pageJumpOpen = false;
+    std::size_t pageJumpChoice = 0, pageJumpTop = 1, pageJumpMax = 1;
     bool screenshotViewer = false;
     std::size_t filterGroup = 0, filterChoice = 0;
     try { prefs = parseBrowsePreferences(readFile(BrowseConfig, 4096)); }
@@ -1031,21 +1033,40 @@ int main() {
             } else if (!detail && x >= ntream::theme::contentX && x < ntream::theme::contentX + 1104 && y >= 16 && y < 102) {
                 const int col = (x - ntream::theme::contentX) / 246, row = (y - 16) / 48;
                 const int off = (x - ntream::theme::contentX) % 246;
+                const auto slot = static_cast<std::size_t>(row * 4 + col);
                 if (off < 234 && (y - 16) % 48 < 40) {
-                    const auto hit = static_cast<std::size_t>(row * 4 + col);
-                    if (hit < sources.size()) {
+                    if (slot < sources.size()) {
                         if (mode == BrowseMode::Search) { mode = BrowseMode::Latest; }
                         sourceFocus = true;
-                        switchSource(hit);
+                        switchSource(slot);
                     }
-                } else if (off >= 234 && off < 360 && row == 0 && (y - 16) < 40) {
+                } else if (slot >= sources.size() && slot < sources.size()+1 && off < 120 && (y - 16) < 40) {
                     // Search pill right of the source pills.
                     buttons |= HidNpadButton_Minus;
                 }
+            } else if (!detail && pageJumpOpen && x >= 1024 && x < 1246 && y >= browseFilterY()-8 && y < browseFilterY()+8+8*44+26) {
+                const int ry0 = browseFilterY()-8;
+                if (y < ry0+8) { if(pageJumpTop>1) pageJumpTop-=8; dirty=true; }             // header strip scrolls up
+                else if (y >= ry0+8+8*44) { if(pageJumpTop+8<=pageJumpMax) pageJumpTop+=8; dirty=true; } // footer scrolls down
+                else {
+                    const auto idx = static_cast<std::size_t>((y - ry0 - 8) / 44);
+                    const auto target = pageJumpTop + idx;
+                    if (target >= 1 && target <= pageJumpMax && target != page) {
+                        page = static_cast<unsigned>(target); selected=0; sourceFocus=false; requestReload();
+                    }
+                    pageJumpOpen = false; dirty = true;
+                }
             } else if (!detail && mode != BrowseMode::Search && x >= ntream::theme::contentX && x < 978 && y >= browseFilterY() && y < browseFilterY()+38) {
+                pageJumpOpen=false;
                 openFilter(static_cast<std::size_t>((x-ntream::theme::contentX)/330));
+            } else if (!detail && mode != BrowseMode::Search && x >= 1032 && x < 1244 && y >= browseFilterY() && y < browseFilterY()+38) {
+                // Page indicator: open the jump list around the current page.
+                pageJumpMax = std::max<std::size_t>(pageJumpMax, page+5);
+                pageJumpTop = page > 3 ? page-3 : 1;
+                pageJumpOpen = !pageJumpOpen; dirty = true;
             } else if (!detail && x >= ntream::theme::contentX && x < 1244 && y >= browseGridTop() &&
                        y < browseGridTop()+kBrowseRows*browsePitchY()-kBrowseGap) {
+                pageJumpOpen=false;
                 const int row=(y-browseGridTop())/browsePitchY();
                 const int col=(x-ntream::theme::contentX)/browsePitchX();
                 if(row<kBrowseRows && col<kBrowseColumns) {
@@ -1602,10 +1623,12 @@ int main() {
                         ui.themedIcon(x+284, browseFilterY()+7, 9, accent);
                     }
                     if (filters.empty()) ui.text(ntream::theme::contentX+6,browseFilterY()+10,nativeBrowse()?"Switch 游戏历史目录 / 按更新时间":"自定义来源 / 原始订阅",19,muted,720);
-                    // Page indicator sits right of the filter buttons.
-                    ui.roundRect(1032, browseFilterY(), 212, 38, ntream::theme::radiusSmall, ntream::theme::card, 220);
+                    // Page indicator sits right of the filter buttons; tap to jump.
+                    ui.roundRect(1032, browseFilterY(), 212, 38, ntream::theme::radiusSmall,
+                        pageJumpOpen ? ntream::theme::focus : ntream::theme::card, 220);
                     ui.text(1052, browseFilterY()+6, "第 " + std::to_string(page) + " 页" +
-                        (games.empty() ? std::string{} : " · " + std::to_string(games.size()) + " 项"), 19, mint, 180);
+                        (games.empty() ? std::string{} : " · " + std::to_string(games.size()) + " 项"), 19, mint, 168);
+                    ui.themedIcon(1218, browseFilterY()+9, 9, accent);
                 }
             }
             if (detail && !games.empty()) {
@@ -1751,6 +1774,25 @@ int main() {
                 }
             }
             if (!detail) ui.text(ntream::theme::contentX+6, 650, preferenceSaveFailed ? "来源选择保存失败，请检查 SD 卡；本次选择仍有效" : message, 15, muted, 950);
+            if (pageJumpOpen && !detail && mode != BrowseMode::Search) {
+                // Page jump popover: scrollable list of page numbers.
+                constexpr int rows=8;
+                const int px=1024, py=browseFilterY()-8, pw=220;
+                ui.blendRect(px+5,py+6,pw,rows*44+16,RGBA8_MAXALPHA(9,13,22),200);
+                ui.rect(px,py,pw,rows*44+16,ntream::theme::cardElevated);
+                ui.rect(px+2,py+2,pw-4,rows*44+12,ntream::theme::card);
+                for(int i=0;i<rows;++i){
+                    const auto p=pageJumpTop+static_cast<std::size_t>(i);
+                    const int ry=py+8+i*44;
+                    if(p>pageJumpMax) break;
+                    const bool current=p==page;
+                    if(p==pageJumpChoice && pageJumpChoice!=page) ui.rect(px+6,ry,pw-12,40,accent);
+                    ui.roundRect(px+8,ry+2,pw-16,36,ntream::theme::radiusSmall,current?ntream::theme::focus:ntream::theme::card);
+                    ui.text(px+24,ry+10,current?"第 "+std::to_string(p)+" 页（当前）":(p==pageJumpChoice&&p!=page?"第 "+std::to_string(p)+" 页":"第 "+std::to_string(p)+" 页"),19,current?mint:white,pw-40);
+                }
+                if(pageJumpTop>1) ui.text(px+12,py+rows*44+18-8,"↑ 更多",15,muted,80);
+                if(pageJumpTop+rows<=pageJumpMax) ui.text(px+pw-80,py+rows*44+18-8,"更多 ↓",15,muted,80);
+            }
             if (filterOpen) {
                 const auto filters=currentFilters();
                 if (filterGroup<filters.size()) {
