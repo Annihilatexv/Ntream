@@ -27,7 +27,7 @@
 
 namespace {
 using namespace ntream;
-constexpr const char* Version = "0.1.06";
+constexpr const char* Version = "0.1.07";
 std::string readFile(const std::string& path, std::size_t limit) {
     std::ifstream file(path, std::ios::binary);
     if (!file) throw std::runtime_error("Cannot open configuration/resource file");
@@ -281,7 +281,7 @@ int main() {
     if (!ui.initialize()) {
         ui.close();
         consoleInit(nullptr);
-        std::printf("Ntream v0.1.06: graphics/shared font initialization failed. Press + to exit.\n");
+        std::printf("Ntream v0.1.07: graphics/shared font initialization failed. Press + to exit.\n");
         padConfigureInput(1, HidNpadStyleSet_NpadStandard);
         PadState fallbackPad;
         padInitializeDefault(&fallbackPad);
@@ -851,7 +851,7 @@ int main() {
                 const int dyBefore=touch.touches[0].y-cloudTouch.lastY;
                 const bool moved=cloudTouch.move(touch.touches[0].x,touch.touches[0].y);
                 if(moved && dyBefore!=0) {
-                    if(downloads.cloudScrollDrag(dyBefore)) downloads.draw(ui, Version);
+                    if(downloads.cloudScrollDrag(-dyBefore)) downloads.draw(ui, Version);
                 }
             }
             const bool cloudDrag=!touching && cloudTouch.active && cloudTouch.dragged;

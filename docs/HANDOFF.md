@@ -479,6 +479,11 @@ v0.0.73 将所有分享文件名行（非光标行用面板打开时刻 `sharePa
 - 真机交互验收待完成：重启应用，检查分享预览第五行与翻页是否各自响应、网盘拖动及跨页、截图导航、亮暗主题可读性。FTP 回读只验证部署，不代表交互已通过。
 
 
+## v0.1.07 滚动方向触屏化
+
+- main.cpp 网盘拖拽调用取反：cloudScrollDrag(-dyBefore)。手指上滑 dy<0 → scrollY 增加 → 内容上移；下拉在 scrollY=0 边缘触发上一页。
+- 版本号同步 0.1.07。
+
 ## v0.1.06 网盘网页式滚动与任务入口修复
 
 - CloudBrowser 新增 scrollY 连续滚动：scrollDrag(dy) 累计滚动并 clamp 到 [0, 项数*66-7*66]，到边缘自动翻页（向下加载下一页/向上回上一页）；渲染 base=scrollY/RowPitch，行 y=184+i*RowPitch-scrollY 并按 170..640 裁剪；触控命中 (y-184+scrollY)/RowPitch；高亮 clamp 在可见窗口；request() 重置 scrollY。
