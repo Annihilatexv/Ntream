@@ -452,8 +452,8 @@ public:
             return false;
         }
         // Keep the highlight inside the visible window while scrolling.
-        const auto b=scrollY/RowPitch;
-        selected=std::clamp(selected,b,b+6u);
+        const std::size_t b=static_cast<std::size_t>(scrollY/RowPitch);
+        selected=std::clamp<std::size_t>(selected,b,b+6u);
         return scrollY!=before;
     }
     bool touchDrag(int step) {
