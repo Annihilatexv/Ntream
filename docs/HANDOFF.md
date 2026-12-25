@@ -487,6 +487,8 @@ v0.0.73 将所有分享文件名行（非光标行用面板打开时刻 `sharePa
 
 风险与未确认项：无新增交互面；需真机确认介绍文字最后一行与屏幕底部留白观感。
 
+构建与部署：提交 `5c54172`，[Actions #176](https://github.com/Annihilatexv/Ntream/actions/runs/51766198074) `build` 与 `host-tests` 均 success。产物 `Ntream-v0.0.98`（ZIP SHA-256 `cc3be179231ad287d1fe9dd479db07dfd8ca768090473c1e412375d6a20e714b`），NRO 4,044,252 字节，SHA-256 `229ecfa649434da27ed1e08215fe9db4cbd6942dbe4249c4d34ead1be3935350`，内嵌 `Ntream/0.0.98`。已部署至 `192.168.1.171:5000`，上传回读与最终回读哈希一致；旧版备份 `Ntream-before-v0.0.98.nro`。待真机验收。
+
 ## v0.0.97 侧边栏折叠与界面微调
 
 - theme.hpp：sidebarWidth/contentX/contentW 从 constexpr 改为 runtime inline int，新增 applySidebarLayout(bool collapsed)（折叠 rail 宽 64、contentX=86、contentRight 固定 1244）；全部调用点已用 contentX/contentW 引用，网盘/下载页自动适配。
