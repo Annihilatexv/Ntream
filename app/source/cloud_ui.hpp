@@ -614,7 +614,17 @@ public:
             if(entries.empty())ui.text(ntream::theme::contentX+26,280,job?"正在加载…":loaded?"当前目录为空":
                 session.empty()?"按 X 使用夸克 App 扫码登录":"尚未取得目录",24,muted,910);
         }
-        ui.text(ntream::theme::contentX+6,650,notice,16,muted,950);
+        // Bottom bar: replaces the blank area under the list. Idle state shows
+        // selection info and key hints; the notice line only appears while a
+        // task is running or an error occurred.
+        ui.roundRect(ntream::theme::contentX,648,ntream::theme::contentW,56,ntream::theme::radiusSmall,ntream::theme::sidebar,230);
+        ui.rect(ntream::theme::contentX,648,4,56,ntream::theme::accent);
+        const bool busyNotice = job || notice.find("失败")!=std::string::npos || notice.find("正在")==0;
+        if(busyNotice) ui.text(ntream::theme::contentX+18,664,notice,17,ntream::theme::textSecondary,600);
+        else {
+            ui.text(ntream::theme::contentX+18,664,"已选 "+std::to_string(marked.size())+" 项  ·  本页 "+std::to_string(entries.size())+" 项",17,ntream::theme::textSecondary,420);
+            ui.text(ntream::theme::contentX+440,664,"A 打开/操作   X 多选   Y 刷新   ZL/ZR 翻页",17,ntream::theme::textTertiary,560);
+        }
         drawMenu(ui);
     }
 };
