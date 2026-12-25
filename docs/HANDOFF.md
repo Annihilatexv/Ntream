@@ -486,6 +486,8 @@ v0.0.73 将所有分享文件名行（非光标行用面板打开时刻 `sharePa
 - 过程事故：正则重建 icons.hpp 时一度弄丢两条声明并留下孤儿字符串，已按名重插并全量语法检查（23 个图标全部 24×24、ui.cpp 编译 0 错误）。
 - 版本号同步 0.1.02。
 
+构建与部署：提交 `e600001`，[Actions #181](https://github.com/Annihilatexv/Ntream/actions/runs/51777615475) `build` 与 `host-tests` 均 success。产物 `Ntream-v0.1.02`（ID `17845127178`），ZIP SHA-256 `d4464265bff0022fa2b63304feeaf7731eaf3de6d5d728975482a3131cbe9772`，NRO 4,044,252 字节，SHA-256 `b6b7db26468dc5b606f858af0d24169f4e338f2d944edfe0042707f52a7f5a96`，内嵌 `Ntream/0.1.02`。首次部署因应用运行中 Ntream.nro 被锁（Device or resource busy）失败，用户退出应用后重试成功；已部署至 `192.168.1.171:5000`，上传回读与最终回读哈希一致；旧版备份 `Ntream-before-v0.1.02.nro`。待真机验收。
+
 ## v0.1.01 顶栏胶囊自适应与页码精简
 
 - 游戏源胶囊改为动态宽度：选中 196px（完整名称），未选中 92px，间距 8px，逐个累计排布（不再固定 pitch），天然无重叠；触控按同一累计宽度映射命中，绘制与热区一致。
