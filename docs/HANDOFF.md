@@ -491,8 +491,6 @@ v0.0.73 将所有分享文件名行（非光标行用面板打开时刻 `sharePa
 - 移除 linkRowHits/galleryTop/accountButtonTop 散落变量。新增图标 link/cloud/key/qrCode（kind 24..27）。
 - 版本号同步 0.3.0。
 
-构建与部署：提交 `0848877`，[Actions #201](https://github.com/Annihilatexv/Ntream/actions/runs/51858269788) `build` 与 `host-tests` 均 success。产物 `Ntream-v0.3.0`（ID `17876667451`），ZIP SHA-256 `5614df160379e5674a9a70f85aa1aec0bb8070316165557a13e34d71529190e9`，NRO 4,052,444 字节，SHA-256 `193ec3014e5570c9c60b98c0ac73c2a73f0f5dfe6996157b0d53d7f35061a070`，内嵌 `Ntream/0.3.0`。已部署至 `192.168.1.171:5000`，上传回读与最终回读哈希一致；旧版备份 `Ntream-before-v0.3.0.nro`。待真机验收。
-
 ## v0.2.4 游戏详情页布局重构
 
 依据 docs/superpowers/plans/2026-12-26-detail-layout.md 执行（inline）：
