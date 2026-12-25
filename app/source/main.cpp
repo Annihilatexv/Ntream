@@ -27,7 +27,7 @@
 
 namespace {
 using namespace ntream;
-constexpr const char* Version = "0.1.04";
+constexpr const char* Version = "0.1.05";
 std::string readFile(const std::string& path, std::size_t limit) {
     std::ifstream file(path, std::ios::binary);
     if (!file) throw std::runtime_error("Cannot open configuration/resource file");
@@ -281,7 +281,7 @@ int main() {
     if (!ui.initialize()) {
         ui.close();
         consoleInit(nullptr);
-        std::printf("Ntream v0.1.04: graphics/shared font initialization failed. Press + to exit.\n");
+        std::printf("Ntream v0.1.05: graphics/shared font initialization failed. Press + to exit.\n");
         padConfigureInput(1, HidNpadStyleSet_NpadStandard);
         PadState fallbackPad;
         padInitializeDefault(&fallbackPad);
@@ -430,7 +430,10 @@ int main() {
         dirty = true;
     };
     // Compact popover: 4 columns, at most 16 options per page, sized to content.
-    constexpr int filterX=350, filterY=246, filterW=800, filterCellW=190, filterCellH=46;
+    constexpr int filterW=800, filterCellW=190, filterCellH=46;
+    // Popover anchored just below the 筛选 pill on the top bar.
+    const int filterX=std::min(444, 954+52-filterW/2);
+    constexpr int filterY=68;
     constexpr std::size_t filterPageSize=16;
     auto filterRows = [](std::size_t count) { return static_cast<int>((std::min<std::size_t>(16,count)+3)/4); };
     auto openFilter = [&](std::size_t group) {
@@ -1669,7 +1672,7 @@ int main() {
                     (detailData.error.empty()?"详情未返回资源诊断":detailData.error):detailData.resourceDiagnostics,88):std::vector<std::string>{};
                 if(diagnostic)quickRows=std::max(1,std::min(3,static_cast<int>(diagnosticLines.size())));
                 const int heroH=std::max(180,64+quickRows*62+(accountAvailable?46:0));
-                const int galleryBlockH=30+174+10;
+                const int galleryBlockH=36+174+10;
                 const int introH=static_cast<int>(intro.size())*29+20;
                 const int total=heroH+14+galleryBlockH+36+introH+16;
                 detailMaxScroll=std::max(0,total-(bottom-top));
@@ -1729,12 +1732,17 @@ int main() {
                     ui.text(rx+12,ay+7,"A  微信验证码登录",18,accent,rw-24);
                 }
                 y+=heroH+14;
-                galleryTop=y+30;
+                galleryTop=y+34;
                 ui.text(x+12,y+4,"游戏截图",22,white,500);
                 const auto n=detailData.screenshots.size();
                 if(n){
-                    ui.text(x+w-20,y+7,std::to_string(screenshotIndex+1)+" / "+std::to_string(n),17,accent,180,true);
-                    ui.roundRect(x,y+30,w,174,ntream::theme::radiusCard,panel);
+                    ui.roundRect(x,y+36,w,174,ntream::theme::radiusCard,panel);
+                    // Counter lives inside the panel, clear of its edge.
+                    ui.text(x+w-78,y+44,std::to_string(screenshotIndex+1)+" / "+std::to_string(n),17,accent,64);
+                    // Shift gallery rows below by the extra 4px gap.
+                    const auto shift=[&](int v){ return v+4; };
+                    ui.icon(x+18,y+112,22,21,accent);
+                    ui.icon(x+w-40,y+112,22,22,accent);
                     // Center the 3 thumbnails in the panel; arrows vertically centered.
                     constexpr int thumbW=272, gap=10;
                     const int stripW=3*thumbW+2*gap;
@@ -1744,8 +1752,8 @@ int main() {
                     const std::size_t show=std::min<std::size_t>(3,n);
                     for(std::size_t i=0;i<show;++i){
                         const int xx=startX+static_cast<int>(i)*(thumbW+gap);
-                        if(i==0) ui.rect(xx-2,y+37,thumbW+4,160,accent);
-                        drawImage(xx,y+39,thumbW,156,detailData.screenshots[(screenshotIndex+i)%n]);
+                        if(i==0) ui.rect(xx-2,y+43,thumbW+4,160,accent);
+                        drawImage(xx,y+45,thumbW,156,detailData.screenshots[(screenshotIndex+i)%n]);
                     }
                 }else{
                     ui.roundRect(x,y+30,w,174,ntream::theme::radiusCard,panel);
