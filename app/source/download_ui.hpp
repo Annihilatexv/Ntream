@@ -1071,10 +1071,10 @@ public:
             focus=ntream::theme::focus;
         ui.begin();
         ui.drawSidebar(cloudPage?2:3, version,
-            cloudPage ? (cloud.connected ? static_cast<const char* const*>(cloudHintsConnected)
+            cloudPage ? (!cloud.connectedSession().empty() ? static_cast<const char* const*>(cloudHintsConnected)
                                          : static_cast<const char* const*>(cloudHintsGuest))
                       : static_cast<const char* const*>(downloadHints),
-            cloudPage ? (cloud.connected ? 6 : 4) : 6);
+            cloudPage ? (!cloud.connectedSession().empty() ? 6 : 4) : 6);
         // Top-right theme icon (iOS SF Symbols style)
         ui.roundRect(1178,26,62,46,ntream::theme::radiusSmall,ntream::theme::card,230);
         ui.themedIcon(1197, 37, ntream::theme::current()==ntream::theme::Mode::Dark?4:5, ntream::theme::gold);
