@@ -27,7 +27,7 @@
 
 namespace {
 using namespace ntream;
-constexpr const char* Version = "0.1.09";
+constexpr const char* Version = "0.1.10";
 std::string readFile(const std::string& path, std::size_t limit) {
     std::ifstream file(path, std::ios::binary);
     if (!file) throw std::runtime_error("Cannot open configuration/resource file");
@@ -281,7 +281,7 @@ int main() {
     if (!ui.initialize()) {
         ui.close();
         consoleInit(nullptr);
-        std::printf("Ntream v0.1.09: graphics/shared font initialization failed. Press + to exit.\n");
+        std::printf("Ntream v0.1.10: graphics/shared font initialization failed. Press + to exit.\n");
         padConfigureInput(1, HidNpadStyleSet_NpadStandard);
         PadState fallbackPad;
         padInitializeDefault(&fallbackPad);
@@ -2051,7 +2051,9 @@ int main() {
             {
                 ui.resetClip();
                 const bool dark = ntream::theme::current()==ntream::theme::Mode::Dark;
-                const auto iconColor = dark ? RGBA8_MAXALPHA(255,205,80) : RGBA8_MAXALPHA(110,130,230);
+                // Icon must contrast the capsule: light mode uses deep indigo
+                // on the pale tint; dark mode bright yellow on warm tint.
+                const auto iconColor = dark ? RGBA8_MAXALPHA(255,205,80) : RGBA8_MAXALPHA(72,92,208);
                 ui.roundRect(1186,13,50,50,25, dark ? RGBA8(255,205,80,36) : RGBA8(110,130,230,36), 255);
                 ui.themedIcon(1199, 27, dark?4:5, iconColor);
             }

@@ -47,7 +47,7 @@ inline constexpr int contentRight   = 1244;
 inline void applySidebarLayout(bool collapsed) {
     sidebarCollapsed = collapsed;
     sidebarWidth = collapsed ? sidebarRailWidth : 218;
-    contentX = sidebarWidth + 28;
+    contentX = sidebarWidth + 14;
     contentW = contentRight - contentX;
 }
 inline constexpr int pad          = 16;
