@@ -79,9 +79,9 @@ class DownloadCenter {
     bool visible = false, ready = false;
     CloudBrowser cloud;
     // Sidebar button hints, split per page. Counts must match array sizes.
-    const char* cloudHintsConnected[6] = {"B  返回","A  打开/操作","X  多选","Y  刷新","ZL/ZR  翻页","-  退出"};
-    const char* cloudHintsGuest[4] = {"B  返回/取消","X  扫码登录","Y  刷新","-  退出账号"};
-    const char* downloadHints[6] = {"B  返回","A  展开/操作","X  勾选","Y  全选","L/R  切换网盘","ZL  安装记录"};
+    const char* cloudHintsConnected[6] = {"B  返回","A  操作","X  多选","Y  刷新","ZL/ZR  翻页","-  退出"};
+    const char* cloudHintsGuest[4] = {"B  返回/取消","X  扫码登录","Y  刷新","-  退出"};
+    const char* downloadHints[6] = {"B  返回","A  操作","X  勾选","Y  全选","L/R  切网盘","ZL  安装"};
     bool cloudPage = true, returnToCloud = false, taskDetails = false;
     Task* running = nullptr;
     Thread worker{};
@@ -1070,7 +1070,7 @@ public:
             accent=ntream::theme::accent, panel=ntream::theme::card,
             focus=ntream::theme::focus;
         ui.begin();
-        ui.drawSidebar(cloudPage?2:3, version,
+        ui.drawSidebar(cloudPage?1:2, version,
             cloudPage ? (!cloud.connectedSession().empty() ? static_cast<const char* const*>(cloudHintsConnected)
                                          : static_cast<const char* const*>(cloudHintsGuest))
                       : static_cast<const char* const*>(downloadHints),

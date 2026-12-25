@@ -47,7 +47,7 @@ public:
                      const char* const* hints = nullptr, std::size_t hintCount = 0);
     // Sidebar hint row: renders leading button glyphs (L/R/ZL/ZR/X/Y/A/B/stick,
     // arrows, +/-) as key-cap graphics, then the remaining label as text.
-    void hintRow(int x, int y, const std::string& hint);
+    int hintRow(int x, int y, const std::string& hint);
     // Unified icon API: draws a Phosphor glyph scaled to size x size, vertically
     // centered when the box height is provided. kind 0..22 maps to icons.hpp.
     void icon(int x, int y, int size, int kind, std::uint32_t color);

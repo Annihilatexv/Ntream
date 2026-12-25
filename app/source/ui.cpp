@@ -268,7 +268,8 @@ int SearchUi::labelWidth(const std::string& value, int size) {
 }
 
 // Draws one rounded key cap with centered label text.
-void SearchUi::hintRow(int x, int y, const std::string& hint) {
+// Returns the x position after the rendered hint (caps + label).
+int SearchUi::hintRow(int x, int y, const std::string& hint) {
     if(!pixels) return;
     const auto cap=ntream::theme::card, capBorder=ntream::theme::separator,
         capText=ntream::theme::textSecondary, labelColor=ntream::theme::textSecondary;
@@ -327,18 +328,46 @@ void SearchUi::drawSidebar(int activeIndex, const std::string& version,
     text(30,38,"N",28,ntream::theme::accent,30);
     text(84,30,"Ntream",28,ntream::theme::textPrimary,130);
     text(84,66,"v"+version+" · Switch",14,ntream::theme::textTertiary,130);
-    const char* labels[]={"游戏源","聚合搜索","我的网盘","下载任务"};
-    for(int i=0;i<4;++i){
+    const char* labels[]={"游戏源","我的网盘","下载任务"};
+    // icon kinds: 0 game source, 2 cloud folder, 3 download tasks (search lives
+    // beside the source pills on the content side, not as a sidebar page).
+    const int kinds[]={0,2,3};
+    for(int i=0;i<3;++i){
         const int y=136+i*64; const bool active=i==activeIndex;
         if(active){ roundRect(12,y,194,52,12,ntream::theme::accent,48); rect(12,y+12,4,28,ntream::theme::accent); }
-        icon(26,y+14,24,i,active?ntream::theme::accent:ntream::theme::textSecondary);
+        icon(26,y+14,24,kinds[i],active?ntream::theme::accent:ntream::theme::textSecondary);
         text(58,y+13,labels[i],22,active?ntream::theme::accent:ntream::theme::textSecondary,146);
     }
-    // Contextual button hints with key-cap icons.
-    if (hints) {
-        const int hintY=402;
-        for(std::size_t i=0;i<hintCount && i<7;++i)
-            hintRow(16,hintY+static_cast<int>(i)*36,hints[i]);
+    // Contextual button hints with key-cap icons. Short hints pair two per
+    // line; long ones keep a full row.
+    if (hints && hintCount) {
+        auto labelHalfWidths=[](const std::string& hint){
+            // Estimate label width after the button tokens: CJK counts double.
+            std::size_t start=0;
+            for(std::size_t k=0;k+1<hint.size();++k)
+                if(hint[k]!=' '&&hint[k+1]==' '){start=k+1;break;}
+            int w=0;
+            for(std::size_t k=start;k<hint.size();){
+                const auto c=static_cast<unsigned char>(hint[k]);
+                if((c&0xc0)!=0x80) w += c>=0x80 ? 2 : 1;
+                ++k;
+            }
+            return w;
+        };
+        const int hintY=402, colW=(ntream::theme::sidebarWidth-16-12)/2;
+        int row=0;
+        for(std::size_t i=0;i<hintCount && row<7;){
+            const bool shortCur=labelHalfWidths(hints[i])<=10;
+            if(shortCur && i+1<hintCount && labelHalfWidths(hints[i+1])<=10){
+                hintRow(16,hintY+row*36,hints[i]);
+                hintRow(16+colW,hintY+row*36,hints[i+1]);
+                i+=2;
+            } else {
+                hintRow(16,hintY+row*36,hints[i]);
+                ++i;
+            }
+            ++row;
+        }
     }
     roundRect(12,666,194,40,10,ntream::theme::card,190);
     icon(28,675,22,3,ntream::theme::textTertiary);

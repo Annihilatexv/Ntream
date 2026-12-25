@@ -27,7 +27,7 @@
 
 namespace {
 using namespace ntream;
-constexpr const char* Version = "0.0.95";
+constexpr const char* Version = "0.0.96";
 std::string readFile(const std::string& path, std::size_t limit) {
     std::ifstream file(path, std::ios::binary);
     if (!file) throw std::runtime_error("Cannot open configuration/resource file");
@@ -281,7 +281,7 @@ int main() {
     if (!ui.initialize()) {
         ui.close();
         consoleInit(nullptr);
-        std::printf("Ntream v0.0.95: graphics/shared font initialization failed. Press + to exit.\n");
+        std::printf("Ntream v0.0.96: graphics/shared font initialization failed. Press + to exit.\n");
         padConfigureInput(1, HidNpadStyleSet_NpadStandard);
         PadState fallbackPad;
         padInitializeDefault(&fallbackPad);
@@ -751,7 +751,7 @@ int main() {
     };
     auto browseFilterY=[&] {
         const int rows=std::max(1,static_cast<int>((sources.size()+3)/4));
-        return 16+rows*46+6;
+        return 16+rows*48+8;
     };
     constexpr int kBrowseColumns=5;
     constexpr int kBrowseRows=4;
@@ -760,7 +760,7 @@ int main() {
     constexpr int kBrowseBottom=712;
     auto browseCellW=[&] { return (ntream::theme::contentW-(kBrowseColumns-1)*kBrowseGap)/kBrowseColumns; };
     auto browsePitchX=[&] { return browseCellW()+kBrowseGap; };
-    auto browseGridTop=[&] { return mode==BrowseMode::Search ? 150 : browseFilterY()+38+10; };
+    auto browseGridTop=[&] { return browseFilterY()+38+10; };
     auto browseCellH=[&] { return std::max(88,(kBrowseBottom-browseGridTop()-(kBrowseRows-1)*kBrowseGap)/kBrowseRows); };
     auto browsePitchY=[&] { return browseCellH()+kBrowseGap; };
     load();
@@ -817,9 +817,8 @@ int main() {
         }
         if(shareActionOpen && !previewRequested && !shareJob.active) requestSharePreview();
         if (!downloads.open() && !detail && !filterOpen && !loginOpen &&
-            ((buttons & HidNpadButton_StickR) || (newTouch && touchX<246 &&
-                ((touchY>=272 && touchY<324) || (touchY>=338 && touchY<390))))) {
-            downloads.show(newTouch && touchY>=338);
+            (buttons & HidNpadButton_StickR)) {
+            downloads.show(false);
             touchHeld=touching;
             downloads.draw(ui, Version);
             svcSleepThread(16000000);
@@ -1013,18 +1012,26 @@ int main() {
                     } else if (x<filterX || x>=filterX+filterW || y<filterY || y>=footer+44) { filterOpen=false; dirty=true; }
                 }
                 buttons=0;
-            } else if (x < 246 && y >= 140 && y < 258) {
-                const int tab = (y-140)/66;
-                if (tab == 1) buttons |= HidNpadButton_Minus;
-                else if (mode != BrowseMode::Latest || detail) {
+            } else if (x < ntream::theme::sidebarWidth && y >= 140 && y < 330) {
+                const int tab = (y-136)/64;
+                if (tab == 1) { downloads.show(false); dirty = true; }
+                else if (tab == 2) { downloads.show(true); dirty = true; }
+                else if (tab == 0 && (mode != BrowseMode::Latest || detail)) {
                     mode = BrowseMode::Latest; page = 1; sourceFocus = false; requestReload();
                 }
-            } else if (!detail && mode != BrowseMode::Search &&
-                       x >= ntream::theme::contentX && x < 1112 && y >= 16 && y < 102) {
-                const int col = (x - ntream::theme::contentX) / 246, row = (y - 16) / 46;
-                if ((x - ntream::theme::contentX) % 246 < 234 && (y - 16) % 46 < 40) {
-                    sourceFocus = true;
-                    switchSource(static_cast<std::size_t>(row * 4 + col));
+            } else if (!detail && x >= ntream::theme::contentX && x < 1112 && y >= 16 && y < 102) {
+                const int col = (x - ntream::theme::contentX) / 246, row = (y - 16) / 48;
+                const int off = (x - ntream::theme::contentX) % 246;
+                if (off < 234 && (y - 16) % 48 < 40) {
+                    const auto hit = static_cast<std::size_t>(row * 4 + col);
+                    if (hit < sources.size()) {
+                        if (mode == BrowseMode::Search) { mode = BrowseMode::Latest; }
+                        sourceFocus = true;
+                        switchSource(hit);
+                    }
+                } else if (off >= 234 && off < 274 && row == 0 && (y - 16) < 40) {
+                    // Search icon button right of the source pills.
+                    buttons |= HidNpadButton_Minus;
                 }
             } else if (!detail && mode != BrowseMode::Search && x >= ntream::theme::contentX && x < 978 && y >= browseFilterY() && y < browseFilterY()+38) {
                 openFilter(static_cast<std::size_t>((x-ntream::theme::contentX)/330));
@@ -1516,19 +1523,19 @@ int main() {
                     ui.blendRect(ntream::theme::sidebarWidth,0,1280-ntream::theme::sidebarWidth,720,ntream::theme::backdrop,170);
                 }
             }
-            const int activeSidebar = mode == BrowseMode::Search ? 1 : 0;
+            const int activeSidebar = 0;
             if (detail && !games.empty()) refreshShareLinks();
             // Button hints live in the sidebar, per mode and detail state.
-            const char* browseHints[] = {"L/R  翻页","ZL/ZR  切换来源","X  筛选","Y  刷新","A  打开详情","B  返回"};
-            const char* searchHints[] = {"L/R  切换来源","ZL/ZR  换页","X  返回最新","Y  刷新","A  打开详情"};
-            const char* detailHintsShare[] = {"X  转存夸克分享","←/→  切换截图","↑/↓  滚动","L/R  切换来源","Y  重试","B  返回"};
-            const char* detailHintsPlain[] = {"←/→  切换截图","↑/↓  滚动","L/R  切换来源","Y  重试","B  返回"};
+            const char* browseHints[] = {"L/R  翻页","ZL/ZR  切源","X  筛选","Y  刷新","A  详情","B  返回"};
+            const char* searchHints[] = {"ZL/ZR  换页","X  返回最新","Y  刷新","A  详情"};
+            const char* detailHintsShare[] = {"X  转存分享","←/→  截图","↑/↓  滚动","L/R  来源","Y  重试","B  返回"};
+            const char* detailHintsPlain[] = {"←/→  截图","↑/↓  滚动","L/R  来源","Y  重试","B  返回"};
             const bool detailPlain=detail && shareLinks.empty() &&
                 !(selected<games.size() && detailSource<games[selected].listings.size() && !siteAccountPage(games[selected].listings[detailSource]).empty());
             const char* const* hints = detail ? (detailPlain ? detailHintsPlain : detailHintsShare)
                 : mode == BrowseMode::Search ? searchHints : browseHints;
             ui.drawSidebar(activeSidebar, Version, hints,
-                detail ? (detailPlain ? 5 : 6) : (mode == BrowseMode::Search ? 5 : 6));
+                detail ? (detailPlain ? 5 : 6) : (mode == BrowseMode::Search ? 4 : 6));
             // Top area: sources at the very top, theme toggle at right, then filters + page.
             const std::string detailSubtitle=detail && selected<games.size() &&
                 detailSource<games[selected].listings.size() ?
@@ -1541,43 +1548,51 @@ int main() {
                 ui.filename(ntream::theme::contentX+6, 26, selected<games.size()?games[selected].title:"游戏详情", 32, white, ntream::theme::contentW-40);
                 ui.text(ntream::theme::contentX+6, 76, detailSubtitle, 19, textSecondary, ntream::theme::contentW-40);
             } else if (mode == BrowseMode::Search) {
-                ui.rect(ntream::theme::sidebarWidth,16,1280-ntream::theme::sidebarWidth,132,ntream::theme::sidebar);
-                ui.text(ntream::theme::contentX+6, 22, "聚合搜索 · " + query, 28, white, ntream::theme::contentW-40);
-                int rowY=64;
-                for(const auto& result:loaded){
-                    ui.text(ntream::theme::contentX+6, rowY, result.source.name+": "+(result.error.empty()?std::to_string(result.games.size())+" 条":result.error), 16,
-                        result.error.empty()?accent:RGBA8_MAXALPHA(255,180,132), 860);
-                    rowY+=24;
-                    if(rowY>130)break;
-                }
+                // Search results share the browse layout; show the active query
+                // and per-source status inside the filter row instead of a
+                // separate page header.
+                std::string status="聚合搜索 · "+query;
+                for(const auto& result:loaded)
+                    status+="  ·  "+result.source.name+" "+(result.error.empty()?std::to_string(result.games.size())+" 条":"失败");
+                ui.roundRect(ntream::theme::contentX, browseFilterY(), ntream::theme::contentW, 38,
+                    ntream::theme::radiusSmall, ntream::theme::cardElevated, 230);
+                ui.text(ntream::theme::contentX+14, browseFilterY()+6, status, 19, mint, ntream::theme::contentW-28);
             }
             // Top-right theme toggle (Phosphor moon / sun, tinted)
             ui.roundRect(1178,14,62,46,ntream::theme::radiusSmall,ntream::theme::card,230);
             ui.themedIcon(1197, 25, ntream::theme::current()==ntream::theme::Mode::Dark?4:5, ntream::theme::gold);
-            if (!detail && mode != BrowseMode::Search) {
-                const auto current = sourceIndex();
+            if (!detail) {
+                const auto current = mode == BrowseMode::Search ? sources.size() : sourceIndex();
                 for (std::size_t i = 0; i < sources.size(); ++i) {
-                    const int x = ntream::theme::contentX +  static_cast<int>(i % 4) * 217;
-                    const int y = 16 + static_cast<int>(i / 4) * 46;
+                    const int x = ntream::theme::contentX + static_cast<int>(i % 4) * 246;
+                    const int y = 16 + static_cast<int>(i / 4) * 48;
                     const bool activeSource = i == current;
                     if (activeSource && sourceFocus) ui.roundRect(x, y, 234, 40, ntream::theme::radiusPill, accent);
                     ui.roundRect(x, y, 234, 40, ntream::theme::radiusPill, activeSource ?
                         RGBA8_MAXALPHA(10,132,255) : ntream::theme::card, activeSource?210:220);
                     ui.text(x + 14, y + 8, sources[i].name, 19, activeSource ? white : muted, 208);
                 }
-                const auto filters = currentFilters();
-                for (std::size_t i = 0; i < filters.size(); ++i) {
-                    const int x = ntream::theme::contentX +  static_cast<int>(i)*372;
-                    ui.roundRect(x, browseFilterY(), 318, 38, ntream::theme::radiusSmall, ntream::theme::cardElevated, 230);
-                    ui.text(x+14, browseFilterY()+6, filters[i].label + "  " +
-                        filters[i].options[siteFilterIndex(filters[i],prefs)].label, 19, mint, 268);
-                    ui.themedIcon(x+284, browseFilterY()+7, 9, accent);
+                // Aggregate search button sits right of the source pills.
+                const int searchX = ntream::theme::contentX + static_cast<int>(std::min<std::size_t>(sources.size(),4))*246;
+                const bool searchActive = mode == BrowseMode::Search;
+                ui.roundRect(searchX, 16, 40, 40, ntream::theme::radiusPill, searchActive ?
+                    RGBA8_MAXALPHA(10,132,255) : ntream::theme::card, searchActive?210:220);
+                ui.themedIcon(searchX+8, 24, 1, searchActive ? white : muted);
+                if (mode != BrowseMode::Search) {
+                    const auto filters = currentFilters();
+                    for (std::size_t i = 0; i < filters.size(); ++i) {
+                        const int x = ntream::theme::contentX +  static_cast<int>(i)*372;
+                        ui.roundRect(x, browseFilterY(), 318, 38, ntream::theme::radiusSmall, ntream::theme::cardElevated, 230);
+                        ui.text(x+14, browseFilterY()+6, filters[i].label + "  " +
+                            filters[i].options[siteFilterIndex(filters[i],prefs)].label, 19, mint, 268);
+                        ui.themedIcon(x+284, browseFilterY()+7, 9, accent);
+                    }
+                    if (filters.empty()) ui.text(ntream::theme::contentX+6,browseFilterY()+10,nativeBrowse()?"Switch 游戏历史目录 / 按更新时间":"自定义来源 / 原始订阅",19,muted,720);
+                    // Page indicator sits right of the filter buttons.
+                    ui.roundRect(1032, browseFilterY(), 212, 38, ntream::theme::radiusSmall, ntream::theme::card, 220);
+                    ui.text(1052, browseFilterY()+6, "第 " + std::to_string(page) + " 页" +
+                        (games.empty() ? std::string{} : " · " + std::to_string(games.size()) + " 项"), 19, mint, 180);
                 }
-                if (filters.empty()) ui.text(ntream::theme::contentX+6,browseFilterY()+10,nativeBrowse()?"Switch 游戏历史目录 / 按更新时间":"自定义来源 / 原始订阅",19,muted,720);
-                // Page indicator sits right of the filter buttons.
-                ui.roundRect(1032, browseFilterY(), 212, 38, ntream::theme::radiusSmall, ntream::theme::card, 220);
-            ui.text(1052, browseFilterY()+6, "第 " + std::to_string(page) + " 页" +
-                (games.empty() ? std::string{} : " · " + std::to_string(games.size()) + " 项"), 19, mint, 180);
             }
             if (detail && !games.empty()) {
                 const auto& game=games[selected];const auto& listing=game.listings[detailSource];
