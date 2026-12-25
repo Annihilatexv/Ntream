@@ -485,6 +485,8 @@ v0.0.73 将所有分享文件名行（非光标行用面板打开时刻 `sharePa
 
 底部条释放后看板网格 kBrowseBottom 由 648 延至 712，行高增加约 16px，封面显示更大。drawSidebar 新增 hints/hintCount 参数（默认空保持兼容）。版本号同步 0.0.94。
 
+构建与部署：提交 （首推 8c46f05 因访问 CloudBrowser 私有成员 connected 构建失败，改为公开的 connectedSession()），[Actions #170](https://github.com/Annihilatexv/Ntream/actions/runs/51740942484)  与  均 success（#169 run 51740568837 构建失败仅涉及该访问权限，host-tests 本身 success）。产物 （ID ），ZIP SHA-256 `6e584cb3b4a3ef8d7631b017e0bba10d437e42c2a8d8ab52face194780e000d9`，NRO 4,036,060 字节，SHA-256 `146fda0ea2200f85c3c074f09e7e99253ee6bb419269b483479191def4aa1a20`，内嵌 `Ntream/0.0.94`。已部署至 `192.168.1.171:5000` 的 `SD:/switch/Ntream/Ntream.nro`，上传回读与最终回读哈希一致；旧版备份 `Ntream-before-v0.0.94.nro`。看板精简、侧边栏按键提示与封面放大待真机验收。
+
 ## v0.0.93 分享大小、下载分组层级与看板布局
 
 - 分享转存列表新增文件大小列。
