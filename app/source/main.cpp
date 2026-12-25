@@ -27,7 +27,7 @@
 
 namespace {
 using namespace ntream;
-constexpr const char* Version = "0.1.15";
+constexpr const char* Version = "0.1.16";
 std::string readFile(const std::string& path, std::size_t limit) {
     std::ifstream file(path, std::ios::binary);
     if (!file) throw std::runtime_error("Cannot open configuration/resource file");
@@ -281,7 +281,7 @@ int main() {
     if (!ui.initialize()) {
         ui.close();
         consoleInit(nullptr);
-        std::printf("Ntream v0.1.15: graphics/shared font initialization failed. Press + to exit.\n");
+        std::printf("Ntream v0.1.16: graphics/shared font initialization failed. Press + to exit.\n");
         padConfigureInput(1, HidNpadStyleSet_NpadStandard);
         PadState fallbackPad;
         padInitializeDefault(&fallbackPad);
@@ -1678,7 +1678,7 @@ int main() {
                     ui.roundRect(xx,yy,ww,hh,ntream::theme::radiusSmall,imagePanel);
                     const auto it=cache.find(url);
                     if(it!=cache.end() && !it->second.pixels.empty())
-                        ui.coverRounded(xx,yy,ww,hh,ntream::theme::radiusSmall,it->second);
+                        ui.coverCropped(xx,yy,ww,hh,ntream::theme::radiusSmall,it->second);
                     else ui.text(xx+10,yy+hh/2-10,url.empty()?"暂无图片":it==cache.end()?"加载图片中…":it->second.error,17,muted,ww-20);
                 };
                 ui.roundRect(x,y,w,heroH,ntream::theme::radiusCard,panel);

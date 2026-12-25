@@ -183,6 +183,31 @@ void SearchUi::coverRounded(int x, int y, int width, int height, int radius, con
     }
 }
 
+void SearchUi::coverCropped(int x, int y, int width, int height, int radius, const Cover& cover) {
+    roundRect(x,y,width,height,radius,ntream::theme::imageAlpha);
+    if(!pixels || cover.width<=0 || cover.height<=0 ||
+        cover.pixels.size()!=static_cast<std::size_t>(cover.width)*cover.height) return;
+    // Center-crop the source to the box aspect so screenshots are never squashed.
+    const double srcAR=static_cast<double>(cover.width)/cover.height;
+    const double boxAR=static_cast<double>(width)/height;
+    int cropW=cover.width, cropH=cover.height;
+    if(srcAR>boxAR) cropW=static_cast<int>(cover.height*boxAR);
+    else cropH=static_cast<int>(cover.width/boxAR);
+    const int offX=(cover.width-cropW)/2, offY=(cover.height-cropH)/2;
+    for(int row=std::max(clipTop,y);row<std::min(clipBottom,y+height);++row){
+        const int dy=row-y;
+        for(int col=std::max(0,x);col<std::min(1280,x+width);++col){
+            const int dx=col-x;
+            int cx=0,cy=0;
+            if(dx<radius)cx=radius-dx; else if(col>=x+width-radius)cx=col-(x+width-radius-1);
+            if(dy<radius)cy=radius-dy; else if(row>=y+height-radius)cy=row-(y+height-radius-1);
+            if(cx>0&&cy>0&&cx*cx+cy*cy>radius*radius)continue;
+            const int sy=offY+dy*cropH/height, sx=offX+dx*cropW/width;
+            pixels[row*stride+col]=cover.pixels[sy*cover.width+sx];
+        }
+    }
+}
+
 void SearchUi::fileIcon(int x, int y, int kind, bool focused) {
     (void)focused;
     icon(x, y, 24, kind==0?2:kind==1?14:kind==2?13:12, kind==0?ntream::theme::gold:ntream::theme::textSecondary);
