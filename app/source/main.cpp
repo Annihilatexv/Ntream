@@ -27,7 +27,7 @@
 
 namespace {
 using namespace ntream;
-constexpr const char* Version = "0.0.99";
+constexpr const char* Version = "0.1.00";
 std::string readFile(const std::string& path, std::size_t limit) {
     std::ifstream file(path, std::ios::binary);
     if (!file) throw std::runtime_error("Cannot open configuration/resource file");
@@ -281,7 +281,7 @@ int main() {
     if (!ui.initialize()) {
         ui.close();
         consoleInit(nullptr);
-        std::printf("Ntream v0.0.99: graphics/shared font initialization failed. Press + to exit.\n");
+        std::printf("Ntream v0.1.00: graphics/shared font initialization failed. Press + to exit.\n");
         padConfigureInput(1, HidNpadStyleSet_NpadStandard);
         PadState fallbackPad;
         padInitializeDefault(&fallbackPad);
@@ -762,7 +762,7 @@ int main() {
     constexpr int kBrowseBottom=712;
     auto browseCellW=[&] { return (ntream::theme::contentW-(kBrowseColumns-1)*kBrowseGap)/kBrowseColumns; };
     auto browsePitchX=[&] { return browseCellW()+kBrowseGap; };
-    auto browseGridTop=[&] { return browseFilterY()+38+10; };
+    auto browseGridTop=[&] { return 16+48+10; };
     auto browseCellH=[&] { return std::max(88,(kBrowseBottom-browseGridTop()-(kBrowseRows-1)*kBrowseGap)/kBrowseRows); };
     auto browsePitchY=[&] { return browseCellH()+kBrowseGap; };
     load();
@@ -1030,19 +1030,27 @@ int main() {
                 else if (tab == 0 && (mode != BrowseMode::Latest || detail)) {
                     mode = BrowseMode::Latest; page = 1; sourceFocus = false; requestReload();
                 }
-            } else if (!detail && x >= ntream::theme::contentX && x < ntream::theme::contentX + 1104 && y >= 16 && y < 102) {
-                const int col = (x - ntream::theme::contentX) / 246, row = (y - 16) / 48;
-                const int off = (x - ntream::theme::contentX) % 246;
-                const auto slot = static_cast<std::size_t>(row * 4 + col);
-                if (off < 234 && (y - 16) % 48 < 40) {
-                    if (slot < sources.size()) {
-                        if (mode == BrowseMode::Search) { mode = BrowseMode::Latest; }
-                        sourceFocus = true;
-                        switchSource(slot);
-                    }
-                } else if (slot >= sources.size() && slot < sources.size()+1 && off < 120 && (y - 16) < 40) {
-                    // Search pill right of the source pills.
+            } else if (!detail && x >= ntream::theme::contentX && x < 1244 && y >= 16 && y < 56) {
+                // Top row: source pills (dynamic pitch), then 搜索/筛选/页码 pills.
+                const int searchW=104, toolGap=10, filterW=104, pageW=176;
+                const int pageX=1244-pageW, filterX2=pageX-toolGap-filterW;
+                const int pitch=std::min(246, (filterX2-toolGap-ntream::theme::contentX)/std::max<std::size_t>(1,sources.size()));
+                const int rel = x - ntream::theme::contentX;
+                const auto slot = static_cast<std::size_t>(rel / pitch);
+                const int off = rel % pitch;
+                if (off < pitch-12 && slot < sources.size()) {
+                    if (mode == BrowseMode::Search) { mode = BrowseMode::Latest; }
+                    sourceFocus = true;
+                    switchSource(slot);
+                } else if (x >= ntream::theme::contentX + static_cast<int>(sources.size())*pitch + 4 && x < ntream::theme::contentX + static_cast<int>(sources.size())*pitch + 4 + searchW) {
                     buttons |= HidNpadButton_Minus;
+                } else if (x >= filterX2 && x < filterX2+filterW) {
+                    pageJumpOpen=false;
+                    openFilter(0);
+                } else if (x >= pageX && x < pageX+pageW) {
+                    pageJumpMax = std::max<std::size_t>(pageJumpMax, page+5);
+                    pageJumpTop = page > 3 ? page-3 : 1;
+                    pageJumpOpen = !pageJumpOpen; dirty = true;
                 }
             } else if (!detail && pageJumpOpen && x >= 1024 && x < 1246 && y >= browseFilterY()-8 && y < browseFilterY()+8+8*44+26) {
                 const int ry0 = browseFilterY()-8;
@@ -1056,14 +1064,6 @@ int main() {
                     }
                     pageJumpOpen = false; dirty = true;
                 }
-            } else if (!detail && mode != BrowseMode::Search && x >= ntream::theme::contentX && x < 978 && y >= browseFilterY() && y < browseFilterY()+38) {
-                pageJumpOpen=false;
-                openFilter(static_cast<std::size_t>((x-ntream::theme::contentX)/330));
-            } else if (!detail && mode != BrowseMode::Search && x >= 1032 && x < 1244 && y >= browseFilterY() && y < browseFilterY()+38) {
-                // Page indicator: open the jump list around the current page.
-                pageJumpMax = std::max<std::size_t>(pageJumpMax, page+5);
-                pageJumpTop = page > 3 ? page-3 : 1;
-                pageJumpOpen = !pageJumpOpen; dirty = true;
             } else if (!detail && x >= ntream::theme::contentX && x < 1244 && y >= browseGridTop() &&
                        y < browseGridTop()+kBrowseRows*browsePitchY()-kBrowseGap) {
                 pageJumpOpen=false;
@@ -1592,43 +1592,50 @@ int main() {
                 ui.text(ntream::theme::contentX+14, browseFilterY()+6, status, 19, mint, ntream::theme::contentW-28);
             }
             // Top-right theme toggle (Phosphor moon / sun, tinted)
-            // Theme toggle: bare icon, muted tint, aligned with the top bar.
-            ui.themedIcon(1197, 25, ntream::theme::current()==ntream::theme::Mode::Dark?4:5, ntream::theme::textTertiary);
+            // Theme toggle: circular capsule, rich color per state.
+            const bool dark = ntream::theme::current()==ntream::theme::Mode::Dark;
+            // Sun: warm yellow; moon: pale periwinkle in dark mode, indigo in light.
+            const auto iconColor = dark ? RGBA8_MAXALPHA(255,205,80) : RGBA8_MAXALPHA(110,130,230);
+            ui.roundRect(1186,13,50,50,25, dark ? RGBA8(255,205,80,36) : RGBA8(110,130,230,36), 255);
+            ui.themedIcon(1199, 27, dark?4:5, iconColor);
             if (!detail) {
+                // Top row: source pills, then 搜索, 筛选, 页码 — all on one line.
+                // Source pill pitch shrinks when many sources would collide with
+                // the fixed right-side controls.
+                const int searchW=104, toolGap=10, filterW=104, pageW=176;
+                const int pageX=1244-pageW;                 // 页码 anchored right
+                const int filterX2=pageX-toolGap-filterW;   // 筛选 left of 页码
+                const int pillsRight=filterX2-toolGap;      // pills must end before 筛选
+                const int pitch=std::min(246, (pillsRight-ntream::theme::contentX)/std::max<std::size_t>(1,sources.size()));
+                const int pillW=pitch-12;
                 const auto current = mode == BrowseMode::Search ? sources.size() : sourceIndex();
                 for (std::size_t i = 0; i < sources.size(); ++i) {
-                    const int x = ntream::theme::contentX + static_cast<int>(i % 4) * 246;
-                    const int y = 16 + static_cast<int>(i / 4) * 48;
+                    const int x = ntream::theme::contentX + static_cast<int>(i) * pitch;
                     const bool activeSource = i == current;
-                    if (activeSource && sourceFocus) ui.roundRect(x, y, 234, 40, ntream::theme::radiusPill, accent);
-                    ui.roundRect(x, y, 234, 40, ntream::theme::radiusPill, activeSource ?
+                    if (activeSource && sourceFocus) ui.roundRect(x, 16, pillW, 40, ntream::theme::radiusPill, accent);
+                    ui.roundRect(x, 16, pillW, 40, ntream::theme::radiusPill, activeSource ?
                         RGBA8_MAXALPHA(10,132,255) : ntream::theme::card, activeSource?210:220);
-                    ui.text(x + 14, y + 8, sources[i].name, 19, activeSource ? white : muted, 208);
+                    ui.text(x + 12, 24, sources[i].name, 18, activeSource ? white : muted, pillW-24);
                 }
-                // Aggregate search button sits right of the source pills,
-                // sized like a source pill so the touch target is comfortable.
-                const int searchX = ntream::theme::contentX + static_cast<int>(std::min<std::size_t>(sources.size(),4))*246;
+                // Search pill right of the source pills.
+                const int searchX = ntream::theme::contentX + static_cast<int>(sources.size()) * pitch + 4;
                 const bool searchActive = mode == BrowseMode::Search;
-                ui.roundRect(searchX, 16, 120, 40, ntream::theme::radiusPill, searchActive ?
+                ui.roundRect(searchX, 16, searchW, 40, ntream::theme::radiusPill, searchActive ?
                     RGBA8_MAXALPHA(10,132,255) : ntream::theme::card, searchActive?210:220);
-                ui.themedIcon(searchX+14, 26, 1, searchActive ? white : muted);
-                ui.text(searchX+44, 24, "搜索", 18, searchActive ? white : muted, 70);
+                ui.themedIcon(searchX+12, 26, 1, searchActive ? white : muted);
+                ui.text(searchX+40, 24, "搜索", 18, searchActive ? white : muted, 56);
                 if (mode != BrowseMode::Search) {
-                    const auto filters = currentFilters();
-                    for (std::size_t i = 0; i < filters.size(); ++i) {
-                        const int x = ntream::theme::contentX +  static_cast<int>(i)*372;
-                        ui.roundRect(x, browseFilterY(), 318, 38, ntream::theme::radiusSmall, ntream::theme::cardElevated, 230);
-                        ui.text(x+14, browseFilterY()+6, filters[i].label + "  " +
-                            filters[i].options[siteFilterIndex(filters[i],prefs)].label, 19, mint, 268);
-                        ui.themedIcon(x+284, browseFilterY()+7, 9, accent);
-                    }
-                    if (filters.empty()) ui.text(ntream::theme::contentX+6,browseFilterY()+10,nativeBrowse()?"Switch 游戏历史目录 / 按更新时间":"自定义来源 / 原始订阅",19,muted,720);
-                    // Page indicator sits right of the filter buttons; tap to jump.
-                    ui.roundRect(1032, browseFilterY(), 212, 38, ntream::theme::radiusSmall,
+                    // Single 筛选 pill opens the grouped filter popover.
+                    const bool filterActive = filterOpen;
+                    ui.roundRect(filterX2, 16, filterW, 40, ntream::theme::radiusPill, filterActive ?
+                        ntream::theme::focus : ntream::theme::card, 220);
+                    ui.themedIcon(filterX2+12, 26, 20, filterActive ? white : mint);
+                    ui.text(filterX2+40, 24, "筛选", 18, filterActive ? white : mint, 56);
+                    // Page indicator pill, tap to jump.
+                    ui.roundRect(pageX, 16, pageW, 40, ntream::theme::radiusPill,
                         pageJumpOpen ? ntream::theme::focus : ntream::theme::card, 220);
-                    ui.text(1052, browseFilterY()+6, "第 " + std::to_string(page) + " 页" +
-                        (games.empty() ? std::string{} : " · " + std::to_string(games.size()) + " 项"), 19, mint, 168);
-                    ui.themedIcon(1218, browseFilterY()+9, 9, accent);
+                    ui.text(pageX+14, 24, "第 " + std::to_string(page) + " 页" +
+                        (games.empty() ? std::string{} : " · " + std::to_string(games.size()) + " 项"), 17, mint, pageW-24);
                 }
             }
             if (detail && !games.empty()) {
