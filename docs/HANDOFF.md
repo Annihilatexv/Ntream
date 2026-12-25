@@ -486,6 +486,8 @@ v0.0.73 将所有分享文件名行（非光标行用面板打开时刻 `sharePa
 - 看板 coverH cellH-42→cellH-34（+8px）。
 - 版本号同步 0.1.11。
 
+构建与部署：提交 `c2613d0`，[Actions #190](https://github.com/Annihilatexv/Ntream/actions/runs/51807752229) `build` 与 `host-tests` 均 success。产物 `Ntream-v0.1.11`（ID `17857006981`），ZIP SHA-256 `68f5486e5dbfe16b98a6e3363d027ee521194bb14a1a5e2c5c94484261cd50a0`，NRO 4,044,252 字节，SHA-256 `d34c279e47222314f6305b9d99a444a74c3efe80320c7ab4d3ff8c1e1c9a9b94`，内嵌 `Ntream/0.1.11`。已部署至 `192.168.1.171:5000`，上传回读与最终回读哈希一致；旧版备份 `Ntream-before-v0.1.11.nro`。待真机验收。
+
 ## v0.1.10 对比度与间距修复
 
 - 依据真机相册截图诊断：浅色模式主题图标色(110,130,230)与胶囊底色同色系导致不可见，浅色模式图标改为深靛蓝 RGBA(72,92,208)；download_ui 同步。
