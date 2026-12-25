@@ -27,7 +27,7 @@
 
 namespace {
 using namespace ntream;
-constexpr const char* Version = "0.2.4";
+constexpr const char* Version = "0.3.0";
 std::string readFile(const std::string& path, std::size_t limit) {
     std::ifstream file(path, std::ios::binary);
     if (!file) throw std::runtime_error("Cannot open configuration/resource file");
@@ -281,7 +281,7 @@ int main() {
     if (!ui.initialize()) {
         ui.close();
         consoleInit(nullptr);
-        std::printf("Ntream v0.2.4: graphics/shared font initialization failed. Press + to exit.\n");
+        std::printf("Ntream v0.3.0: graphics/shared font initialization failed. Press + to exit.\n");
         padConfigureInput(1, HidNpadStyleSet_NpadStandard);
         PadState fallbackPad;
         padInitializeDefault(&fallbackPad);
@@ -495,7 +495,6 @@ int main() {
     bool detailLoading=false, detailStarted=false;
     std::size_t screenshotIndex=0;
     int detailScroll=0, detailMaxScroll=0, detailTouchX=0, detailTouchY=0;
-    int galleryTop=0, accountButtonTop=-1000;
     bool detailGesture=false, detailDragged=false;
     std::string accountMessage;
     LoginJob loginJob;
@@ -586,8 +585,19 @@ int main() {
     constexpr std::size_t shareDirVisibleRows=5;
     auto shareDirFirst=[&] { return shareDirSelected/shareDirVisibleRows*shareDirVisibleRows; };
     std::string shareDirStatus;
-    struct LinkRowHit { int top, bottom; std::size_t shareIndex; };
-    std::vector<LinkRowHit> linkRowHits;
+    struct DetailGeom {
+        int top=112, bottom=708, x=0, w=0, heroH=224, totalH=0;
+        struct R { int x=0,y=0,w=0,h=0; };
+        R hero, cover, btnPrimary, btnSecondary, gallery, introCard;
+        int galleryPanelY=0, galleryPanelH=184;
+        int galleryTitleY=0, resourcesTitleY=0, introTitleY=0;
+        struct Thumb { int x=0,y=0,w=0,h=0; std::size_t shot=0; };
+        std::vector<Thumb> thumbs;
+        struct Res { int x=0,y=0,w=0,h=0; std::size_t linkIndex=0; bool transferable=false; };
+        std::vector<Res> resRows;
+        std::vector<std::string> intro;
+        bool accountAvailable=false;
+    };
     auto refreshShareLinks=[&] {
         shareLinks.clear();
         if (detail && !games.empty() && detailSource < games[selected].listings.size() &&
@@ -742,17 +752,114 @@ int main() {
     auto moveScroll=[&](int amount) {
         detailScroll=std::clamp(detailScroll+amount,0,detailMaxScroll);dirty=true;
     };
+    // Single source of truth for detail page geometry: draw AND touch both
+    // consume this so positions can never drift apart.
+    auto computeDetailGeom=[&]() {
+        DetailGeom G;
+        G.top=112; G.bottom=708;
+        G.x=ntream::theme::contentX+6;
+        G.w=ntream::theme::contentW-12;
+        G.heroH=224;
+        const int pad=14;
+        const bool haveListing=detail && !games.empty() && selected<games.size() && detailSource<games[selected].listings.size();
+        const std::string sourceId = haveListing ? games[selected].listings[detailSource].sourceId : std::string{};
+        if(haveListing){
+            const auto& listing=games[selected].listings[detailSource];
+            G.intro=detailLines(!detailData.introduction.empty()?detailData.introduction:
+                !listing.summary.empty()?listing.summary:
+                detailLoading?"正在读取游戏介绍…":"来源未提供可识别的游戏介绍",78);
+            G.accountAvailable=!siteAccountPage(listing).empty();
+        } else {
+            G.intro=detailLines("来源未提供可识别的游戏介绍",78);
+            G.accountAvailable=false;
+        }
+        // Unscrolled layout cursor uy.
+        int uy=G.top;
+        G.hero={G.x, uy, G.w, G.heroH};
+        G.cover={G.x+pad, uy+pad, 168, G.heroH-2*pad};
+        const int fx=G.cover.x+G.cover.w+20;
+        const int fw=G.x+G.w-pad-fx;
+        const int btnH=44, btnGap=12, twoW=(fw-btnGap)/2;
+        const int btnY=uy+G.heroH-pad-btnH;
+        G.btnPrimary={fx, btnY, twoW, btnH};
+        G.btnSecondary={fx+twoW+btnGap, btnY, fw-twoW-btnGap, btnH};
+        uy+=G.heroH+14;
+        uy+=34; // gallery header
+        G.galleryTitleY=uy-30;
+        G.gallery={G.x, uy, G.w, 184};
+        G.galleryPanelY=uy; G.galleryPanelH=184;
+        const std::size_t n=detailData.screenshots.size();
+        const int show=static_cast<int>(std::min<std::size_t>(3,n));
+        if(n>0 && show>0){
+            const std::size_t base=(screenshotIndex/show)*show;
+            const int sideLane=56, gapT=12, vPad=18;
+            const int availW=G.w-2*sideLane-(show-1)*gapT;
+            const int tw=availW/show;
+            const int th=184-2*vPad;
+            const int stripW=tw*show+(show-1)*gapT;
+            const int sx=G.x+(G.w-stripW)/2;
+            for(int i=0;i<show;++i)
+                G.thumbs.push_back({sx+i*(tw+gapT), uy+vPad, tw, th, (base+i)%n});
+        }
+        uy+=184+14;
+        uy+=34; // resources header
+        G.resourcesTitleY=uy-30;
+        const int rowH=50, rowGap=8;
+        for(std::size_t i=0;i<detailData.links.size();++i){
+            const auto& link=detailData.links[i];
+            const bool transferable = sourceId=="gamer520" &&
+                !quarkShareLink(link.url).empty() && !parseQuarkShareUrl(link.url).pwdId.empty();
+            G.resRows.push_back({G.x+pad, uy, G.w-2*pad, rowH, i, transferable});
+            uy+=rowH+rowGap;
+        }
+        uy+=14;
+        uy+=34; // intro header
+        G.introTitleY=uy-30;
+        const int introH=static_cast<int>(G.intro.size())*28+20;
+        G.introCard={G.x, uy, G.w, introH};
+        uy+=introH+12;
+        G.totalH=uy-G.top;
+        detailMaxScroll=std::max(0,G.totalH-(G.bottom-G.top));
+        detailScroll=std::clamp(detailScroll,0,detailMaxScroll);
+        // Shift to screen coordinates.
+        const int sc=detailScroll;
+        auto off=[sc](DetailGeom::R r){ r.y-=sc; return r; };
+        G.hero=off(G.hero); G.cover=off(G.cover);
+        G.btnPrimary=off(G.btnPrimary); G.btnSecondary=off(G.btnSecondary);
+        G.gallery=off(G.gallery); G.introCard=off(G.introCard);
+        G.galleryPanelY-=sc;
+        G.galleryTitleY-=sc; G.resourcesTitleY-=sc; G.introTitleY-=sc;
+        for(auto& th:G.thumbs) th.y-=sc;
+        for(auto& rr:G.resRows) rr.y-=sc;
+        return G;
+    };
+    auto openAccountLogin=[&] {
+        const auto url=siteAccountPage(games[selected].listings[detailSource]);
+        if(url.empty()) { message="此来源暂无账号登录"; dirty=true; return; }
+        loginOpen=true;loginFocus=0;loginCode.clear();loginQr={};
+        accountMessage="正在读取原站公开登录页面…";
+        if(!loginJob.active && networkReady) {
+            loginJob.article=url;loginJob.error.clear();loginJob.qr={};
+            loginJob.cancel.store(false);loginJob.done.store(false);
+            if(R_SUCCEEDED(threadCreate(&loginJob.thread,fetchLogin,&loginJob,nullptr,256*1024,0x2c,-2))) {
+                loginJob.active=R_SUCCEEDED(threadStart(&loginJob.thread));
+                if(!loginJob.active) threadClose(&loginJob.thread);
+            }
+        }
+        if(!loginJob.active) accountMessage="登录页面暂不可读取";
+        dirty=true;
+    };
     auto resetDetail=[&] {
         if(detailJob.active) detailJob.cancel.store(true,std::memory_order_relaxed);
         if(resourceJob.active) resourceJob.cancel.store(true,std::memory_order_relaxed);
         if(shareJob.active) shareJob.cancel.store(true,std::memory_order_relaxed);
         if(dirJob.active) dirJob.cancel.store(true,std::memory_order_relaxed);
         shareMenuOpen=false;shareActionOpen=false;shareDirOpen=false;
-        shareLinks.clear();linkRowHits.clear();
+        shareLinks.clear();
         resourceStarted=false;resourceLoading=false;
         detailKey.clear(); detailData={}; detailLoading=false; detailStarted=false;
         screenshotIndex=0; detailScroll=0; detailMaxScroll=0; detailGesture=false;detailDragged=false;
-        accountButtonTop=-1000;accountMessage.clear();dirty=true;
+        accountMessage.clear();dirty=true;
     };
     auto browseFilterY=[&] {
         const int rows=std::max(1,static_cast<int>((sources.size()+3)/4));
@@ -979,30 +1086,58 @@ int main() {
                 else if(x<350 || x>1130 || y<150 || y>580) buttons|=HidNpadButton_B;
             }
         } else if (!themeIconTap && detail && !games.empty()) {
+            const auto G = computeDetailGeom();
             if(touching && !touchHeld) {
                 detailTouchX=touch.touches[0].x; detailTouchY=touch.touches[0].y;
                 detailGesture=true;detailDragged=false;
-                if(detailTouchY>=674 || detailTouchX<ntream::theme::sidebarWidth) {buttons|=HidNpadButton_B;detailGesture=false;}
             } else if(touching && detailGesture) {
                 const int x=touch.touches[0].x, y=touch.touches[0].y;
                 const int dx=x-detailTouchX,dy=y-detailTouchY;
-                if(detailTouchY>=galleryTop && detailTouchY<galleryTop+184 && std::abs(dx)>75 && std::abs(dx)>std::abs(dy)*2) {
+                const bool inGallery = detailTouchY>=G.gallery.y && detailTouchY<G.gallery.y+G.gallery.h;
+                if(inGallery && std::abs(dx)>75 && std::abs(dx)>std::abs(dy)*2) {
                     moveShot(dx<0?1:-1);detailGesture=false;
                 } else if(std::abs(dy)>10) {
                     moveScroll(-dy);detailTouchX=x;detailTouchY=y;detailDragged=true;
                 }
             } else if(!touching && touchHeld && detailGesture) {
-                if(!shareMenuOpen && !shareActionOpen && !shareDirOpen &&
-                   !detailDragged && detailTouchY>=116 && detailTouchY<712 &&
-                   detailTouchX>=ntream::theme::contentX && detailTouchX<ntream::theme::contentRight) {
-                    bool hitLink=false;
-                    for(const auto& row:linkRowHits)
-                        if(detailTouchY>=row.top && detailTouchY<row.bottom) {openShareMenu(row.shareIndex);hitLink=true;break;}
-                    if(!hitLink && detailTouchY>=accountButtonTop && detailTouchY<accountButtonTop+44)
-                        buttons|=HidNpadButton_A;
-                } else if(!detailDragged && detailTouchY>=galleryTop && detailTouchY<galleryTop+184) {
-                    if(detailTouchX<ntream::theme::contentX+80) moveShot(-1);
-                    else if(detailTouchX>ntream::theme::contentRight-80) moveShot(1);
+                const int tx=detailTouchX, ty=detailTouchY;
+                if(!detailDragged) {
+                    // Sidebar nav (route to 游戏源 / 网盘 / 下载任务).
+                    if(tx<ntream::theme::sidebarWidth && ty>=140 && ty<330) {
+                        const int tab=(ty-136)/64;
+                        detail=false; resetDetail();
+                        if(tab==1) downloads.show(false);
+                        else if(tab==2) downloads.show(true);
+                        dirty=true;
+                    }
+                    else if(!shareMenuOpen && !shareActionOpen && !shareDirOpen) {
+                        auto inRect=[&](const DetailGeom::R& r){ return tx>=r.x && tx<r.x+r.w && ty>=r.y && ty<r.y+r.h; };
+                        if(inRect(G.btnPrimary)) {
+                            if(shareLinks.empty()){ message="暂无可转存的夸克分享"; dirty=true; }
+                            else openShareMenu(0);
+                        } else if(inRect(G.btnSecondary)) {
+                            if(G.accountAvailable) openAccountLogin();
+                            else { detailCache.erase(detailKey); resetDetail(); }
+                        } else {
+                            bool consumed=false;
+                            for(const auto& th : G.thumbs){
+                                if(tx>=th.x && tx<th.x+th.w && ty>=th.y && ty<th.y+th.h){
+                                    screenshotIndex=th.shot; screenshotViewer=true; dirty=true; consumed=true; break;
+                                }
+                            }
+                            if(!consumed) for(const auto& rr : G.resRows){
+                                if(rr.y<G.top || rr.y+rr.h>G.bottom) continue;
+                                if(tx>=rr.x && tx<rr.x+rr.w && ty>=rr.y && ty<rr.y+rr.h){
+                                    if(rr.transferable){
+                                        const auto& link=detailData.links[rr.linkIndex];
+                                        const auto it=std::find(shareLinks.begin(),shareLinks.end(),link.url);
+                                        if(it!=shareLinks.end()) openShareMenu(static_cast<std::size_t>(std::distance(shareLinks.begin(),it)));
+                                    } else { message="该资源为外部链接，请使用电脑浏览器打开"; dirty=true; }
+                                    consumed=true; break;
+                                }
+                            }
+                        }
+                    }
                 }
                 detailGesture=false;
             }
@@ -1216,26 +1351,12 @@ int main() {
                 if((buttons & HidNpadButton_R) && detailSource+1<count) {++detailSource;resetDetail();}
                 if(buttons & HidNpadButton_Y) {detailCache.erase(detailKey);resetDetail();}
                 if(buttons & HidNpadButton_A) {
-                    const bool galleryVisible=!detailData.screenshots.empty() &&
-                        galleryTop+184 > 116 && galleryTop < 712;
-                    if(galleryVisible){screenshotViewer=true;dirty=true;}
-                    else {
-                    const auto url=siteAccountPage(games[selected].listings[detailSource]);
-                    if(!url.empty()) {
-                        loginOpen=true;loginFocus=0;loginCode.clear();loginQr={};
-                        accountMessage="正在读取原站公开登录页面…";
-                        if(!loginJob.active && networkReady) {
-                            loginJob.article=url;loginJob.error.clear();loginJob.qr={};
-                            loginJob.cancel.store(false);loginJob.done.store(false);
-                            if(R_SUCCEEDED(threadCreate(&loginJob.thread,fetchLogin,&loginJob,nullptr,256*1024,0x2c,-2))) {
-                                loginJob.active=R_SUCCEEDED(threadStart(&loginJob.thread));
-                                if(!loginJob.active) threadClose(&loginJob.thread);
-                            }
-                        }
-                        if(!loginJob.active) accountMessage="登录页面暂不可读取";
-                        dirty=true;
-                    }
-                    }
+                    // A = preview screenshots if any; otherwise the primary action.
+                    if(!detailData.screenshots.empty()){ screenshotViewer=true; dirty=true; }
+                    else if(!shareLinks.empty()) openShareMenu(0);
+                    else if(siteAccountPage(games[selected].listings[detailSource]).empty())
+                        { message="暂无可转存的夸克分享"; dirty=true; }
+                    else openAccountLogin();
                 }
                 const auto held=padGetButtons(&pad);
                 if(held & HidNpadButton_StickLUp) moveScroll(-12);
@@ -1648,32 +1769,12 @@ int main() {
                 }
             }
             if (detail && !games.empty()) {
-                const auto& game=games[selected];const auto& listing=game.listings[detailSource];
-                linkRowHits.clear();
-                const int top=116, bottom=712, x=ntream::theme::contentX+6, w=ntream::theme::contentW-12;
-                const int heroPad=14, resTitleH=32, rowH=56, rowGap=8;
-                const int maxQuick=4;
+                const auto& game=games[selected];
+                const auto& listing=game.listings[detailSource];
                 const auto panel=ntream::theme::panelAlpha;
                 const auto imagePanel=ntream::theme::imageAlpha;
-                const auto intro=detailLines(!detailData.introduction.empty()?detailData.introduction:
-                    !listing.summary.empty()?listing.summary:
-                    detailLoading?"正在读取游戏介绍…":"来源未提供可识别的游戏介绍",78);
-                const bool accountAvailable=!siteAccountPage(listing).empty();
-                accountButtonTop=-1000;
-                const bool diagnostic=!accountAvailable && listing.sourceId=="gamer520" && !detailLoading && detailData.links.empty();
-                const auto diagnosticLines=diagnostic?detailLines(detailData.resourceDiagnostics.empty()?
-                    (detailData.error.empty()?"详情未返回资源诊断":detailData.error):detailData.resourceDiagnostics,88):std::vector<std::string>{};
-                int quickRows=static_cast<int>(std::min<std::size_t>(detailData.links.size(),maxQuick));
-                if(diagnostic) quickRows=std::max(1,std::min(3,static_cast<int>(diagnosticLines.size())));
-                const int resRowsH = quickRows>0 ? (quickRows*rowH+(quickRows-1)*rowGap) : rowH;
-                const int accountH = accountAvailable ? 44 : 0;
-                const int heroH = std::max(212, 2*heroPad + resTitleH + resRowsH + accountH);
-                const int galleryPanelH = 184, galleryBlockTotal = 36 + galleryPanelH + 20;
-                const int introH = static_cast<int>(intro.size())*29 + 20;
-                const int totalH = heroH + 16 + galleryBlockTotal + 36 + introH + 16;
-                detailMaxScroll = std::max(0, totalH - (bottom - top));
-                detailScroll = std::clamp(detailScroll, 0, detailMaxScroll);
-                int y = top - detailScroll;
+                const auto G = computeDetailGeom();
+                const int top=G.top, bottom=G.bottom, x=G.x, w=G.w;
                 ui.clipVertical(top, bottom);
                 auto drawImage=[&](int xx,int yy,int ww,int hh,const std::string& url,bool contain=false) {
                     ui.roundRect(xx,yy,ww,hh,ntream::theme::radiusSmall,imagePanel);
@@ -1686,87 +1787,70 @@ int main() {
                         ui.text(xx+14, yy+hh/2-11, msg, 17, muted, ww-28);
                     }
                 };
-                // HERO CARD: left cover well (fills block height), right resources.
-                ui.roundRect(x, y, w, heroH, ntream::theme::radiusCard, panel);
-                const int cw = 300, ch = heroH - 2*heroPad;
-                drawImage(x+heroPad, y+heroPad, cw, ch, wantedCover, true);
-                const int rx = x + heroPad + cw + 16, rw = w - (rx - x) - heroPad;
-                ui.text(rx, y+heroPad, "游戏资源", 20, white, 120);
-                const auto quickStatus = detailLoading ? "正在获取完整详情…" :
-                    detailData.error.empty() ? (detailData.links.empty() ?
-                        (resourceLoading ? "正在识别资源二维码…" : (detailData.resourceStatus.empty() ? "暂无可用资源" : detailData.resourceStatus)) :
-                        "已识别 "+std::to_string(detailData.links.size())+" 条资源") : detailData.error;
-                ui.filename(rx+104, y+heroPad+3, quickStatus, 15, muted, rw-104);
-                int ry = y + heroPad + resTitleH;
-                if(diagnostic){
-                    for(std::size_t i=0; i<diagnosticLines.size() && i<3; ++i){ ui.text(rx, ry+6+static_cast<int>(i)*24, diagnosticLines[i], 15, muted, rw); }
-                    ry += resRowsH + rowGap;
-                } else if(detailData.links.empty()){
-                    ui.text(rx, ry+18, detailLoading?"正在获取公开资源…":resourceLoading?"正在本地识别二维码…":"本次响应没有资源候选，Y 重试", 16, muted, rw);
-                    ry += resRowsH + rowGap;
-                } else {
-                    for(std::size_t i=0; i<detailData.links.size() && i<maxQuick; ++i) {
-                        const auto& link=detailData.links[i];
-                        const bool transferable = listing.sourceId=="gamer520" &&
-                            !quarkShareLink(link.url).empty() && !parseQuarkShareUrl(link.url).pwdId.empty();
-                        ui.roundRect(rx, ry, rw, rowH, ntream::theme::radiusSmall, ntream::theme::cardElevated);
-                        ui.text(rx+14, ry+7, link.label, 16, white, rw-120);
-                        ui.filename(rx+14, ry+29, link.url, 14, muted, rw-120);
-                        const int px = rx + rw - 96, pw = 84, py = ry + 12;
-                        ui.roundRect(px, py, pw, 32, ntream::theme::radiusPill,
-                            transferable ? ntream::theme::accent : ntream::theme::card, 42);
-                        ui.text(px+8, py+7, transferable?"转存":"详情", 16, transferable?mint:muted, pw-16, true);
-                        if(transferable) {
-                            const auto found=std::find(shareLinks.begin(), shareLinks.end(), link.url);
-                            if(found!=shareLinks.end())
-                                linkRowHits.push_back({ry, ry+rowH, static_cast<std::size_t>(found-shareLinks.begin())});
-                        }
-                        ry += rowH + rowGap;
-                    }
-                }
-                if(accountAvailable){
-                    const int ay = y + heroH - heroPad - 40;
-                    accountButtonTop = ay;
-                    ui.roundRect(rx, ay, rw, 40, ntream::theme::radiusPill, ntream::theme::focus);
-                    ui.text(rx+14, ay+9, "A  微信验证码登录", 17, accent, rw-28);
-                }
+                // HERO CARD: portrait cover + facts + two action buttons.
+                ui.roundRect(G.hero.x, G.hero.y, G.hero.w, G.hero.h, ntream::theme::radiusCard, panel);
+                drawImage(G.cover.x, G.cover.y, G.cover.w, G.cover.h, wantedCover, true);
+                const int fx=G.cover.x+G.cover.w+20;
+                const int fw=G.hero.x+G.hero.w-14-fx;
+                ui.icon(fx, G.hero.y+16, 22, 0, accent);
+                ui.filename(fx+30, G.hero.y+18, listing.sourceName, 19, accent, fw-40);
+                int fy=G.hero.y+52;
+                if(!game.version.empty()){ ui.text(fx, fy, "版本  "+game.version, 16, textSecondary, fw); fy+=26; }
+                if(!game.updated.empty()){ ui.text(fx, fy, "更新  "+game.updated, 16, textSecondary, fw); fy+=26; }
+                if(!G.intro.empty()) ui.filename(fx, fy+4, G.intro.front(), 16, muted, fw);
+                const bool canTransfer=!shareLinks.empty();
+                ui.roundRect(G.btnPrimary.x, G.btnPrimary.y, G.btnPrimary.w, G.btnPrimary.h, ntream::theme::radiusPill,
+                    canTransfer ? ntream::theme::accent : ntream::theme::card, canTransfer?255:230);
+                ui.icon(G.btnPrimary.x+16, G.btnPrimary.y+10, 24, 3, canTransfer?white:muted);
+                ui.text(G.btnPrimary.x+48, G.btnPrimary.y+11, canTransfer?"转存并下载":"暂无可转存分享", 17, canTransfer?white:muted, G.btnPrimary.w-60);
+                const bool hasAccount=G.accountAvailable;
+                ui.roundRect(G.btnSecondary.x, G.btnSecondary.y, G.btnSecondary.w, G.btnSecondary.h, ntream::theme::radiusPill,
+                    ntream::theme::cardElevated, 230);
+                ui.icon(G.btnSecondary.x+16, G.btnSecondary.y+10, 24, hasAccount?26:13, accent);
+                ui.text(G.btnSecondary.x+48, G.btnSecondary.y+11, hasAccount?"账号登录":"刷新资源", 17, accent, G.btnSecondary.w-60);
 
-                // SCREENSHOT GALLERY CARD.
-                y += heroH + 16;
-                ui.text(x+12, y+4, "游戏截图", 22, white, 500);
-                const auto n = detailData.screenshots.size();
-                const int py = y + 36;
-                galleryTop = py; // touch/swipe tests use screen coords with this value
-                ui.roundRect(x, py, w, galleryPanelH, ntream::theme::radiusCard, panel);
+                // GALLERY CARD.
+                ui.text(x+12, G.galleryTitleY, "游戏截图", 22, white, 500);
+                const auto n=detailData.screenshots.size();
+                ui.roundRect(G.gallery.x, G.gallery.y, G.gallery.w, G.gallery.h, ntream::theme::radiusCard, panel);
                 if(n){
-                    const int thumbW=280, thumbH=156, gap=14;
-                    const int stripW = 3*thumbW + 2*gap;
-                    const int startX = x + (w - stripW)/2;
-                    const int ty = py + 20;
-                    const std::size_t show = std::min<std::size_t>(3, n);
-                    const std::size_t cur = screenshotIndex % show;
-                    for(std::size_t i=0; i<show; ++i){
-                        const int xx = startX + static_cast<int>(i)*(thumbW+gap);
-                        ui.roundRect(xx-2, ty-2, thumbW+4, thumbH+4, ntream::theme::radiusSmall+2,
-                            i==cur ? accent : ntream::theme::cardBorder);
-                        drawImage(xx, ty, thumbW, thumbH, detailData.screenshots[(screenshotIndex+i)%n]);
+                    for(const auto& th : G.thumbs){
+                        const bool cur = th.shot==screenshotIndex;
+                        ui.roundRect(th.x-2, th.y-2, th.w+4, th.h+4, ntream::theme::radiusSmall+2, cur?accent:ntream::theme::cardBorder);
+                        drawImage(th.x, th.y, th.w, th.h, detailData.screenshots[th.shot]);
                     }
-                    const int arrowY = ty + thumbH/2 - 11;
+                    const int arrowY = G.gallery.y + G.gallery.h/2 - 11;
                     ui.icon(x+14, arrowY, 22, 21, accent);
                     ui.icon(x+w-36, arrowY, 22, 22, accent);
-                    ui.text(x+w-92, py+8, std::to_string(cur+1)+" / "+std::to_string(n), 15, accent, 80);
+                    ui.text(x+w-104, G.galleryTitleY, std::to_string(screenshotIndex+1)+" / "+std::to_string(n), 15, accent, 92);
                 } else {
-                    ui.text(x+24, py+galleryPanelH/2-11,
+                    ui.text(x+24, G.gallery.y+G.gallery.h/2-11,
                         detailLoading?"正在获取游戏截图…":"来源未提供可识别的截图", 21, muted, w-48);
                 }
 
+                // RESOURCES CARD.
+                ui.text(x+12, G.resourcesTitleY, "游戏资源", 22, white, 500);
+                if(detailData.links.empty()){
+                    ui.text(x+16, G.resourcesTitleY+30+24, detailLoading?"正在获取公开资源…":resourceLoading?"正在本地识别二维码…":"本次响应没有资源候选，Y 重试", 16, muted, w-32);
+                }
+                for(const auto& rr : G.resRows){
+                    if(rr.y+rr.h < top || rr.y > bottom) continue;
+                    const auto& link=detailData.links[rr.linkIndex];
+                    ui.roundRect(rr.x, rr.y, rr.w, rr.h, ntream::theme::radiusSmall, ntream::theme::cardElevated);
+                    ui.icon(rr.x+14, rr.y+13, 22, rr.transferable?25:24, rr.transferable?mint:accent);
+                    ui.filename(rr.x+46, rr.y+7, link.label, 16, white, rr.w-180);
+                    ui.filename(rr.x+46, rr.y+27, link.url, 12, textTertiary, rr.w-180);
+                    const int px=rr.x+rr.w-96, pw=84;
+                    ui.roundRect(px, rr.y+10, pw, 30, ntream::theme::radiusPill, rr.transferable?ntream::theme::accent:ntream::theme::card, 42);
+                    ui.text(px+8, rr.y+15, rr.transferable?"转存":"外链", 15, rr.transferable?mint:muted, pw-16, true);
+                }
+
                 // INTRO CARD.
-                y = py + galleryPanelH + 20;
-                ui.text(x+12, y+2, "游戏介绍", 22, white, 600);
-                y += 36;
-                ui.roundRect(x, y, w, introH, ntream::theme::radiusCard, panel);
-                for(std::size_t i=0; i<intro.size(); ++i)
-                    ui.text(x+16, y+10+static_cast<int>(i)*29, intro[i], 20, white, w-32);
+                ui.text(x+12, G.introTitleY, "游戏介绍", 22, white, 600);
+                ui.roundRect(G.introCard.x, G.introCard.y, G.introCard.w, G.introCard.h, ntream::theme::radiusCard, panel);
+                for(std::size_t i=0;i<G.intro.size();++i)
+                    ui.text(x+16, G.introCard.y+10+static_cast<int>(i)*28, G.intro[i], 18, white, w-32);
+
                 ui.resetClip();
                 if(detailMaxScroll>0){
                     const int track=bottom-top, thumb=std::max(25, track*track/(track+detailMaxScroll));
