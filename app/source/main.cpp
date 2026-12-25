@@ -27,7 +27,7 @@
 
 namespace {
 using namespace ntream;
-constexpr const char* Version = "0.0.96";
+constexpr const char* Version = "0.0.97";
 std::string readFile(const std::string& path, std::size_t limit) {
     std::ifstream file(path, std::ios::binary);
     if (!file) throw std::runtime_error("Cannot open configuration/resource file");
@@ -281,7 +281,7 @@ int main() {
     if (!ui.initialize()) {
         ui.close();
         consoleInit(nullptr);
-        std::printf("Ntream v0.0.96: graphics/shared font initialization failed. Press + to exit.\n");
+        std::printf("Ntream v0.0.97: graphics/shared font initialization failed. Press + to exit.\n");
         padConfigureInput(1, HidNpadStyleSet_NpadStandard);
         PadState fallbackPad;
         padInitializeDefault(&fallbackPad);
@@ -806,6 +806,15 @@ int main() {
         const int touchX=newTouch?touch.touches[0].x:0, touchY=newTouch?touch.touches[0].y:0;
         const bool downloadChanged=downloads.tick();
         if(downloadChanged && (shareMenuOpen || shareActionOpen || shareDirOpen)) dirty=true;
+        // Sidebar collapse: L-stick button or tap on the sidebar header toggles.
+        if((buttons & HidNpadButton_StickL) && !downloads.open() && !detail && !filterOpen) {
+            ntream::theme::applySidebarLayout(!ntream::theme::sidebarCollapsed);
+            dirty=true;
+        }
+        if(newTouch && touchX<ntream::theme::sidebarWidth && touchY>=24 && touchY<78 && !downloads.open()) {
+            ntream::theme::applySidebarLayout(!ntream::theme::sidebarCollapsed);
+            touchHeld=touching; dirty=true;
+        }
         // Scrolling filenames must advance on a timer even when no buttons are
         // pressed. Throttled to ~12 fps for smooth motion without wasting GPU.
         const auto scrollNow=Clock::now();
@@ -1019,7 +1028,7 @@ int main() {
                 else if (tab == 0 && (mode != BrowseMode::Latest || detail)) {
                     mode = BrowseMode::Latest; page = 1; sourceFocus = false; requestReload();
                 }
-            } else if (!detail && x >= ntream::theme::contentX && x < 1112 && y >= 16 && y < 102) {
+            } else if (!detail && x >= ntream::theme::contentX && x < ntream::theme::contentX + 1104 && y >= 16 && y < 102) {
                 const int col = (x - ntream::theme::contentX) / 246, row = (y - 16) / 48;
                 const int off = (x - ntream::theme::contentX) % 246;
                 if (off < 234 && (y - 16) % 48 < 40) {
@@ -1029,8 +1038,8 @@ int main() {
                         sourceFocus = true;
                         switchSource(hit);
                     }
-                } else if (off >= 234 && off < 274 && row == 0 && (y - 16) < 40) {
-                    // Search icon button right of the source pills.
+                } else if (off >= 234 && off < 360 && row == 0 && (y - 16) < 40) {
+                    // Search pill right of the source pills.
                     buttons |= HidNpadButton_Minus;
                 }
             } else if (!detail && mode != BrowseMode::Search && x >= ntream::theme::contentX && x < 978 && y >= browseFilterY() && y < browseFilterY()+38) {
@@ -1545,8 +1554,11 @@ int main() {
             if (detail) {
                 ui.blendRect(ntream::theme::sidebarWidth,16,1280-ntream::theme::sidebarWidth,92,ntream::theme::panelAlpha,215);
                 ui.rect(ntream::theme::sidebarWidth,108,1280-ntream::theme::sidebarWidth,1,ntream::theme::separator);
-                ui.filename(ntream::theme::contentX+6, 26, selected<games.size()?games[selected].title:"游戏详情", 32, white, ntream::theme::contentW-40);
-                ui.text(ntream::theme::contentX+6, 76, detailSubtitle, 19, textSecondary, ntream::theme::contentW-40);
+                // Single top bar line: game title with source info right after it.
+                const auto title=selected<games.size()?games[selected].title:std::string("游戏详情");
+                ui.filename(ntream::theme::contentX+6, 34, title, 30, white, 620);
+                if(!detailSubtitle.empty())
+                    ui.filename(ntream::theme::contentX+6+640, 44, detailSubtitle, 19, textSecondary, ntream::theme::contentW-640-14);
             } else if (mode == BrowseMode::Search) {
                 // Search results share the browse layout; show the active query
                 // and per-source status inside the filter row instead of a
@@ -1559,8 +1571,8 @@ int main() {
                 ui.text(ntream::theme::contentX+14, browseFilterY()+6, status, 19, mint, ntream::theme::contentW-28);
             }
             // Top-right theme toggle (Phosphor moon / sun, tinted)
-            ui.roundRect(1178,14,62,46,ntream::theme::radiusSmall,ntream::theme::card,230);
-            ui.themedIcon(1197, 25, ntream::theme::current()==ntream::theme::Mode::Dark?4:5, ntream::theme::gold);
+            // Theme toggle: bare icon, muted tint, aligned with the top bar.
+            ui.themedIcon(1197, 25, ntream::theme::current()==ntream::theme::Mode::Dark?4:5, ntream::theme::textTertiary);
             if (!detail) {
                 const auto current = mode == BrowseMode::Search ? sources.size() : sourceIndex();
                 for (std::size_t i = 0; i < sources.size(); ++i) {
@@ -1572,12 +1584,14 @@ int main() {
                         RGBA8_MAXALPHA(10,132,255) : ntream::theme::card, activeSource?210:220);
                     ui.text(x + 14, y + 8, sources[i].name, 19, activeSource ? white : muted, 208);
                 }
-                // Aggregate search button sits right of the source pills.
+                // Aggregate search button sits right of the source pills,
+                // sized like a source pill so the touch target is comfortable.
                 const int searchX = ntream::theme::contentX + static_cast<int>(std::min<std::size_t>(sources.size(),4))*246;
                 const bool searchActive = mode == BrowseMode::Search;
-                ui.roundRect(searchX, 16, 40, 40, ntream::theme::radiusPill, searchActive ?
+                ui.roundRect(searchX, 16, 120, 40, ntream::theme::radiusPill, searchActive ?
                     RGBA8_MAXALPHA(10,132,255) : ntream::theme::card, searchActive?210:220);
-                ui.themedIcon(searchX+8, 24, 1, searchActive ? white : muted);
+                ui.themedIcon(searchX+14, 26, 1, searchActive ? white : muted);
+                ui.text(searchX+44, 24, "搜索", 18, searchActive ? white : muted, 70);
                 if (mode != BrowseMode::Search) {
                     const auto filters = currentFilters();
                     for (std::size_t i = 0; i < filters.size(); ++i) {

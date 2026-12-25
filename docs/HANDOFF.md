@@ -479,6 +479,18 @@ v0.0.73 将所有分享文件名行（非光标行用面板打开时刻 `sharePa
 - 真机交互验收待完成：重启应用，检查分享预览第五行与翻页是否各自响应、网盘拖动及跨页、截图导航、亮暗主题可读性。FTP 回读只验证部署，不代表交互已通过。
 
 
+## v0.0.97 侧边栏折叠与界面微调
+
+- theme.hpp：sidebarWidth/contentX/contentW 从 constexpr 改为 runtime inline int，新增 applySidebarLayout(bool collapsed)（折叠 rail 宽 64、contentX=86、contentRight 固定 1244）；全部调用点已用 contentX/contentW 引用，网盘/下载页自动适配。
+- drawSidebar：collapsed 分支仅绘制 logo 块与三个导航图标（居中 48px 轨道），隐藏文字/提示/退出卡片；展开态新增导航下方折叠 chevron 图标（kind 14）。提示块按 plan 预计算配对行数后 hintY=max(430,652-rows*36) 自适应贴近退出卡片。
+- 搜索按钮 40×40→120×40（图标+「搜索」文字），触控区 off 234..360；内容区触控上界改为 contentX+1104 动态。
+- 详情顶栏单行：title filename 宽 620、detailSubtitle 从 contentX+640 起接排。
+- 主题切换图标去卡片底、颜色 gold→textTertiary，网盘/下载页同步。
+- 折叠触发：StickL 按键（非下载/详情/筛选弹层时）或点侧边栏头部（y24-78）。
+- 版本号同步 0.0.97。
+
+风险与未确认项：折叠态下筛选/页码胶囊与网格是否溢出需真机确认；折叠触发触控区与导航行触控（y136-330）相邻，误触需观察。
+
 ## v0.0.96 搜索并入内容区与提示重排
 
 - 重叠根因：v0.0.95 绘制侧改 pitch 217（旧值残留），触控侧 246、胶囊宽 234，相邻胶囊重叠 17px。统一为 pitch 246、行距 48，browseFilterY 行高同步 48+8。

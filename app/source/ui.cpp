@@ -322,23 +322,36 @@ int SearchUi::hintRow(int x, int y, const std::string& hint) {
 
 void SearchUi::drawSidebar(int activeIndex, const std::string& version,
                            const char* const* hints, std::size_t hintCount) {
-    rect(0,0,ntream::theme::sidebarWidth-1,720,ntream::theme::sidebar);
-    rect(ntream::theme::sidebarWidth-1,0,1,720,ntream::theme::separator);
-    roundRect(18,24,54,54,13,ntream::theme::accent);
-    roundRect(25,31,40,40,9,RGBA8_MAXALPHA(255,255,255),235);
-    text(30,38,"N",28,ntream::theme::accent,30);
-    text(84,30,"Ntream",28,ntream::theme::textPrimary,130);
-    text(84,66,"v"+version+" · Switch",14,ntream::theme::textTertiary,130);
+    const bool collapsed = ntream::theme::sidebarCollapsed;
+    const int w = ntream::theme::sidebarWidth;
+    rect(0,0,w-1,720,ntream::theme::sidebar);
+    rect(w-1,0,1,720,ntream::theme::separator);
+    const int cx = collapsed ? w/2-13 : 0;
+    roundRect(collapsed?12:18,24,40,40,13,ntream::theme::accent);
+    roundRect(collapsed?17:25,29,30,30,9,RGBA8_MAXALPHA(255,255,255),235);
+    text(collapsed?22:30,32,"N",22,ntream::theme::accent,30);
+    if(!collapsed){
+        text(84,30,"Ntream",28,ntream::theme::textPrimary,130);
+        text(84,66,"v"+version+" · Switch",14,ntream::theme::textTertiary,130);
+    }
     const char* labels[]={"游戏源","我的网盘","下载任务"};
     // icon kinds: 0 game source, 2 cloud folder, 3 download tasks (search lives
     // beside the source pills on the content side, not as a sidebar page).
     const int kinds[]={0,2,3};
     for(int i=0;i<3;++i){
         const int y=136+i*64; const bool active=i==activeIndex;
+        if(collapsed){
+            if(active){ roundRect(8,y,48,52,12,ntream::theme::accent,48); rect(8,y+12,4,28,ntream::theme::accent); }
+            icon(20,y+14,24,kinds[i],active?ntream::theme::accent:ntream::theme::textSecondary);
+            continue;
+        }
         if(active){ roundRect(12,y,194,52,12,ntream::theme::accent,48); rect(12,y+12,4,28,ntream::theme::accent); }
         icon(26,y+14,24,kinds[i],active?ntream::theme::accent:ntream::theme::textSecondary);
         text(58,y+13,labels[i],22,active?ntream::theme::accent:ntream::theme::textSecondary,146);
     }
+    if(collapsed) return;
+    // Collapse chevron under the nav; hints sit low near the exit row.
+    icon(20,390,22,14,ntream::theme::textTertiary);
     // Contextual button hints with key-cap icons. Short hints pair two per
     // line; long ones keep a full row.
     if (hints && hintCount) {
@@ -355,18 +368,19 @@ void SearchUi::drawSidebar(int activeIndex, const std::string& version,
             }
             return w;
         };
-        const int hintY=402, colW=(ntream::theme::sidebarWidth-16-12)/2;
+        const int colW=(ntream::theme::sidebarWidth-16-12)/2;
+        // Precompute pairing so hints sit as one compact block above the exit row.
+        std::vector<std::pair<std::size_t,int>> plan; // (start index, hints in row)
+        for(std::size_t i=0;i<hintCount;){
+            if(labelHalfWidths(hints[i])<=10 && i+1<hintCount && labelHalfWidths(hints[i+1])<=10){
+                plan.push_back({i,2}); i+=2;
+            } else { plan.push_back({i,1}); ++i; }
+        }
+        const int hintY=std::max(430,652-static_cast<int>(plan.size())*36);
         int row=0;
-        for(std::size_t i=0;i<hintCount && row<7;){
-            const bool shortCur=labelHalfWidths(hints[i])<=10;
-            if(shortCur && i+1<hintCount && labelHalfWidths(hints[i+1])<=10){
-                hintRow(16,hintY+row*36,hints[i]);
-                hintRow(16+colW,hintY+row*36,hints[i+1]);
-                i+=2;
-            } else {
-                hintRow(16,hintY+row*36,hints[i]);
-                ++i;
-            }
+        for(const auto& entry:plan){
+            hintRow(16,hintY+row*36,hints[entry.first]);
+            if(entry.second==2) hintRow(16+colW,hintY+row*36,hints[entry.first+1]);
             ++row;
         }
     }
@@ -374,7 +388,6 @@ void SearchUi::drawSidebar(int activeIndex, const std::string& version,
     icon(28,675,22,3,ntream::theme::textTertiary);
     text(58,676,"退出",16,ntream::theme::textTertiary,120);
 }
-
 void SearchUi::themedIcon(int x, int y, int kind, std::uint32_t color) {
     icon(x, y, ntream::icons::Size, kind, color);
 }

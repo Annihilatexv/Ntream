@@ -1076,8 +1076,7 @@ public:
                       : static_cast<const char* const*>(downloadHints),
             cloudPage ? (!cloud.connectedSession().empty() ? 6 : 4) : 6);
         // Top-right theme icon (iOS SF Symbols style)
-        ui.roundRect(1178,26,62,46,ntream::theme::radiusSmall,ntream::theme::card,230);
-        ui.themedIcon(1197, 37, ntream::theme::current()==ntream::theme::Mode::Dark?4:5, ntream::theme::gold);
+        ui.themedIcon(1197, 37, ntream::theme::current()==ntream::theme::Mode::Dark?4:5, ntream::theme::textTertiary);
         if(cloudPage){
             cloud.draw(ui);
             if(installing && !cloud.modalOpen()) drawInstallStrip(ui);

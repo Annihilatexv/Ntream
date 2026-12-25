@@ -37,9 +37,19 @@ inline std::uint32_t rowFill      = RGBA8_MAXALPHA(24, 32, 48);
 inline constexpr int radiusCard   = 14;
 inline constexpr int radiusPill   = 18;
 inline constexpr int radiusSmall  = 8;
-inline constexpr int sidebarWidth = 218;
-inline constexpr int contentX     = 246;
-inline constexpr int contentW     = 998;
+// Sidebar geometry is runtime-adjustable: collapsed rail shows icons only.
+inline int sidebarWidth = 218;
+inline int contentX     = 246;
+inline int contentW     = 998;
+inline bool sidebarCollapsed = false;
+inline constexpr int sidebarRailWidth = 64;
+inline constexpr int contentRight   = 1244;
+inline void applySidebarLayout(bool collapsed) {
+    sidebarCollapsed = collapsed;
+    sidebarWidth = collapsed ? sidebarRailWidth : 218;
+    contentX = sidebarWidth + 28;
+    contentW = contentRight - contentX;
+}
 inline constexpr int pad          = 16;
 
 inline void setMode(Mode m) {
