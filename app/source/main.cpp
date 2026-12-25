@@ -812,23 +812,23 @@ int main() {
                 ((touchY>=272 && touchY<324) || (touchY>=338 && touchY<390))))) {
             downloads.show(newTouch && touchY>=338);
             touchHeld=touching;
-            downloads.draw(ui);
+            downloads.draw(ui, Version);
             svcSleepThread(16000000);
             continue;
         }
         if (downloads.open()) {
             if (buttons & HidNpadButton_Plus) break;
             if (newTouch && touchX>=1174 && touchX<1244 && touchY>=10 && touchY<78) {
-                toggleTheme();dirty=true;touchHeld=touching;downloads.draw(ui);svcSleepThread(16000000);continue;
+                toggleTheme();dirty=true;touchHeld=touching;downloads.draw(ui, Version);svcSleepThread(16000000);continue;
             }
             if (touching && !touchHeld) cloudTouch.begin(touch.touches[0].x,touch.touches[0].y);
             else if (touching && touchHeld && cloudTouch.active) {
                 cloudTouch.move(touch.touches[0].x,touch.touches[0].y);
                 if (cloudTouch.dragged && cloudTouch.accumY!=0) {
-                    const int step=cloudTouch.accumY/55;
+                    const int step=cloudTouch.accumY/CloudBrowser::RowPitch;
                     if(step!=0) {
-                        cloudTouch.accumY-=step*55;
-                        if(downloads.cloudTouchDrag(step)) dirty=true;
+                        cloudTouch.accumY-=step*CloudBrowser::RowPitch;
+                        if(downloads.cloudTouchDrag(step)) downloads.draw(ui, Version);
                     }
                 }
             }
@@ -837,7 +837,7 @@ int main() {
             if (!cloudDrag && (buttons || newTouch)) downloads.input(buttons,newTouch,touchX,touchY);
             touchHeld=touching;
             if (!downloads.open()) dirty=true;
-            else if (buttons || newTouch || downloadChanged || cloudDrag) downloads.draw(ui);
+            else if (buttons || newTouch || downloadChanged || cloudDrag) downloads.draw(ui, Version);
             svcSleepThread(16000000);
             continue;
         }
@@ -920,7 +920,7 @@ int main() {
                                 }
                                 dirty=true;
                             }
-                        } else if(x>=418 && x<1006 && y>=492 && y<516 && !shareJob.active) {
+                        } else if(x>=418 && x<1006 && y>=496 && y<520 && !shareJob.active) {
                             const auto rows=previewRows();
                             if(x<710 && previewCursor>=5) previewCursor-=5;
                             else if(x>=710 && previewCursor/5*5+5<rows.size())
@@ -1874,11 +1874,11 @@ int main() {
                             if(entry.directory) ui.icon(960,y+9,18,22,muted);
                         }
                         if(rows.empty())ui.text(434,375,"目录为空",17,muted,550);
-                        if(first>0){ui.icon(438,490,22,21,accent);ui.text(464,494,"上一页",15,accent,100);}
-                        if(first+5<rows.size()){ui.text(860,494,"下一页",15,accent,100);ui.icon(964,490,22,22,accent);}
+                        if(first>0){ui.icon(438,498,18,21,accent);ui.text(464,498,"上一页",15,accent,100);}
+                        if(first+5<rows.size()){ui.text(860,498,"下一页",15,accent,100);ui.icon(964,498,18,22,accent);}
                     }
                     const auto buttonColor=count && !shareJob.active?ntream::theme::focus:ntream::theme::cardElevated;
-                    ui.rect(424,512,572,1,lineColor);
+                    ui.rect(424,518,572,1,lineColor);
                     ui.rect(426,520,274,50,buttonColor);
                     ui.rect(720,520,274,50,buttonColor);
                     ui.text(442,533,"L  保存所选项",19,white,250);

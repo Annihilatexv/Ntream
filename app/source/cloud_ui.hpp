@@ -436,13 +436,13 @@ public:
     }
     // Touch gesture support: drag moves the selection / turns pages; only a tap
     // (no drag) triggers open / mark / menu actions.
-    bool touchDrag(int dy) {
+    static constexpr int RowPitch=66;
+    bool touchDrag(int step) {
         if(menu!=Menu::None || entries.empty())return false;
-        const int step=dy/66;
         if(!step)return false;
         const int next=static_cast<int>(std::clamp(static_cast<int>(selected)+step,0,static_cast<int>(entries.size())-1));
         if(next==static_cast<int>(selected))return false;
-        // Auto page turn when dragging past the visible 8-row window.
+        // Auto page turn when dragging past the visible 7-row window.
         if(next/7>selected/7 && hasNext && !job){++page;restoreSelected=0;selected=0;request();return true;}
         if(next/7<selected/7 && page>1 && !job){--page;restoreSelected=0;selected=0;request();return true;}
         selected=static_cast<std::size_t>(next);
@@ -458,7 +458,7 @@ public:
             }
             buttons|=HidNpadButton_X;
         }else if(y>=184&&y<646&&loaded){
-            auto i=selected/7*7+static_cast<std::size_t>((y-184)/66);
+            auto i=selected/7*7+static_cast<std::size_t>((y-184)/RowPitch);
             if(i<entries.size()){
                 selected=i;
                 if(x<345)buttons|=HidNpadButton_X;
@@ -579,7 +579,7 @@ public:
             ui.text(286,164,"远程目录  ·  第 "+std::to_string(page)+" 页  ·  "+std::to_string(entries.size())+" 项  ·  已选 "+std::to_string(marked.size()),16,muted,910);
             const auto base=selected/7*7;
             for(std::size_t i=base;i<std::min(base+7,entries.size());++i){
-                const auto& e=entries[i];const int y=184+static_cast<int>(i-base)*66;
+                const auto& e=entries[i];const int y=184+static_cast<int>(i-base)*RowPitch;
                 ui.roundRect(274,y,970,60,ntream::theme::radiusSmall,i==selected?focus:panel);
                 if(e.directory){
                     const auto gold=RGBA8_MAXALPHA(224,184,93);

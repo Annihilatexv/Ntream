@@ -1039,14 +1039,14 @@ public:
             if (percent) ui.rect(286,672,946*percent/100,4,accent);
         }
     }
-    void draw(SearchUi& ui) {
+    void draw(SearchUi& ui, const std::string& version) {
         lastPaint=Clock::now();
         const std::uint32_t white=ntream::theme::textPrimary, muted=ntream::theme::textSecondary,
             textTertiary=ntream::theme::textTertiary,
             accent=ntream::theme::accent, panel=ntream::theme::card,
             focus=ntream::theme::focus;
         ui.begin();
-        ui.drawSidebar(cloudPage?2:3, Version);
+        ui.drawSidebar(cloudPage?2:3, version);
         // Top-right theme icon (iOS SF Symbols style)
         ui.roundRect(1178,26,62,46,ntream::theme::radiusSmall,ntream::theme::card,230);
         ui.themedIcon(1197, 37, ntream::theme::current()==ntream::theme::Mode::Dark?4:5, ntream::theme::gold);
