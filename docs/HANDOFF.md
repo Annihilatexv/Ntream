@@ -491,6 +491,8 @@ v0.0.73 将所有分享文件名行（非光标行用面板打开时刻 `sharePa
 
 风险与未确认项：折叠态下筛选/页码胶囊与网格是否溢出需真机确认；折叠触发触控区与导航行触控（y136-330）相邻，误触需观察。
 
+构建与部署：提交 `62669dd`，[Actions #175](https://github.com/Annihilatexv/Ntream/actions/runs/51765054503) `build` 与 `host-tests` 均 success。产物 `Ntream-v0.0.97`（ID `17840406647`），ZIP SHA-256 `0f134727fdbd239909673240ac4d80ea6db680bcf7ccec8838712b0e5a37b551`，NRO 4,044,252 字节，SHA-256 `e73b89806cbecfb2e815f45ba10f6e62076169e690cb5f0821177183e0da31db`，内嵌 `Ntream/0.0.97`。部署前已用主机 harness（stub framebuffer/FreeType）验证展开/折叠/空提示共 5 种 drawSidebar 组合无崩溃。已部署至 `192.168.1.171:5000` 的 `SD:/switch/Ntream/Ntream.nro`，上传回读与最终回读哈希一致；旧版备份 `Ntream-before-v0.0.97.nro`。全部改动待真机验收。
+
 ## v0.0.96 搜索并入内容区与提示重排
 
 - 重叠根因：v0.0.95 绘制侧改 pitch 217（旧值残留），触控侧 246、胶囊宽 234，相邻胶囊重叠 17px。统一为 pitch 246、行距 48，browseFilterY 行高同步 48+8。
