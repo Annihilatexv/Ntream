@@ -495,6 +495,8 @@ v0.0.73 将所有分享文件名行（非光标行用面板打开时刻 `sharePa
 
 风险与未确认项：筛选弹窗（filterY=246）从顶部胶囊打开距离较远，观感需真机确认；源胶囊在 4 个源时压缩到 pitch≈174，文字宽度 150 需确认不截断。
 
+构建与部署：提交 `fb76f9e`，[Actions #180](https://github.com/Annihilatexv/Ntream/actions/runs/51773678130) `build` 与 `host-tests` 均 success。产物 `Ntream-v0.1.01`（ZIP SHA-256 `90377ffd119b18176970a71e83b69b722669b0736bd41e5bfac6db5b183059c1`），NRO 4,044,252 字节，SHA-256 `12b06855ca4164e3b439fb59322403d2bdd478d869e3018d3944fcaf7437da8f`，内嵌 `Ntream/0.1.01`。已部署至 `192.168.1.171:5000`，上传回读与最终回读哈希一致；旧版备份 `Ntream-before-v0.1.01.nro`。待真机验收。
+
 构建与部署：提交 `67993bc`（首推 173f007 因 std::min(int, size_t) 类型不匹配构建失败，已显式 cast），[Actions #179](https://github.com/Annihilatexv/Ntream/actions/runs/51769670864) `build` 与 `host-tests` 均 success。产物 `Ntream-v0.1.00`（ID `17842326374`），ZIP SHA-256 `43e185208ab41038202a668400091d460e63dbb2c4d7026d3254e61a30609622`，NRO 4,044,252 字节，SHA-256 `9602f310c04cbf61c505f87d702bbc8f74cf128692e6fccc3ac91d63f2f37588`，内嵌 `Ntream/0.1.00`。部署时设备锁屏导致一次超时（用户解锁后重试成功，遇 DELE 清理残留 .new）；已部署至 `192.168.1.171:5000`，上传回读与最终回读哈希一致；旧版备份 `Ntream-before-v0.1.00.nro`。待真机验收。
 
 ## v0.0.99 页码跳页与触控修复
