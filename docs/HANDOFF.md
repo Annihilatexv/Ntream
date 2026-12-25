@@ -484,6 +484,8 @@ v0.0.73 将所有分享文件名行（非光标行用面板打开时刻 `sharePa
 - 用户澄清需求：不是要 4 列，也不是拒绝变形，而是希望封面盒纵向拉伸更长、页面两边边距更窄。回退 kBrowseColumns=4→5、gap 12→10、sidePad 保持 4；coverRounded 恢复拉伸填满；coverW=cellW-4、coverH=cellH-26（封面几乎占满整卡，标题紧贴下缘）。
 - 版本号同步 0.1.13。
 
+构建与部署：提交 `d570ee6`，[Actions #192](https://github.com/Annihilatexv/Ntream/actions/runs/51818518432) `build` 与 `host-tests` 均 success。产物 `Ntream-v0.1.13`（ID `17861557150`），ZIP SHA-256 `a191c029646483f35cc2549f11df3f2330bbcb7bee313baa768f8ae618e41fde`，NRO 4,044,252 字节，SHA-256 `e1b9697cca23cd7d9037301e695cec794cf3dd472f3a616a4f01aaf06ce26ec7`，内嵌 `Ntream/0.1.13`。已部署至 `192.168.1.171:5000`，上传回读与最终回读哈希一致；旧版备份 `Ntream-before-v0.1.13.nro`。待真机验收。
+
 ## v0.1.12 看板大封面与不变形裁切
 
 - kBrowseColumns 5→4（每页 16），kBrowseGap 10→12，kBrowseSidePad 8→4：cellW=(1016-8-36)/4=243。
