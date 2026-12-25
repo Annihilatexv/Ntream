@@ -1148,43 +1148,45 @@ public:
                 const int pct=groupTotal?static_cast<int>(std::min<std::uint64_t>(100,groupReceived*100/groupTotal)):
                     (done==count?100:0);
                 const bool expanded=gameExpanded(key);
-                ui.roundRect(ntream::theme::contentX,y,ntream::theme::contentW,62,ntream::theme::radiusSmall,expanded?accent:ntream::theme::cardBorder);
-                ui.roundRect(275,y+1,968,60,ntream::theme::radiusSmall-1,
+                const int L=ntream::theme::contentX;
+                ui.roundRect(L,y,ntream::theme::contentW,62,ntream::theme::radiusSmall,expanded?accent:ntream::theme::cardBorder);
+                ui.roundRect(L+1,y+1,ntream::theme::contentW-2,60,ntream::theme::radiusSmall-1,
                     i==current?ntream::theme::cardFocused:(expanded?ntream::theme::cardElevated:ntream::theme::card));
-                ui.checkBox(286,y+22,18,markedTasks.count(rows[i])!=0,accent);
-                ui.themedIcon(312,y+19,2,ntream::theme::gold);
-                ui.filename(348,y+5,key,20,white,520);
+                ui.checkBox(L+12,y+22,18,markedTasks.count(rows[i])!=0,accent);
+                ui.themedIcon(L+38,y+19,2,ntream::theme::gold);
+                ui.filename(L+74,y+5,key,20,white,520);
                 ui.text(900,y+10,std::to_string(done)+"/"+std::to_string(count)+"  "+std::to_string(pct)+"%",16,accent,242,true);
                 ui.icon(1158,y+20,22,expanded?9:11,expanded?accent:muted);
                 if(groupRate>0){
                     const auto remaining=groupTotal>groupReceived?groupTotal-groupReceived:0;
                     std::string line=ntream::formatDownloadBytes(groupRate)+"/s";
                     if(remaining>0) line+="  ·  剩 "+ntream::formatDownloadEta((remaining+groupRate-1)/groupRate);
-                    ui.text(348,y+33,line,15,ntream::theme::mint,540);
+                    ui.text(L+74,y+33,line,15,ntream::theme::mint,540);
                 }
                 else if(done==count && latestComplete>0){
                     std::tm finished{};
                     const auto date=hasToday && localtime_r(&latestComplete,&finished)
                         ? ntream::formatDownloadDate(finished,today) : std::string{};
-                    if(!date.empty()) ui.text(348,y+33,"完成于 "+date+"  ·  共 "+std::to_string(count)+" 项",15,muted,540);
-                } else if(expanded) ui.text(348,y+33,"已展开  ·  共 "+std::to_string(count)+" 项子任务  ·  A 折叠",15,accent,540);
-                else ui.text(348,y+33,"A 展开  ·  共 "+std::to_string(count)+" 项任务",15,muted,540);
-                ui.roundRect(286,y+54,946,4,2,ntream::theme::track);
-                if(pct)ui.roundRect(286,y+54,946*pct/100,4,2,accent);
+                    if(!date.empty()) ui.text(L+74,y+33,"完成于 "+date+"  ·  共 "+std::to_string(count)+" 项",15,muted,540);
+                } else if(expanded) ui.text(L+74,y+33,"已展开  ·  共 "+std::to_string(count)+" 项子任务  ·  A 折叠",15,accent,540);
+                else ui.text(L+74,y+33,"A 展开  ·  共 "+std::to_string(count)+" 项任务",15,muted,540);
+                ui.roundRect(L+12,y+54,ntream::theme::contentW-24,4,2,ntream::theme::track);
+                if(pct)ui.roundRect(L+12,y+54,(ntream::theme::contentW-24)*pct/100,4,2,accent);
                 continue;
             }
             const bool child=!expandedGame.empty() && key==expandedGame && groupCount(key)>1;
+            const int L=ntream::theme::contentX;
             if(child){
-                ui.rect(288,y,2,66,ntream::theme::separator);
-                ui.rect(288,y+32,22,2,ntream::theme::separator);
-                ui.roundRect(310,y+5,934,54,ntream::theme::radiusSmall,
+                ui.rect(L+14,y,2,66,ntream::theme::separator);
+                ui.rect(L+14,y+32,22,2,ntream::theme::separator);
+                ui.roundRect(L+36,y+5,ntream::theme::contentW-36,54,ntream::theme::radiusSmall,
                     i==current?ntream::theme::cardFocused:ntream::theme::card);
-                if(i==current) ui.roundRect(310,y+5,4,54,2,accent);
+                if(i==current) ui.roundRect(L+36,y+5,4,54,2,accent);
             } else {
-                ui.roundRect(ntream::theme::contentX,y,ntream::theme::contentW,62,ntream::theme::radiusSmall,
+                ui.roundRect(L,y,ntream::theme::contentW,62,ntream::theme::radiusSmall,
                     i==current?ntream::theme::cardFocused:ntream::theme::card);
             }
-            const int checkX=child?322:286, iconX=child?348:312, textX=child?384:348;
+            const int checkX=child?L+48:L+12, iconX=child?L+74:L+38, textX=child?L+110:L+74;
             const int nameW=child?566:612, statusW=child?374:410;
             const auto received=t.progress.received.load(), total=t.progress.total.load();
             const bool completed=t.state==State::Complete;
@@ -1252,8 +1254,8 @@ public:
         }
         if (actionMenu && !confirmRemoval && !confirmInstall && !confirmMarkedRemove) {
             const int top=menuTop();
-            ui.rect(menuLeft-2,top-2,menuWidth+4,menuHeight()+4,focus);
-            ui.rect(menuLeft,top,menuWidth,menuHeight(),panel);
+            ui.roundRect(menuLeft-2,top-2,menuWidth+4,menuHeight()+4,ntream::theme::radiusCard,focus);
+            ui.roundRect(menuLeft,top,menuWidth,menuHeight(),ntream::theme::radiusCard,panel);
             const bool group=selectedGroup()!=0;
             ui.text(menuLeft+12,top+8,markedMenu?"勾选项目操作":group?"整组下载操作":"下载任务操作",20,white,menuWidth-24);
             ui.filename(menuLeft+12,top+34,markedMenu?("已选 "+std::to_string(markedTasks.size())+" 项"):(group?groupLabel(*tasks[taskSelected]):tasks[taskSelected]->name),16,muted,menuWidth-24);
