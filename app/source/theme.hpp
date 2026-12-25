@@ -37,9 +37,9 @@ inline std::uint32_t rowFill      = RGBA8_MAXALPHA(24, 32, 48);
 inline constexpr int radiusCard   = 14;
 inline constexpr int radiusPill   = 18;
 inline constexpr int radiusSmall  = 8;
-inline constexpr int sidebarWidth = 246;
-inline constexpr int contentX     = 274;
-inline constexpr int contentW     = 970;
+inline constexpr int sidebarWidth = 218;
+inline constexpr int contentX     = 246;
+inline constexpr int contentW     = 998;
 inline constexpr int pad          = 16;
 
 inline void setMode(Mode m) {

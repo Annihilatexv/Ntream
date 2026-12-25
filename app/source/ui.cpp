@@ -263,31 +263,86 @@ void SearchUi::icon(int x, int y, int size, int kind, std::uint32_t color) {
     }
 }
 
+int SearchUi::labelWidth(const std::string& value, int size) {
+    return layoutText(0,0,value,size,0,0,false,true,0);
+}
+
+// Draws one rounded key cap with centered label text.
+void SearchUi::hintRow(int x, int y, const std::string& hint) {
+    if(!pixels) return;
+    const auto cap=ntream::theme::card, capBorder=ntream::theme::separator,
+        capText=ntream::theme::textSecondary, labelColor=ntream::theme::textSecondary;
+    int pen=x;
+    std::size_t i=0;
+    auto drawCap=[&](const std::string& label,int w,int h){
+        roundRect(pen,y+4,w,h,6,cap,235);
+        rect(pen,y+4,w,1,capBorder);
+        rect(pen,y+h+3,w,1,capBorder);
+        rect(pen,y+4,1,h,capBorder);
+        rect(pen+w-1,y+4,1,h,capBorder);
+        text(pen+(w-labelWidth(label,13))/2,y+4+(h-13)/2-1,label,13,capText,w);
+        pen+=w+4;
+    };
+    auto match=[&](const char* token){
+        const auto len=std::char_traits<char>::length(token);
+        if(hint.compare(i,len,token)==0){ i+=len; return true; }
+        return false;
+    };
+    bool drewCap=false;
+    for(;;){
+        if(match("L/R ")){ drawCap("L",22,22); drawCap("R",22,22); drewCap=true; }
+        else if(match("ZL/ZR ")){ drawCap("ZL",26,22); drawCap("ZR",26,22); drewCap=true; }
+        else if(match("←/→ ")){ drawCap("←",22,22); drawCap("→",22,22); drewCap=true; }
+        else if(match("↑/↓ ")){ drawCap("↑",22,22); drawCap("↓",22,22); drewCap=true; }
+        else if(match("L ")){ drawCap("L",22,22); drewCap=true; }
+        else if(match("R ")){ drawCap("R",22,22); drewCap=true; }
+        else if(match("ZL ")){ drawCap("ZL",26,22); drewCap=true; }
+        else if(match("ZR ")){ drawCap("ZR",26,22); drewCap=true; }
+        else if(match("← ")){ drawCap("←",22,22); drewCap=true; }
+        else if(match("→ ")){ drawCap("→",22,22); drewCap=true; }
+        else if(match("↑ ")){ drawCap("↑",22,22); drewCap=true; }
+        else if(match("↓ ")){ drawCap("↓",22,22); drewCap=true; }
+        else if(match("X ")){ drawCap("X",22,22); drewCap=true; }
+        else if(match("Y ")){ drawCap("Y",22,22); drewCap=true; }
+        else if(match("A ")){ drawCap("A",22,22); drewCap=true; }
+        else if(match("B ")){ drawCap("B",22,22); drewCap=true; }
+        else if(match("- ")){ drawCap("-",22,22); drewCap=true; }
+        else if(match("+  ")){ drawCap("+",22,22); drewCap=true; }
+        else break;
+    }
+    while(i<hint.size() && hint[i]==' ') ++i;
+    if(i<hint.size()){
+        const auto label=hint.substr(i);
+        if(drewCap) text(pen,y+9,label,15,labelColor,ntream::theme::sidebarWidth-pen-24);
+        else text(pen+2,y+9,label,15,labelColor,ntream::theme::sidebarWidth-pen-28);
+    }
+}
+
 void SearchUi::drawSidebar(int activeIndex, const std::string& version,
                            const char* const* hints, std::size_t hintCount) {
-    rect(0,0,246,720,ntream::theme::sidebar);
-    rect(245,0,1,720,ntream::theme::separator);
-    roundRect(22,24,58,58,13,ntream::theme::accent);
-    roundRect(30,32,42,42,9,RGBA8_MAXALPHA(255,255,255),235);
-    text(36,40,"N",30,ntream::theme::accent,32);
-    text(90,30,"Ntream",30,ntream::theme::textPrimary,145);
-    text(90,68,"v"+version+" · Switch",15,ntream::theme::textTertiary,145);
+    rect(0,0,ntream::theme::sidebarWidth-1,720,ntream::theme::sidebar);
+    rect(ntream::theme::sidebarWidth-1,0,1,720,ntream::theme::separator);
+    roundRect(18,24,54,54,13,ntream::theme::accent);
+    roundRect(25,31,40,40,9,RGBA8_MAXALPHA(255,255,255),235);
+    text(30,38,"N",28,ntream::theme::accent,30);
+    text(84,30,"Ntream",28,ntream::theme::textPrimary,130);
+    text(84,66,"v"+version+" · Switch",14,ntream::theme::textTertiary,130);
     const char* labels[]={"游戏源","聚合搜索","我的网盘","下载任务"};
     for(int i=0;i<4;++i){
-        const int y=140+i*66; const bool active=i==activeIndex;
-        if(active){ roundRect(14,y,218,52,12,ntream::theme::accent,48); rect(14,y+12,4,28,ntream::theme::accent); }
-        icon(30,y+14,24,i,active?ntream::theme::accent:ntream::theme::textSecondary);
-        text(64,y+13,labels[i],23,active?ntream::theme::accent:ntream::theme::textSecondary,160);
+        const int y=136+i*64; const bool active=i==activeIndex;
+        if(active){ roundRect(12,y,194,52,12,ntream::theme::accent,48); rect(12,y+12,4,28,ntream::theme::accent); }
+        icon(26,y+14,24,i,active?ntream::theme::accent:ntream::theme::textSecondary);
+        text(58,y+13,labels[i],22,active?ntream::theme::accent:ntream::theme::textSecondary,146);
     }
-    text(28,410,"右摇杆  网盘/任务",16,ntream::theme::mint,210);
-    // Contextual button hints replace the per-page bottom bar.
+    // Contextual button hints with key-cap icons.
     if (hints) {
-        const int hintY=446;
-        for(std::size_t i=0;i<hintCount && i<6;++i)
-            text(28,hintY+static_cast<int>(i)*26,hints[i],15,ntream::theme::textSecondary,206);
+        const int hintY=402;
+        for(std::size_t i=0;i<hintCount && i<7;++i)
+            hintRow(16,hintY+static_cast<int>(i)*36,hints[i]);
     }
-    roundRect(14,596,218,40,10,ntream::theme::card,190);
-    text(28,605,"+  退出",18,ntream::theme::textTertiary,190);
+    roundRect(12,666,194,40,10,ntream::theme::card,190);
+    icon(28,675,22,3,ntream::theme::textTertiary);
+    text(58,676,"退出",16,ntream::theme::textTertiary,120);
 }
 
 void SearchUi::themedIcon(int x, int y, int kind, std::uint32_t color) {
@@ -313,7 +368,14 @@ int SearchUi::layoutText(int x, int y, std::string_view value, int size, std::ui
                 cp = (cp << 6) | (static_cast<unsigned char>(value[i++]) & 63);
             }
             FT_Face selected = fonts.front();
-            for (auto face : fonts) if (FT_Get_Char_Index(face, cp)) { selected = face; break; }
+            bool hasGlyph = false;
+            for (auto face : fonts) if (FT_Get_Char_Index(face, cp)) { selected = face; hasGlyph = true; break; }
+            // Switch shared fonts lack emoji/symbol glyphs; skipping keeps the
+            // layout clean instead of drawing the font's .notdef replacement box.
+            if (!hasGlyph && cp >= 0x2000 && !(cp >= 0x2018 && cp <= 0x201f) &&
+                !(cp >= 0x2e80 && cp <= 0x9fff) && !(cp >= 0x3000 && cp <= 0x30ff) &&
+                !(cp >= 0x3400 && cp <= 0x4dbf) && !(cp >= 0xf900 && cp <= 0xfaff) &&
+                !(cp >= 0xff00 && cp <= 0xffef)) continue;
             if (FT_Load_Char(selected, cp, draw ? FT_LOAD_RENDER : FT_LOAD_DEFAULT)) continue;
             const auto glyph = selected->glyph;
             const auto advance = static_cast<int>(glyph->advance.x >> 6);

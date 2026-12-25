@@ -45,10 +45,14 @@ public:
     void themedIcon(int x, int y, int kind, std::uint32_t color);
     void drawSidebar(int activeIndex, const std::string& version,
                      const char* const* hints = nullptr, std::size_t hintCount = 0);
+    // Sidebar hint row: renders leading button glyphs (L/R/ZL/ZR/X/Y/A/B/stick,
+    // arrows, +/-) as key-cap graphics, then the remaining label as text.
+    void hintRow(int x, int y, const std::string& hint);
     // Unified icon API: draws a Phosphor glyph scaled to size x size, vertically
     // centered when the box height is provided. kind 0..22 maps to icons.hpp.
     void icon(int x, int y, int size, int kind, std::uint32_t color);
 private:
+    int labelWidth(const std::string& value, int size);
     int layoutText(int x, int y, std::string_view value, int size, std::uint32_t color,
                    int width, bool alignRight, bool measure, int scroll);
     Framebuffer framebuffer{};

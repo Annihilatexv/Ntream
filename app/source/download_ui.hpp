@@ -1008,7 +1008,7 @@ public:
                     else buttons|=HidNpadButton_A;
                 }
             } else if (y>=674) {
-                if (x>=274 && x<420) buttons|=HidNpadButton_B;
+                if (x>=ntream::theme::contentX && x<420) buttons|=HidNpadButton_B;
                 else if (x>=430 && x<600) buttons|=HidNpadButton_X;
                 else if (x>=610 && x<780) buttons|=HidNpadButton_Y;
                 else if (x>=1000 && x<1244) buttons|=HidNpadButton_A;
@@ -1051,12 +1051,12 @@ public:
         const auto stage=p.stage.load();
         const char* stageText=stage==0?"解析安装包":stage==1?"写入游戏内容":
             stage==2?"提交安装信息":"完成";
-        ui.rect(274,628,970,52,panel);
+        ui.rect(ntream::theme::contentX,628,ntream::theme::contentW,52,panel);
         ui.filename(286,634,installing->name,15,muted,946);
         std::string status=std::string("正在安装 · ")+stageText+"  "+
             ntream::formatDownloadBytes(done)+(total?" / "+ntream::formatDownloadBytes(total):"");
         if (total) status+="  "+std::to_string(static_cast<int>(std::min<std::uint64_t>(100,done*100/total)))+"%";
-        ui.text(286,652,status,15,accent,946);
+        ui.text(ntream::theme::contentX+12,652,status,15,accent,946);
         ui.roundRect(286,672,946,4,2,ntream::theme::track);
         if (total) {
             const auto percent=static_cast<int>(std::min<std::uint64_t>(100,done*100/total));
@@ -1083,14 +1083,14 @@ public:
             if(installing && !cloud.modalOpen()) drawInstallStrip(ui);
             ui.end();return;
         }
-        ui.rect(274,16,970,92,ntream::theme::sidebar);
-        ui.rect(274,108,970,1,ntream::theme::separator);
-        ui.text(280,26,"下载管理",32,white,940);
-        ui.text(280,76,"Ntream 下载任务与历史",20,muted,940);
-        ui.roundRect(274,116,970,44,ntream::theme::radiusSmall,ntream::theme::sidebar);
+        ui.rect(ntream::theme::contentX,16,ntream::theme::contentW,92,ntream::theme::sidebar);
+        ui.rect(ntream::theme::contentX,108,ntream::theme::contentW,1,ntream::theme::separator);
+        ui.text(ntream::theme::contentX+6,26,"下载管理",32,white,940);
+        ui.text(ntream::theme::contentX+6,76,"Ntream 下载任务与历史",20,muted,940);
+        ui.roundRect(ntream::theme::contentX,116,ntream::theme::contentW,44,ntream::theme::radiusSmall,ntream::theme::sidebar);
         const auto completed = std::count_if(tasks.begin(), tasks.end(),
             [](const auto& task) { return task->state == State::Complete; });
-        ui.text(286,124,"已完成 "+std::to_string(completed)+"    全部 "+std::to_string(tasks.size())+"/32",19,white,560);
+        ui.text(ntream::theme::contentX+12,124,"已完成 "+std::to_string(completed)+"    全部 "+std::to_string(tasks.size())+"/32",19,white,560);
         const auto now=std::time(nullptr);
         std::tm today{};
         const bool hasToday=localtime_r(&now,&today)!=nullptr;
@@ -1109,7 +1109,7 @@ public:
             const int pct=batchTotal?static_cast<int>(std::min<std::uint64_t>(100,batchReceived*100/batchTotal)):
                 (batchDone==rows.size()?100:0);
             std::string head=expandedGame+" · "+std::to_string(batchDone)+"/"+std::to_string(rows.size())+" 完成 · "+std::to_string(pct)+"%";
-            ui.text(286,158,head,16,muted,620);
+            ui.text(ntream::theme::contentX+12,158,head,16,muted,620);
             if(batchRate>0){
                 const auto remaining=batchTotal>batchReceived?batchTotal-batchReceived:0;
                 std::string right=ntream::formatDownloadBytes(batchRate)+"/s";
@@ -1146,7 +1146,7 @@ public:
                 const int pct=groupTotal?static_cast<int>(std::min<std::uint64_t>(100,groupReceived*100/groupTotal)):
                     (done==count?100:0);
                 const bool expanded=gameExpanded(key);
-                ui.roundRect(274,y,970,62,ntream::theme::radiusSmall,expanded?accent:ntream::theme::cardBorder);
+                ui.roundRect(ntream::theme::contentX,y,ntream::theme::contentW,62,ntream::theme::radiusSmall,expanded?accent:ntream::theme::cardBorder);
                 ui.roundRect(275,y+1,968,60,ntream::theme::radiusSmall-1,
                     i==current?ntream::theme::cardFocused:(expanded?ntream::theme::cardElevated:ntream::theme::card));
                 ui.checkBox(286,y+22,18,markedTasks.count(rows[i])!=0,accent);
@@ -1179,7 +1179,7 @@ public:
                     i==current?ntream::theme::cardFocused:ntream::theme::card);
                 if(i==current) ui.roundRect(310,y+5,4,54,2,accent);
             } else {
-                ui.roundRect(274,y,970,62,ntream::theme::radiusSmall,
+                ui.roundRect(ntream::theme::contentX,y,ntream::theme::contentW,62,ntream::theme::radiusSmall,
                     i==current?ntream::theme::cardFocused:ntream::theme::card);
             }
             const int checkX=child?322:286, iconX=child?348:312, textX=child?384:348;
@@ -1215,18 +1215,18 @@ public:
                 if (percent) ui.roundRect(700,y+52,245*percent/100,4,2,accent);
             }
         }
-        if(rows.empty())ui.text(300,285,"暂无任务。请从「我的网盘」选择要下载的文件。",23,muted,920);
+        if(rows.empty())ui.text(ntream::theme::contentX+26,285,"暂无任务。请从「我的网盘」选择要下载的文件。",23,muted,920);
         if (installing) {
             drawInstallStrip(ui);
         } else if (!installNotice.empty()) {
             const auto color=installNoticeError?RGBA8_MAXALPHA(250,145,123):accent;
-            ui.rect(274,632,970,46,panel);
-            ui.rect(274,632,4,46,color);
-            ui.filename(292,646,installNotice,17,color,936);
+            ui.rect(ntream::theme::contentX,632,ntream::theme::contentW,46,panel);
+            ui.rect(ntream::theme::contentX,632,4,46,color);
+            ui.filename(ntream::theme::contentX+18,646,installNotice,17,color,936);
         } else {
-            ui.text(280,650,historyError ? "下载历史保存失败，请检查 SD 卡" : notice,16,muted,950);
+            ui.text(ntream::theme::contentX+6,650,historyError ? "下载历史保存失败，请检查 SD 卡" : notice,16,muted,950);
         }
-        ui.roundRect(274,668,970,44,ntream::theme::radiusSmall,ntream::theme::sidebar,230);
+        ui.roundRect(ntream::theme::contentX,668,ntream::theme::contentW,44,ntream::theme::radiusSmall,ntream::theme::sidebar,230);
         if(taskDetails&&taskSelected<tasks.size()){
             const auto& t=*tasks[taskSelected];
             ui.roundRect(400,130,770,470,ntream::theme::radiusCard,ntream::theme::scrimColor(),ntream::theme::scrimAlpha());

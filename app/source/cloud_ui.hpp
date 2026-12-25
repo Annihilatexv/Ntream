@@ -557,13 +557,13 @@ public:
         const std::uint32_t white=ntream::theme::textPrimary,muted=ntream::theme::textSecondary,
             accent=ntream::theme::accent,mint=ntream::theme::mint,
             panel=ntream::theme::card,focus=ntream::theme::focus;
-        ui.rect(274,16,970,92,ntream::theme::sidebar);ui.rect(274,108,970,1,ntream::theme::separator);
-        ui.text(280,26,"我的网盘 / 夸克",32,white,940);
-        ui.text(280,76,job?(job->login?"扫码登录进行中":(silentLoading?"后台正在更新目录…":"正在读取目录…")):
+        ui.rect(ntream::theme::contentX,16,ntream::theme::contentW,92,ntream::theme::sidebar);ui.rect(ntream::theme::contentX,108,ntream::theme::contentW,1,ntream::theme::separator);
+        ui.text(ntream::theme::contentX+6,26,"我的网盘 / 夸克",32,white,940);
+        ui.text(ntream::theme::contentX+6,76,job?(job->login?"扫码登录进行中":(silentLoading?"后台正在更新目录…":"正在读取目录…")):
             connected?"已通过远程目录验证":"未连接 · 使用夸克 App 扫码",20,connected?accent:muted,940);
         std::string breadcrumb;
         for(const auto& p:path){if(!breadcrumb.empty())breadcrumb+=" / ";breadcrumb+=p.name;}
-        ui.roundRect(274,116,970,44,ntream::theme::radiusSmall,ntream::theme::sidebar);ui.text(286,124,breadcrumb,19,white,690);
+        ui.roundRect(ntream::theme::contentX,116,ntream::theme::contentW,44,ntream::theme::radiusSmall,ntream::theme::sidebar);ui.text(ntream::theme::contentX+12,124,breadcrumb,19,white,690);
         ui.roundRect(985,116,259,44,ntream::theme::radiusSmall,focus);ui.text(998,124,connected&&loaded?(marked.empty()?"文件操作":"批量操作"):"X 扫码登录",20,mint,240);
         if(job&&job->login&&!job->cancel.load()&&job->qrReady.load(std::memory_order_acquire)){
             const auto& qr=*job->qr;const int n=qr.getSize(),scale=std::min(8,352/(n+8));
@@ -576,25 +576,25 @@ public:
             ui.text(820,325,"确认后自动验证网盘目录",19,muted,400);
             ui.text(820,365,"二维码最长有效 5 分钟",19,muted,400);
         }else{
-            ui.text(286,164,"远程目录  ·  第 "+std::to_string(page)+" 页  ·  "+std::to_string(entries.size())+" 项  ·  已选 "+std::to_string(marked.size()),16,muted,910);
+            ui.text(ntream::theme::contentX+12,164,"远程目录  ·  第 "+std::to_string(page)+" 页  ·  "+std::to_string(entries.size())+" 项  ·  已选 "+std::to_string(marked.size()),16,muted,910);
             const auto base=selected/7*7;
             for(std::size_t i=base;i<std::min(base+7,entries.size());++i){
                 const auto& e=entries[i];const int y=184+static_cast<int>(i-base)*RowPitch;
-                ui.roundRect(274,y,970,60,ntream::theme::radiusSmall,i==selected?focus:panel);
+                ui.roundRect(ntream::theme::contentX,y,ntream::theme::contentW,60,ntream::theme::radiusSmall,i==selected?focus:panel);
                 if(e.directory){
                     const auto gold=RGBA8_MAXALPHA(224,184,93);
                     ui.roundRect(292,y+20,35,24,4,gold);
                 }else{
-                    ui.icon(294,y+18,28,12,i==selected?accent:muted);
+                    ui.icon(ntream::theme::contentX+48,y+18,28,12,i==selected?accent:muted);
                     if(marked.count(e.id))ui.checkBox(320,y+35,16,true,accent);
                 }
-                ui.filename(346,y+19,e.name,20,marked.count(e.id)?accent:white,675);
+                ui.filename(ntream::theme::contentX+100,y+19,e.name,20,marked.count(e.id)?accent:white,675);
                 if(e.directory) ui.icon(1204,y+18,22,22,muted); else ui.text(1030,y+19,sizeText(e.bytes),19,muted,200);
             }
-            if(entries.empty())ui.text(300,280,job?"正在加载…":loaded?"当前目录为空":
+            if(entries.empty())ui.text(ntream::theme::contentX+26,280,job?"正在加载…":loaded?"当前目录为空":
                 session.empty()?"按 X 使用夸克 App 扫码登录":"尚未取得目录",24,muted,910);
         }
-        ui.text(280,650,notice,16,muted,950);
+        ui.text(ntream::theme::contentX+6,650,notice,16,muted,950);
         drawMenu(ui);
     }
 };
