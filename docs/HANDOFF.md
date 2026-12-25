@@ -479,6 +479,12 @@ v0.0.73 将所有分享文件名行（非光标行用面板打开时刻 `sharePa
 - 真机交互验收待完成：重启应用，检查分享预览第五行与翻页是否各自响应、网盘拖动及跨页、截图导航、亮暗主题可读性。FTP 回读只验证部署，不代表交互已通过。
 
 
+## v0.2.2 内容区右缘扩展
+
+- 根因：theme.hpp contentRight=1244 而 framebuffer 1280，右侧 36px 从未利用。改 contentRight=1268（对称 12px 边距），contentW 1056→1080。
+- 右缘元素同步：main.cpp 触控界 x<1244→contentRight、详情滚动条 1236→contentRight-8、详情副标题宽度 1244→contentRight、页码胶囊 1170→1206、主题胶囊 1186→1214/图标 1199→1227（touch 1210..1266）；cloud_ui 操作胶囊 985→contentRight-259、箭头 1204→contentRight-40、大小 1030→contentRight-214；download_ui 页码触控 994/1000、箭头 1158→1182、大小 966→990、进度条 700→724、主题胶囊同步。
+- 版本号同步 0.2.2。
+
 ## v0.2.1 看板封面与主题图标修正
 
 - 看板卡片：移除 subtitle（来源/版本），coverH cellH-40→cellH-28，标题 y+coverH+6；coverCroppedTop 改名 coverStretchTop 并改为拉伸填满（不再居中裁切），整张封面完整显示。

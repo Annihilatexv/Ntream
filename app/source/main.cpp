@@ -27,7 +27,7 @@
 
 namespace {
 using namespace ntream;
-constexpr const char* Version = "0.2.1";
+constexpr const char* Version = "0.2.2";
 std::string readFile(const std::string& path, std::size_t limit) {
     std::ifstream file(path, std::ios::binary);
     if (!file) throw std::runtime_error("Cannot open configuration/resource file");
@@ -281,7 +281,7 @@ int main() {
     if (!ui.initialize()) {
         ui.close();
         consoleInit(nullptr);
-        std::printf("Ntream v0.2.1: graphics/shared font initialization failed. Press + to exit.\n");
+        std::printf("Ntream v0.2.2: graphics/shared font initialization failed. Press + to exit.\n");
         padConfigureInput(1, HidNpadStyleSet_NpadStandard);
         PadState fallbackPad;
         padInitializeDefault(&fallbackPad);
@@ -842,7 +842,7 @@ int main() {
         }
         if (downloads.open()) {
             if (buttons & HidNpadButton_Plus) break;
-            if (newTouch && touchX>=1174 && touchX<1244 && touchY>=10 && touchY<78) {
+            if (newTouch && touchX>=1210 && touchX<1266 && touchY>=10 && touchY<78) {
                 toggleTheme();dirty=true;touchHeld=touching;downloads.draw(ui, Version);svcSleepThread(16000000);continue;
             }
             if (touching && !touchHeld) cloudTouch.begin(touch.touches[0].x,touch.touches[0].y);
@@ -866,7 +866,7 @@ int main() {
             svcSleepThread(16000000);
             continue;
         }
-        const bool themeIconTap = newTouch && touchX>=1174 && touchX<1244 && touchY>=10 && touchY<78;
+        const bool themeIconTap = newTouch && touchX>=1210 && touchX<1266 && touchY>=10 && touchY<78;
         if (screenshotViewer) {
             const auto n=detailData.screenshots.size();
             if(buttons & (HidNpadButton_A|HidNpadButton_B)) {screenshotViewer=false;dirty=true;}
@@ -1036,11 +1036,11 @@ int main() {
                 else if (tab == 0 && (mode != BrowseMode::Latest || detail)) {
                     mode = BrowseMode::Latest; page = 1; sourceFocus = false; requestReload();
                 }
-            } else if (!detail && x >= ntream::theme::contentX && x < 1244 && y >= 16 && y < 56) {
+            } else if (!detail && x >= ntream::theme::contentX && x < ntream::theme::contentRight && y >= 16 && y < 56) {
                 // Top row touch: cumulative source pill widths, then tools.
                 const int activeW=196, compactW=92, pillGap=8;
                 const int searchW=96, toolGap=10, filterW=96, pageW=150;
-                const int pageX=1170-pageW, filterX2=pageX-toolGap-filterW;
+                const int pageX=1206-pageW, filterX2=pageX-toolGap-filterW;
                 const auto current = mode == BrowseMode::Search ? sources.size() : sourceIndex();
                 int px = ntream::theme::contentX;
                 std::size_t hit = sources.size();
@@ -1078,7 +1078,7 @@ int main() {
                     }
                     pageJumpOpen = false; dirty = true;
                 }
-            } else if (!detail && x >= browseGridX() && x < 1244 && y >= browseGridTop() &&
+            } else if (!detail && x >= browseGridX() && x < ntream::theme::contentRight && y >= browseGridTop() &&
                        y < browseGridTop()+kBrowseRows*browsePitchY()-kBrowseGap) {
                 pageJumpOpen=false;
                 const int row=(y-browseGridTop())/browsePitchY();
@@ -1595,7 +1595,7 @@ int main() {
                 ui.filename(titleX, 34, title, 30, white, 620);
                 if(!detailSubtitle.empty()) {
                     const int subX = titleX + std::min(620, ui.textWidth(title, 30)) + 18;
-                    ui.filename(subX, 44, detailSubtitle, 19, textSecondary, 1244-16-subX);
+                    ui.filename(subX, 44, detailSubtitle, 19, textSecondary, ntream::theme::contentRight-16-subX);
                 }
             } else if (mode == BrowseMode::Search) {
                 // Search results share the browse layout; show the active query
@@ -1614,7 +1614,7 @@ int main() {
                 // 搜索 / 筛选 / 页码 — all on one line, no overlap.
                 const int activeW=196, compactW=92, pillGap=8;
                 const int searchW=96, toolGap=10, filterW=96, pageW=150;
-                const int pageX=1170-pageW;                 // 页码 right edge at 1170, clear of theme capsule
+                const int pageX=1206-pageW;                 // 页码 right edge at 1206, clear of theme capsule
                 const int filterX2=pageX-toolGap-filterW;   // 筛选 left of 页码
                 const auto current = mode == BrowseMode::Search ? sources.size() : sourceIndex();
                 int px = ntream::theme::contentX;
@@ -1769,8 +1769,8 @@ int main() {
                 if(detailMaxScroll>0){
                     const int track=bottom-top, thumb=std::max(25,track*track/(track+detailMaxScroll));
                     // Scrollbar hugs the right edge of the content area, wider for touch.
-                    ui.rect(1236,top,8,track,imagePanel);
-                    ui.roundRect(1236,top+(track-thumb)*detailScroll/detailMaxScroll,8,thumb,4,accent);
+                    ui.rect(ntream::theme::contentRight-8,top,8,track,imagePanel);
+                    ui.roundRect(ntream::theme::contentRight-8,top+(track-thumb)*detailScroll/detailMaxScroll,8,thumb,4,accent);
                 }
             } else {
             const int cellW=browseCellW(), cellH=browseCellH();
@@ -2058,8 +2058,8 @@ int main() {
                 // Moon = cool pale blue, sun = warm yellow; capsule stays neutral
                 // so the glyph always contrasts in both modes.
                 const auto iconColor = dark ? RGBA8_MAXALPHA(170,190,255) : RGBA8_MAXALPHA(255,200,60);
-                ui.roundRect(1186,13,50,50,25, ntream::theme::card, 255);
-                ui.themedIcon(1199, 27, dark?4:5, iconColor);
+                ui.roundRect(1214,13,50,50,25, ntream::theme::card, 255);
+                ui.themedIcon(1227, 27, dark?4:5, iconColor);
             }
             ui.end();
             dirty = false;

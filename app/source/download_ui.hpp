@@ -997,7 +997,7 @@ public:
         const auto rows=visibleTaskRows();
         auto rowSelection=selectedRow(rows);
         if (touched && x>=246) {
-            if(y>=116 && y<160 && x>=994 && x<1244)
+            if(y>=116 && y<160 && x>=1018 && x<ntream::theme::contentRight)
                 buttons|=x<1110?HidNpadButton_ZL:HidNpadButton_ZR;
             else if (y>=184 && y<646) {
                 const auto row=static_cast<std::size_t>((y-184)/66);
@@ -1012,7 +1012,7 @@ public:
                 if (x>=ntream::theme::contentX && x<420) buttons|=HidNpadButton_B;
                 else if (x>=430 && x<600) buttons|=HidNpadButton_X;
                 else if (x>=610 && x<780) buttons|=HidNpadButton_Y;
-                else if (x>=1000 && x<1244) buttons|=HidNpadButton_A;
+                else if (x>=1024 && x<ntream::theme::contentRight) buttons|=HidNpadButton_A;
             }
         }
         if (buttons & HidNpadButton_B) {
@@ -1078,8 +1078,8 @@ public:
             cloudPage ? (!cloud.connectedSession().empty() ? 6 : 4) : 6);
         // Top-right theme icon (iOS SF Symbols style): moon cool-blue, sun yellow.
         const bool dark = ntream::theme::current()==ntream::theme::Mode::Dark;
-        ui.roundRect(1186,25,50,50,25, ntream::theme::card, 255);
-        ui.themedIcon(1199, 39, dark?4:5, dark ? RGBA8_MAXALPHA(170,190,255) : RGBA8_MAXALPHA(255,200,60));
+        ui.roundRect(1214,25,50,50,25, ntream::theme::card, 255);
+        ui.themedIcon(1227, 39, dark?4:5, dark ? RGBA8_MAXALPHA(170,190,255) : RGBA8_MAXALPHA(255,200,60));
         if(cloudPage){
             cloud.draw(ui);
             if(installing && !cloud.modalOpen()) drawInstallStrip(ui);
@@ -1123,7 +1123,7 @@ public:
         }
         if(rows.size()>7) {
             ui.text(892,125,std::to_string(current/7+1)+"/"+std::to_string((rows.size()+6)/7),16,muted,82,true);
-            if(current>=7) {ui.roundRect(994,119,111,38,ntream::theme::radiusSmall,focus);ui.icon(1035,126,22,21,accent);}
+            if(current>=7) {ui.roundRect(1018,119,111,38,ntream::theme::radiusSmall,focus);ui.icon(1059,126,22,21,accent);}
             if(current/7*7+7<rows.size()) {ui.roundRect(1117,119,123,38,ntream::theme::radiusSmall,focus);ui.icon(1168,126,22,22,accent);}
         }
         const auto base=current/7*7;
@@ -1155,8 +1155,8 @@ public:
                 ui.checkBox(L+12,y+22,18,markedTasks.count(rows[i])!=0,accent);
                 ui.themedIcon(L+38,y+19,2,ntream::theme::gold);
                 ui.filename(L+74,y+5,key,20,white,520);
-                ui.text(900,y+10,std::to_string(done)+"/"+std::to_string(count)+"  "+std::to_string(pct)+"%",16,accent,242,true);
-                ui.icon(1158,y+20,22,expanded?9:11,expanded?accent:muted);
+                ui.text(924,y+10,std::to_string(done)+"/"+std::to_string(count)+"  "+std::to_string(pct)+"%",16,accent,242,true);
+                ui.icon(1182,y+20,22,expanded?9:11,expanded?accent:muted);
                 if(groupRate>0){
                     const auto remaining=groupTotal>groupReceived?groupTotal-groupReceived:0;
                     std::string line=ntream::formatDownloadBytes(groupRate)+"/s";
@@ -1199,8 +1199,8 @@ public:
                 std::tm finished{};
                 const auto date=hasToday && t.completedAt>0 && localtime_r(&t.completedAt,&finished)
                     ? ntream::formatDownloadDate(finished,today) : std::string{};
-                ui.text(966,y+(date.empty()?18:5),ntream::formatDownloadBytes(total?total:received),20,white,262,true);
-                if(!date.empty()) ui.text(966,y+33,date,15,muted,262,true);
+                ui.text(990,y+(date.empty()?18:5),ntream::formatDownloadBytes(total?total:received),20,white,262,true);
+                if(!date.empty()) ui.text(990,y+33,date,15,muted,262,true);
                 continue;
             }
             const auto status=t.progress.pause.load() && (t.state==State::Running || t.state==State::Waiting) ? "已暂停" :
@@ -1210,13 +1210,13 @@ public:
             ui.text(textX,y+33,t.error.empty()?status:t.error,15,statusColor,statusW);
             auto size=ntream::formatDownloadBytes(received);
             if (total) size+=" / "+ntream::formatDownloadBytes(total);
-            ui.text(966,y+5,size,17,white,262,true);
+            ui.text(990,y+5,size,17,white,262,true);
             if (t.state==State::Running)
-                ui.text(966,y+33,transferStatus(t,received,total),16,statusColor,262,true);
+                ui.text(990,y+33,transferStatus(t,received,total),16,statusColor,262,true);
             if (total) {
                 const auto percent=static_cast<int>(std::min(100.0,100.0*received/total));
-                ui.roundRect(700,y+52,245,4,2,ntream::theme::track);
-                if (percent) ui.roundRect(700,y+52,245*percent/100,4,2,accent);
+                ui.roundRect(724,y+52,245,4,2,ntream::theme::track);
+                if (percent) ui.roundRect(724,y+52,245*percent/100,4,2,accent);
             }
         }
         if(rows.empty())ui.text(ntream::theme::contentX+26,285,"暂无任务。请从「我的网盘」选择要下载的文件。",23,muted,920);

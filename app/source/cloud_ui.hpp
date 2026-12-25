@@ -583,7 +583,7 @@ public:
         std::string breadcrumb;
         for(const auto& p:path){if(!breadcrumb.empty())breadcrumb+=" / ";breadcrumb+=p.name;}
         ui.roundRect(ntream::theme::contentX,116,ntream::theme::contentW,44,ntream::theme::radiusSmall,ntream::theme::sidebar);ui.text(ntream::theme::contentX+12,124,breadcrumb,19,white,690);
-        ui.roundRect(985,116,259,44,ntream::theme::radiusSmall,focus);ui.text(998,124,connected&&loaded?(marked.empty()?"文件操作":"批量操作"):"X 扫码登录",20,mint,240);
+        ui.roundRect(ntream::theme::contentRight-259,116,259,44,ntream::theme::radiusSmall,focus);ui.text(ntream::theme::contentRight-246,124,connected&&loaded?(marked.empty()?"文件操作":"批量操作"):"X 扫码登录",20,mint,240);
         if(job&&job->login&&!job->cancel.load()&&job->qrReady.load(std::memory_order_acquire)){
             const auto& qr=*job->qr;const int n=qr.getSize(),scale=std::min(8,352/(n+8));
             const int side=(n+8)*scale,x=440,y=186;
@@ -610,7 +610,7 @@ public:
                     if(marked.count(e.id))ui.checkBox(iconX+36,y+34,16,true,accent);
                 }
                 ui.filename(iconX+44,y+19,e.name,20,marked.count(e.id)?accent:white,675);
-                if(e.directory) ui.icon(1204,y+18,22,22,muted); else ui.text(1030,y+19,sizeText(e.bytes),19,muted,200);
+                if(e.directory) ui.icon(ntream::theme::contentRight-40,y+18,22,22,muted); else ui.text(ntream::theme::contentRight-214,y+19,sizeText(e.bytes),19,muted,200);
             }
             if(entries.empty())ui.text(ntream::theme::contentX+26,280,job?"正在加载…":loaded?"当前目录为空":
                 session.empty()?"按 X 使用夸克 App 扫码登录":"尚未取得目录",24,muted,910);
