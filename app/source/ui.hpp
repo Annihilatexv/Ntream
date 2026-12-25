@@ -20,6 +20,8 @@ public:
     void coverRounded(int x, int y, int width, int height, int radius, const Cover& cover);
     // Aspect-preserving center-crop fill: no distortion, no letterbox bars.
     void coverCropped(int x, int y, int width, int height, int radius, const Cover& cover);
+    // Full-bleed center-crop with rounded top corners only (board cards).
+    void coverCroppedTop(int x, int y, int width, int height, int radius, const Cover& cover);
     void begin();
     void beginOverlay();
     void clipVertical(int top, int bottom);

@@ -761,9 +761,9 @@ int main() {
     constexpr int kBrowseColumns=5;
     constexpr int kBrowseRows=4;
     constexpr int kBrowsePageSize=kBrowseColumns*kBrowseRows;
-    constexpr int kBrowseGap=4;
+    constexpr int kBrowseGap=ntream::theme::gutter;
     constexpr int kBrowseBottom=712;
-    constexpr int kBrowseSidePad=0;
+    constexpr int kBrowseSidePad=ntream::theme::gutter/2;
     auto browseGridX=[&] { return ntream::theme::contentX+kBrowseSidePad; };
     auto browseCellW=[&] { return (ntream::theme::contentW-2*kBrowseSidePad-(kBrowseColumns-1)*kBrowseGap)/kBrowseColumns; };
     auto browsePitchX=[&] { return browseCellW()+kBrowseGap; };
@@ -1769,7 +1769,7 @@ int main() {
                 }
             } else {
             const int cellW=browseCellW(), cellH=browseCellH();
-            const int coverW=cellW, coverH=std::max(44,cellH-30);
+            const int coverW=cellW, coverH=std::max(44,cellH-40);
             for (auto i = firstCard; i < std::min(firstCard + kBrowsePageSize, games.size()); ++i) {
                     const int slot=static_cast<int>(i-firstCard);
                     const int x = browseGridX() + (slot%kBrowseColumns)*browsePitchX();
@@ -1779,17 +1779,22 @@ int main() {
                     ui.roundRect(x,y,cellW,cellH,ntream::theme::radiusCard,ntream::theme::cardBorder);
                     ui.roundRect(x+1,y+1,cellW-2,cellH-2,ntream::theme::radiusCard-1,
                         focused ? ntream::theme::cardFocused : ntream::theme::card);
-                    if (focused) ui.roundRect(x,y,cellW,cellH,ntream::theme::radiusCard,ntream::theme::accent,42);
                     const auto& url = bestCover(games[i]);
                     auto image = cache.find(url);
                     if (image != cache.end() && !image->second.pixels.empty())
-                        ui.coverRounded(x+4,y+4,coverW,coverH,9,image->second);
+                        ui.coverCroppedTop(x,y,coverW,coverH,ntream::theme::radiusCard,image->second);
                     else {
-                        ui.coverRounded(x+4,y+4,coverW,coverH,9,Cover{});
-                        ui.text(x+10,y+4+std::max(8,coverH/2-8),url.empty() ? "来源未提供封面" : image == cache.end() ? "加载封面中" : image->second.error,14,muted,coverW-12);
+                        ui.coverCroppedTop(x,y,coverW,coverH,ntream::theme::radiusCard,Cover{});
+                        ui.text(x+12,y+coverH/2-8,url.empty() ? "来源未提供封面" : image == cache.end() ? "加载封面中" : image->second.error,14,muted,coverW-20);
                     }
-                    ui.rect(x+10,y+coverH+8,cellW-20,1,ntream::theme::separator);
-                    ui.filename(x+8,y+coverH+12,games[i].title,16,focused?white:textPrimary,cellW-16);
+                    if (focused) ui.roundRect(x+2,y+2,cellW-4,cellH-4,ntream::theme::radiusCard-1,ntream::theme::accent,42);
+                    ui.filename(x+10,y+coverH+8,games[i].title,17,focused?white:textPrimary,cellW-20);
+                    // Subtitle: source · version (second line, muted).
+                    if(!games[i].listings.empty()) {
+                        std::string sub=games[i].listings.front().sourceName;
+                        if(!games[i].version.empty()) sub += " · "+games[i].version;
+                        ui.text(x+10,y+coverH+26,sub,13,ntream::theme::textSecondary,cellW-20);
+                    }
                 }
                 if (games.empty() && !busy()) {
                     ui.text(ntream::theme::contentX+26, 300, "暂无结果", 28, white, 900);
