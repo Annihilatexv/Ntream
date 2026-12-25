@@ -486,6 +486,8 @@ v0.0.73 将所有分享文件名行（非光标行用面板打开时刻 `sharePa
 - 截图板块：galleryBlockH 30→36（标题与箱体间距对齐游戏介绍 36px）；序号「n / N」移入箱体内部右上角（x+w-78, y+44）；缩略图/焦点框/箭头整体 +6px 下移（y+43/45/112）。
 - 版本号同步 0.1.05。
 
+构建与部署：提交 `e562c5b`，[Actions #184](https://github.com/Annihilatexv/Ntream/actions/runs/51788504246) `build` 与 `host-tests` 均 success。产物 `Ntream-v0.1.05`（ID `17849093745`），ZIP SHA-256 `091b5a3a1c5da0a015deba0feab6d67fb6d872d689c0c9e53ac6b7222c1bab64`，NRO 4,044,252 字节，SHA-256 `d8a9d6fc887587254ef3b906739fa7df0effa277e08fe065ff132f163ff3d659`，内嵌 `Ntream/0.1.05`。已部署至 `192.168.1.171:5000`，上传回读与最终回读哈希一致；旧版备份 `Ntream-before-v0.1.05.nro`。待真机验收。
+
 ## v0.1.04 触屏滑动与布局优化
 
 - kTouchThreshold 26→10（shareTouch/cloudTouch 共用），网盘目录滑动起手更灵敏。
