@@ -479,6 +479,14 @@ v0.0.73 将所有分享文件名行（非光标行用面板打开时刻 `sharePa
 - 真机交互验收待完成：重启应用，检查分享预览第五行与翻页是否各自响应、网盘拖动及跨页、截图导航、亮暗主题可读性。FTP 回读只验证部署，不代表交互已通过。
 
 
+## v0.0.98 详情页底部空间与滑条
+
+- 详情内容区 top=110/bottom=712（原 650），可视高度 +62px；触摸滚动判定（detailTouchY<712）与截图区可见性裁剪（detailScroll+712）同步。
+- 滚动条：x=1236 宽 8px（原 1240/4px），右对齐内容右缘 1244；滑块 roundRect 圆角 4。
+- 版本号同步 0.0.98。
+
+风险与未确认项：无新增交互面；需真机确认介绍文字最后一行与屏幕底部留白观感。
+
 ## v0.0.97 侧边栏折叠与界面微调
 
 - theme.hpp：sidebarWidth/contentX/contentW 从 constexpr 改为 runtime inline int，新增 applySidebarLayout(bool collapsed)（折叠 rail 宽 64、contentX=86、contentRight 固定 1244）；全部调用点已用 contentX/contentW 引用，网盘/下载页自动适配。

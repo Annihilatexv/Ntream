@@ -27,7 +27,7 @@
 
 namespace {
 using namespace ntream;
-constexpr const char* Version = "0.0.97";
+constexpr const char* Version = "0.0.98";
 std::string readFile(const std::string& path, std::size_t limit) {
     std::ifstream file(path, std::ios::binary);
     if (!file) throw std::runtime_error("Cannot open configuration/resource file");
@@ -281,7 +281,7 @@ int main() {
     if (!ui.initialize()) {
         ui.close();
         consoleInit(nullptr);
-        std::printf("Ntream v0.0.97: graphics/shared font initialization failed. Press + to exit.\n");
+        std::printf("Ntream v0.0.98: graphics/shared font initialization failed. Press + to exit.\n");
         padConfigureInput(1, HidNpadStyleSet_NpadStandard);
         PadState fallbackPad;
         padInitializeDefault(&fallbackPad);
@@ -985,7 +985,7 @@ int main() {
                 }
             } else if(!touching && touchHeld && detailGesture) {
                 if(!shareMenuOpen && !shareActionOpen && !shareDirOpen &&
-                   !detailDragged && detailTouchY>=110 && detailTouchY<650 &&
+                   !detailDragged && detailTouchY>=110 && detailTouchY<712 &&
                    detailTouchX>=288 && detailTouchX<1230) {
                     bool hitLink=false;
                     for(const auto& row:linkRowHits)
@@ -1183,7 +1183,7 @@ int main() {
                 if(buttons & HidNpadButton_Y) {detailCache.erase(detailKey);resetDetail();}
                 if(buttons & HidNpadButton_A) {
                     const bool galleryVisible=!detailData.screenshots.empty() &&
-                        galleryTop+174 > detailScroll+110 && galleryTop < detailScroll+650;
+                        galleryTop+174 > detailScroll+110 && galleryTop < detailScroll+712;
                     if(galleryVisible){screenshotViewer=true;dirty=true;}
                     else {
                     const auto url=siteAccountPage(games[selected].listings[detailSource]);
@@ -1611,7 +1611,7 @@ int main() {
             if (detail && !games.empty()) {
                 const auto& game=games[selected];const auto& listing=game.listings[detailSource];
                 linkRowHits.clear();
-                const int top=110,bottom=650,x=ntream::theme::contentX+6,w=ntream::theme::contentW-12;
+                const int top=110,bottom=712,x=ntream::theme::contentX+6,w=ntream::theme::contentW-12;
                 const auto panel=ntream::theme::panelAlpha;
                 const auto imagePanel=ntream::theme::imageAlpha;
                 const auto intro=detailLines(!detailData.introduction.empty()?detailData.introduction:
@@ -1716,8 +1716,9 @@ int main() {
                 ui.resetClip();
                 if(detailMaxScroll>0){
                     const int track=bottom-top, thumb=std::max(25,track*track/(track+detailMaxScroll));
-                    ui.rect(1240,top,4,track,imagePanel);
-                    ui.rect(1240,top+(track-thumb)*detailScroll/detailMaxScroll,4,thumb,accent);
+                    // Scrollbar hugs the right edge of the content area, wider for touch.
+                    ui.rect(1236,top,8,track,imagePanel);
+                    ui.roundRect(1236,top+(track-thumb)*detailScroll/detailMaxScroll,8,thumb,4,accent);
                 }
             } else {
             const int cellW=browseCellW(), cellH=browseCellH();
