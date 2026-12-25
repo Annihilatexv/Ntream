@@ -27,7 +27,7 @@
 
 namespace {
 using namespace ntream;
-constexpr const char* Version = "0.1.01";
+constexpr const char* Version = "0.1.02";
 std::string readFile(const std::string& path, std::size_t limit) {
     std::ifstream file(path, std::ios::binary);
     if (!file) throw std::runtime_error("Cannot open configuration/resource file");
@@ -281,7 +281,7 @@ int main() {
     if (!ui.initialize()) {
         ui.close();
         consoleInit(nullptr);
-        std::printf("Ntream v0.1.01: graphics/shared font initialization failed. Press + to exit.\n");
+        std::printf("Ntream v0.1.02: graphics/shared font initialization failed. Press + to exit.\n");
         padConfigureInput(1, HidNpadStyleSet_NpadStandard);
         PadState fallbackPad;
         padInitializeDefault(&fallbackPad);
@@ -1034,7 +1034,7 @@ int main() {
                 // Top row touch: cumulative source pill widths, then tools.
                 const int activeW=196, compactW=92, pillGap=8;
                 const int searchW=96, toolGap=10, filterW=96, pageW=150;
-                const int pageX=1244-pageW, filterX2=pageX-toolGap-filterW;
+                const int pageX=1170-pageW, filterX2=pageX-toolGap-filterW;
                 const auto current = mode == BrowseMode::Search ? sources.size() : sourceIndex();
                 int px = ntream::theme::contentX;
                 std::size_t hit = sources.size();
@@ -1060,7 +1060,7 @@ int main() {
                         pageJumpOpen = !pageJumpOpen; dirty = true;
                     }
                 }
-            } else if (!detail && pageJumpOpen && x >= 1024 && x < 1246 && y >= browseFilterY()-8 && y < browseFilterY()+8+8*44+26) {
+            } else if (!detail && pageJumpOpen && x >= 1010 && x < 1232 && y >= browseFilterY()-8 && y < browseFilterY()+8+8*44+26) {
                 const int ry0 = browseFilterY()-8;
                 if (y < ry0+8) { if(pageJumpTop>1) pageJumpTop-=8; dirty=true; }             // header strip scrolls up
                 else if (y >= ry0+8+8*44) { if(pageJumpTop+8<=pageJumpMax) pageJumpTop+=8; dirty=true; } // footer scrolls down
@@ -1611,7 +1611,7 @@ int main() {
                 // 搜索 / 筛选 / 页码 — all on one line, no overlap.
                 const int activeW=196, compactW=92, pillGap=8;
                 const int searchW=96, toolGap=10, filterW=96, pageW=150;
-                const int pageX=1244-pageW;                 // 页码 anchored right
+                const int pageX=1170-pageW;                 // 页码 right edge at 1170, clear of theme capsule
                 const int filterX2=pageX-toolGap-filterW;   // 筛选 left of 页码
                 const auto current = mode == BrowseMode::Search ? sources.size() : sourceIndex();
                 int px = ntream::theme::contentX;
@@ -1793,7 +1793,7 @@ int main() {
             if (pageJumpOpen && !detail && mode != BrowseMode::Search) {
                 // Page jump popover: scrollable list of page numbers.
                 constexpr int rows=8;
-                const int px=1024, py=browseFilterY()-8, pw=220;
+                const int px=1010, py=browseFilterY()-8, pw=220;
                 ui.blendRect(px+5,py+6,pw,rows*44+16,RGBA8_MAXALPHA(9,13,22),200);
                 ui.rect(px,py,pw,rows*44+16,ntream::theme::cardElevated);
                 ui.rect(px+2,py+2,pw-4,rows*44+12,ntream::theme::card);
