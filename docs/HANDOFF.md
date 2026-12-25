@@ -484,6 +484,8 @@ v0.0.73 将所有分享文件名行（非光标行用面板打开时刻 `sharePa
 - main.cpp 网盘拖拽调用取反：cloudScrollDrag(-dyBefore)。手指上滑 dy<0 → scrollY 增加 → 内容上移；下拉在 scrollY=0 边缘触发上一页。
 - 版本号同步 0.1.07。
 
+构建与部署：提交 `ede27c6`，[Actions #186](https://github.com/Annihilatexv/Ntream/actions/runs/51793824128) `build` 与 `host-tests` 均 success。产物 `Ntream-v0.1.07`（ZIP SHA-256 `10c48f6d05b33834dd52880285de194cf7a101311a0a3ae7b0d11aa360d4b390`），NRO 4,044,252 字节，SHA-256 `f7d8cd1f2bc0b8d72b32822ba709e49c7ff7c4d45fc9d36f4685a09f95450848`，内嵌 `Ntream/0.1.07`。已部署至 `192.168.1.171:5000`，上传回读与最终回读哈希一致；旧版备份 `Ntream-before-v0.1.07.nro`。待真机验收。
+
 ## v0.1.06 网盘网页式滚动与任务入口修复
 
 - CloudBrowser 新增 scrollY 连续滚动：scrollDrag(dy) 累计滚动并 clamp 到 [0, 项数*66-7*66]，到边缘自动翻页（向下加载下一页/向上回上一页）；渲染 base=scrollY/RowPitch，行 y=184+i*RowPitch-scrollY 并按 170..640 裁剪；触控命中 (y-184+scrollY)/RowPitch；高亮 clamp 在可见窗口；request() 重置 scrollY。
