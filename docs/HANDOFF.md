@@ -486,6 +486,8 @@ v0.0.73 将所有分享文件名行（非光标行用面板打开时刻 `sharePa
 - 主题切换：moon 冷蓝 RGBA(170,190,255)、sun 暖黄 RGBA(255,200,60)、胶囊改中性 card 色（原来 moon 用黄色、sun 用靛蓝是反的）。
 - 版本号同步 0.2.1。
 
+构建与部署：提交 `b7d2189`，[Actions #197](https://github.com/Annihilatexv/Ntream/actions/runs/51837293814) `build` 与 `host-tests` 均 success。产物 `Ntream-v0.2.1`（ID `17867584115`），ZIP SHA-256 `384fcee1fe055c7d4cb2d5724f1a0777b2fc8deb6eb785792a19ed849be10c9c`，NRO 4,044,252 字节，SHA-256 `c8593fd0cb2d99dc4a187902645ab67f6eee7bf668d76cc87a0b16a18d0c4fce`，内嵌 `Ntream/0.2.1`。首次部署因应用占用失败，用户退出后重试成功；已部署至 `192.168.1.171:5000`，上传回读与最终回读哈希一致；旧版备份 `Ntream-before-v0.2.1.nro`。待真机验收。
+
 ## v0.2.0 iOS 风格全面重设计
 
 依据 docs/superpowers/plans/2026-12-26-ios-redesign.md 执行。核心：统一设计令牌 + 逐面重设计 + 修复侧栏几何单一数据源 bug。
