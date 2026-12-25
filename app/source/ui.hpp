@@ -20,8 +20,9 @@ public:
     void coverRounded(int x, int y, int width, int height, int radius, const Cover& cover);
     // Aspect-preserving center-crop fill: no distortion, no letterbox bars.
     void coverCropped(int x, int y, int width, int height, int radius, const Cover& cover);
-    // Full-bleed center-crop with rounded top corners only (board cards).
-    void coverCroppedTop(int x, int y, int width, int height, int radius, const Cover& cover);
+    // Stretch-fill with rounded top corners only (board cards show the full
+    // cover; slight distortion is accepted to avoid cropping the box art).
+    void coverStretchTop(int x, int y, int width, int height, int radius, const Cover& cover);
     // Letterbox fit: show the whole cover at its aspect, centered, no crop.
     void coverContained(int x, int y, int width, int height, int radius, const Cover& cover);
     void begin();

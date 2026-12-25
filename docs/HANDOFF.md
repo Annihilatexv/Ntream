@@ -479,6 +479,13 @@ v0.0.73 将所有分享文件名行（非光标行用面板打开时刻 `sharePa
 - 真机交互验收待完成：重启应用，检查分享预览第五行与翻页是否各自响应、网盘拖动及跨页、截图导航、亮暗主题可读性。FTP 回读只验证部署，不代表交互已通过。
 
 
+## v0.2.1 看板封面与主题图标修正
+
+- 看板卡片：移除 subtitle（来源/版本），coverH cellH-40→cellH-28，标题 y+coverH+6；coverCroppedTop 改名 coverStretchTop 并改为拉伸填满（不再居中裁切），整张封面完整显示。
+- 网格：kBrowseGap 12→10、kBrowseSidePad 6→0，封面更宽延伸至右缘。
+- 主题切换：moon 冷蓝 RGBA(170,190,255)、sun 暖黄 RGBA(255,200,60)、胶囊改中性 card 色（原来 moon 用黄色、sun 用靛蓝是反的）。
+- 版本号同步 0.2.1。
+
 ## v0.2.0 iOS 风格全面重设计
 
 依据 docs/superpowers/plans/2026-12-26-ios-redesign.md 执行。核心：统一设计令牌 + 逐面重设计 + 修复侧栏几何单一数据源 bug。

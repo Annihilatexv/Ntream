@@ -208,18 +208,12 @@ void SearchUi::coverCropped(int x, int y, int width, int height, int radius, con
     }
 }
 
-void SearchUi::coverCroppedTop(int x, int y, int width, int height, int radius, const Cover& cover) {
+void SearchUi::coverStretchTop(int x, int y, int width, int height, int radius, const Cover& cover) {
     roundRect(x,y,width,height,radius,ntream::theme::imageAlpha);
     if(!pixels || cover.width<=0 || cover.height<=0 ||
         cover.pixels.size()!=static_cast<std::size_t>(cover.width)*cover.height) return;
-    // Full-bleed top image: center-crop, round only the top corners so the
-    // bottom edge stays square where it meets the title strip.
-    const double srcAR=static_cast<double>(cover.width)/cover.height;
-    const double boxAR=static_cast<double>(width)/height;
-    int cropW=cover.width, cropH=cover.height;
-    if(srcAR>boxAR) cropW=static_cast<int>(cover.height*boxAR);
-    else cropH=static_cast<int>(cover.width/boxAR);
-    const int offX=(cover.width-cropW)/2, offY=(cover.height-cropH)/2;
+    // Stretch-fill the whole cover; round only the top corners so the bottom
+    // edge stays square where it meets the title strip.
     for(int row=std::max(clipTop,y);row<std::min(clipBottom,y+height);++row){
         const int dy=row-y;
         for(int col=std::max(0,x);col<std::min(1280,x+width);++col){
@@ -228,7 +222,7 @@ void SearchUi::coverCroppedTop(int x, int y, int width, int height, int radius, 
             if(dx<radius)cx=radius-dx; else if(col>=x+width-radius)cx=col-(x+width-radius-1);
             if(dy<radius)cy=radius-dy;
             if(cx>0&&cy>0&&cx*cx+cy*cy>radius*radius)continue;
-            const int sy=offY+dy*cropH/height, sx=offX+dx*cropW/width;
+            const int sy=dy*cover.height/height, sx=dx*cover.width/width;
             pixels[row*stride+col]=cover.pixels[sy*cover.width+sx];
         }
     }

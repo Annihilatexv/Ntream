@@ -27,7 +27,7 @@
 
 namespace {
 using namespace ntream;
-constexpr const char* Version = "0.2.0";
+constexpr const char* Version = "0.2.1";
 std::string readFile(const std::string& path, std::size_t limit) {
     std::ifstream file(path, std::ios::binary);
     if (!file) throw std::runtime_error("Cannot open configuration/resource file");
@@ -281,7 +281,7 @@ int main() {
     if (!ui.initialize()) {
         ui.close();
         consoleInit(nullptr);
-        std::printf("Ntream v0.2.0: graphics/shared font initialization failed. Press + to exit.\n");
+        std::printf("Ntream v0.2.1: graphics/shared font initialization failed. Press + to exit.\n");
         padConfigureInput(1, HidNpadStyleSet_NpadStandard);
         PadState fallbackPad;
         padInitializeDefault(&fallbackPad);
@@ -761,9 +761,9 @@ int main() {
     constexpr int kBrowseColumns=5;
     constexpr int kBrowseRows=4;
     constexpr int kBrowsePageSize=kBrowseColumns*kBrowseRows;
-    constexpr int kBrowseGap=ntream::theme::gutter;
+    constexpr int kBrowseGap=10;
     constexpr int kBrowseBottom=712;
-    constexpr int kBrowseSidePad=ntream::theme::gutter/2;
+    constexpr int kBrowseSidePad=0;
     auto browseGridX=[&] { return ntream::theme::contentX+kBrowseSidePad; };
     auto browseCellW=[&] { return (ntream::theme::contentW-2*kBrowseSidePad-(kBrowseColumns-1)*kBrowseGap)/kBrowseColumns; };
     auto browsePitchX=[&] { return browseCellW()+kBrowseGap; };
@@ -1774,7 +1774,7 @@ int main() {
                 }
             } else {
             const int cellW=browseCellW(), cellH=browseCellH();
-            const int coverW=cellW, coverH=std::max(44,cellH-40);
+            const int coverW=cellW, coverH=std::max(44,cellH-28);
             for (auto i = firstCard; i < std::min(firstCard + kBrowsePageSize, games.size()); ++i) {
                     const int slot=static_cast<int>(i-firstCard);
                     const int x = browseGridX() + (slot%kBrowseColumns)*browsePitchX();
@@ -1787,19 +1787,13 @@ int main() {
                     const auto& url = bestCover(games[i]);
                     auto image = cache.find(url);
                     if (image != cache.end() && !image->second.pixels.empty())
-                        ui.coverCroppedTop(x,y,coverW,coverH,ntream::theme::radiusCard,image->second);
+                        ui.coverStretchTop(x,y,coverW,coverH,ntream::theme::radiusCard,image->second);
                     else {
-                        ui.coverCroppedTop(x,y,coverW,coverH,ntream::theme::radiusCard,Cover{});
+                        ui.coverStretchTop(x,y,coverW,coverH,ntream::theme::radiusCard,Cover{});
                         ui.text(x+12,y+coverH/2-8,url.empty() ? "来源未提供封面" : image == cache.end() ? "加载封面中" : image->second.error,14,muted,coverW-20);
                     }
                     if (focused) ui.roundRect(x+2,y+2,cellW-4,cellH-4,ntream::theme::radiusCard-1,ntream::theme::accent,42);
-                    ui.filename(x+10,y+coverH+8,games[i].title,17,focused?white:textPrimary,cellW-20);
-                    // Subtitle: source · version (second line, muted).
-                    if(!games[i].listings.empty()) {
-                        std::string sub=games[i].listings.front().sourceName;
-                        if(!games[i].version.empty()) sub += " · "+games[i].version;
-                        ui.text(x+10,y+coverH+26,sub,13,ntream::theme::textSecondary,cellW-20);
-                    }
+                    ui.filename(x+10,y+coverH+6,games[i].title,17,focused?white:textPrimary,cellW-20);
                 }
                 if (games.empty() && !busy()) {
                     ui.text(ntream::theme::contentX+26, 300, "暂无结果", 28, white, 900);
@@ -2061,10 +2055,10 @@ int main() {
             {
                 ui.resetClip();
                 const bool dark = ntream::theme::current()==ntream::theme::Mode::Dark;
-                // Icon must contrast the capsule: light mode uses deep indigo
-                // on the pale tint; dark mode bright yellow on warm tint.
-                const auto iconColor = dark ? RGBA8_MAXALPHA(255,205,80) : RGBA8_MAXALPHA(72,92,208);
-                ui.roundRect(1186,13,50,50,25, dark ? RGBA8(255,205,80,36) : RGBA8(110,130,230,36), 255);
+                // Moon = cool pale blue, sun = warm yellow; capsule stays neutral
+                // so the glyph always contrasts in both modes.
+                const auto iconColor = dark ? RGBA8_MAXALPHA(170,190,255) : RGBA8_MAXALPHA(255,200,60);
+                ui.roundRect(1186,13,50,50,25, ntream::theme::card, 255);
                 ui.themedIcon(1199, 27, dark?4:5, iconColor);
             }
             ui.end();

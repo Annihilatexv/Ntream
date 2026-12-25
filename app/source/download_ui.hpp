@@ -1076,10 +1076,10 @@ public:
                                          : static_cast<const char* const*>(cloudHintsGuest))
                       : static_cast<const char* const*>(downloadHints),
             cloudPage ? (!cloud.connectedSession().empty() ? 6 : 4) : 6);
-        // Top-right theme icon (iOS SF Symbols style)
+        // Top-right theme icon (iOS SF Symbols style): moon cool-blue, sun yellow.
         const bool dark = ntream::theme::current()==ntream::theme::Mode::Dark;
-        ui.roundRect(1186,25,50,50,25, dark ? RGBA8(255,205,80,36) : RGBA8(110,130,230,36), 255);
-        ui.themedIcon(1199, 39, dark?4:5, dark ? RGBA8_MAXALPHA(255,205,80) : RGBA8_MAXALPHA(72,92,208));
+        ui.roundRect(1186,25,50,50,25, ntream::theme::card, 255);
+        ui.themedIcon(1199, 39, dark?4:5, dark ? RGBA8_MAXALPHA(170,190,255) : RGBA8_MAXALPHA(255,200,60));
         if(cloudPage){
             cloud.draw(ui);
             if(installing && !cloud.modalOpen()) drawInstallStrip(ui);
