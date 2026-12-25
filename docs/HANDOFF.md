@@ -479,6 +479,14 @@ v0.0.73 将所有分享文件名行（非光标行用面板打开时刻 `sharePa
 - 真机交互验收待完成：重启应用，检查分享预览第五行与翻页是否各自响应、网盘拖动及跨页、截图导航、亮暗主题可读性。FTP 回读只验证部署，不代表交互已通过。
 
 
+## v0.1.03 图标源全面更换与截图居中
+
+- icons.hpp 由官方 Phosphor SVG 重新生成：gen 管线（/tmp/gen_icons2.js，node + npm @phosphor-icons/core）下载/读取 fill/regular SVG → parsePath（M/L/C/Q/S/A/Z，圆弧标准端点→圆心采样 16 段，修复了最初的 fy 映射错误 (y+0.5)/SS*256 → (y+0.5)*256/size）→ 4x 超采样扫描线 nonzero 填充 → 降采样为 24×24 十六进制画。24 个图标全量替换；phosphor 包临时装在 C:/Users/Jambo/AppData/Local/Temp/phosphor。
+- 新增 power 图标（Phosphor power-fill），ui.cpp icon() switch 加 case 23；侧边栏退出按钮 icon kind 3（downloadsimple）→ 23（power），修复「退出图标和下载一样」的问题。
+- 主题切换 moon/sun 图标由 Phosphor 矢量重生成，深色模式月亮形状正确。
+- 截图板块：stripW=3*272+20=836，startX=x+(w-836)/2 居中；左右箭头 icon y+106（面板 y+30..204 垂直居中），左 x+18、右 x+w-40。
+- 版本号同步 0.1.03。
+
 ## v0.1.02 图标修复与顶栏避让
 
 - icons.hpp 中 magnifyingglass 原画只剩 6×6 残片（16..21 行列的对角线小段），重绘为 24×24：圆环（中心 9.5,9.5 半径 6.8，亮/次双描边）+ 7 格斜向手柄；gamecontroller 重绘：机身 3..20×4..14 带暗色轮廓（11），十字键（8）+ 四枚按键（9/13），双握把向下收窄（15..19 行）。

@@ -27,7 +27,7 @@
 
 namespace {
 using namespace ntream;
-constexpr const char* Version = "0.1.02";
+constexpr const char* Version = "0.1.03";
 std::string readFile(const std::string& path, std::size_t limit) {
     std::ifstream file(path, std::ios::binary);
     if (!file) throw std::runtime_error("Cannot open configuration/resource file");
@@ -281,7 +281,7 @@ int main() {
     if (!ui.initialize()) {
         ui.close();
         consoleInit(nullptr);
-        std::printf("Ntream v0.1.02: graphics/shared font initialization failed. Press + to exit.\n");
+        std::printf("Ntream v0.1.03: graphics/shared font initialization failed. Press + to exit.\n");
         padConfigureInput(1, HidNpadStyleSet_NpadStandard);
         PadState fallbackPad;
         padInitializeDefault(&fallbackPad);
@@ -1733,12 +1733,15 @@ int main() {
                 if(n){
                     ui.text(x+w-20,y+7,std::to_string(screenshotIndex+1)+" / "+std::to_string(n),17,accent,180,true);
                     ui.roundRect(x,y+30,w,174,ntream::theme::radiusCard,panel);
-                    ui.icon(x+10,y+101,22,21,accent);
-                    ui.icon(x+w-32,y+101,22,22,accent);
+                    // Center the 3 thumbnails in the panel; arrows vertically centered.
+                    constexpr int thumbW=272, gap=10;
+                    const int stripW=3*thumbW+2*gap;
+                    const int startX=x+(w-stripW)/2;
+                    ui.icon(x+18,y+106,22,21,accent);
+                    ui.icon(x+w-40,y+106,22,22,accent);
                     const std::size_t show=std::min<std::size_t>(3,n);
-                    const int thumbW=272, gap=10;
                     for(std::size_t i=0;i<show;++i){
-                        const int xx=x+40+static_cast<int>(i)*(thumbW+gap);
+                        const int xx=startX+static_cast<int>(i)*(thumbW+gap);
                         if(i==0) ui.rect(xx-2,y+37,thumbW+4,160,accent);
                         drawImage(xx,y+39,thumbW,156,detailData.screenshots[(screenshotIndex+i)%n]);
                     }

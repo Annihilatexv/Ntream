@@ -241,6 +241,7 @@ void SearchUi::icon(int x, int y, int size, int kind, std::uint32_t color) {
         case 20: data=ntream::icons::funnel; break;
         case 21: data=ntream::icons::arrowleft; break;
         case 22: data=ntream::icons::arrowright; break;
+        case 23: data=ntream::icons::power; break;
         default: data=ntream::icons::folder; break;
     }
     const int S=ntream::icons::Size;
@@ -383,7 +384,7 @@ void SearchUi::drawSidebar(int activeIndex, const std::string& version,
         }
     }
     roundRect(12,666,194,40,10,ntream::theme::card,190);
-    icon(28,675,22,3,ntream::theme::textTertiary);
+    icon(28,675,22,23,ntream::theme::textTertiary);
     text(58,676,"退出",16,ntream::theme::textTertiary,120);
 }
 void SearchUi::themedIcon(int x, int y, int kind, std::uint32_t color) {
