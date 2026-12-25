@@ -577,9 +577,9 @@ public:
             accent=ntream::theme::accent,mint=ntream::theme::mint,
             panel=ntream::theme::card,focus=ntream::theme::focus;
         ui.rect(ntream::theme::contentX,16,ntream::theme::contentW,92,ntream::theme::sidebar);ui.rect(ntream::theme::contentX,108,ntream::theme::contentW,1,ntream::theme::separator);
-        ui.text(ntream::theme::contentX+6,26,"我的网盘 / 夸克",32,white,940);
-        ui.text(ntream::theme::contentX+6,76,job?(job->login?"扫码登录进行中":(silentLoading?"后台正在更新目录…":"正在读取目录…")):
-            connected?"已通过远程目录验证":"未连接 · 使用夸克 App 扫码",20,connected?accent:muted,940);
+        ui.text(ntream::theme::contentX+6,26,"我的网盘 / 夸克",26,white,940);
+        ui.text(ntream::theme::contentX+6,72,job?(job->login?"扫码登录进行中":(silentLoading?"后台正在更新目录…":"正在读取目录…")):
+            connected?"已通过远程目录验证":"未连接 · 使用夸克 App 扫码",15,connected?accent:muted,940);
         std::string breadcrumb;
         for(const auto& p:path){if(!breadcrumb.empty())breadcrumb+=" / ";breadcrumb+=p.name;}
         ui.roundRect(ntream::theme::contentX,116,ntream::theme::contentW,44,ntream::theme::radiusSmall,ntream::theme::sidebar);ui.text(ntream::theme::contentX+12,124,breadcrumb,19,white,690);
@@ -601,14 +601,15 @@ public:
                 const auto& e=entries[i];const int y=184+static_cast<int>(i)*RowPitch-scrollY;
                 if(y<170||y>640)continue;
                 ui.roundRect(ntream::theme::contentX,y,ntream::theme::contentW,60,ntream::theme::radiusSmall,i==selected?focus:panel);
+                if(i==selected) ui.rect(ntream::theme::contentX,y,4,60,ntream::theme::accent);
+                const int iconX=ntream::theme::contentX+16;
                 if(e.directory){
-                    const auto gold=RGBA8_MAXALPHA(224,184,93);
-                    ui.roundRect(292,y+20,35,24,4,gold);
+                    ui.icon(iconX,y+16,28,2,RGBA8_MAXALPHA(224,184,93));
                 }else{
-                    ui.icon(ntream::theme::contentX+48,y+18,28,12,i==selected?accent:muted);
-                    if(marked.count(e.id))ui.checkBox(320,y+35,16,true,accent);
+                    ui.icon(iconX,y+16,28,12,i==selected?accent:muted);
+                    if(marked.count(e.id))ui.checkBox(iconX+36,y+34,16,true,accent);
                 }
-                ui.filename(ntream::theme::contentX+100,y+19,e.name,20,marked.count(e.id)?accent:white,675);
+                ui.filename(iconX+44,y+19,e.name,20,marked.count(e.id)?accent:white,675);
                 if(e.directory) ui.icon(1204,y+18,22,22,muted); else ui.text(1030,y+19,sizeText(e.bytes),19,muted,200);
             }
             if(entries.empty())ui.text(ntream::theme::contentX+26,280,job?"正在加载…":loaded?"当前目录为空":
@@ -617,7 +618,7 @@ public:
         // Bottom bar: replaces the blank area under the list. Idle state shows
         // selection info and key hints; the notice line only appears while a
         // task is running or an error occurred.
-        ui.roundRect(ntream::theme::contentX,648,ntream::theme::contentW,56,ntream::theme::radiusSmall,ntream::theme::sidebar,230);
+        ui.roundRect(ntream::theme::contentX,648,ntream::theme::contentW,56,ntream::theme::radiusCard,ntream::theme::card,230);
         ui.rect(ntream::theme::contentX,648,4,56,ntream::theme::accent);
         const bool busyNotice = job || notice.find("失败")!=std::string::npos || notice.find("正在")==0;
         if(busyNotice) ui.text(ntream::theme::contentX+18,664,notice,17,ntream::theme::textSecondary,600);
