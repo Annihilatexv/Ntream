@@ -479,6 +479,15 @@ v0.0.73 将所有分享文件名行（非光标行用面板打开时刻 `sharePa
 - 真机交互验收待完成：重启应用，检查分享预览第五行与翻页是否各自响应、网盘拖动及跨页、截图导航、亮暗主题可读性。FTP 回读只验证部署，不代表交互已通过。
 
 
+## v0.2.5 详情页小改
+
+按 docs/superpowers/plans/2026-12-26-detail-smallfix.md 执行（v0.2.4 基础上小改，无重构）：
+
+- 画廊分页：base=(screenshotIndex/show)*show，缩略图 (base+i)%n，高亮 i==cur=screenshotIndex-base，序号 screenshotIndex+1/n。
+- Hero 封面：cw=168、ch=min(heroH-2*heroPad,200)，y+(heroH-ch)/2 垂直居中；rx 起点后移 4px。
+- Hero 标题/状态：resTitleH 32→46，状态 filename 移到 y+heroPad+28 独占一行；rowH 56→60，ry 起点 +10；胶囊 py=ry+(rowH-32)/2 垂直居中，URL y+31。
+- 版本号同步 0.2.5。
+
 ## v0.2.4 游戏详情页布局重构
 
 依据 docs/superpowers/plans/2026-12-26-detail-layout.md 执行（inline）：

@@ -27,7 +27,7 @@
 
 namespace {
 using namespace ntream;
-constexpr const char* Version = "0.2.4";
+constexpr const char* Version = "0.2.5";
 std::string readFile(const std::string& path, std::size_t limit) {
     std::ifstream file(path, std::ios::binary);
     if (!file) throw std::runtime_error("Cannot open configuration/resource file");
@@ -281,7 +281,7 @@ int main() {
     if (!ui.initialize()) {
         ui.close();
         consoleInit(nullptr);
-        std::printf("Ntream v0.2.4: graphics/shared font initialization failed. Press + to exit.\n");
+        std::printf("Ntream v0.2.5: graphics/shared font initialization failed. Press + to exit.\n");
         padConfigureInput(1, HidNpadStyleSet_NpadStandard);
         PadState fallbackPad;
         padInitializeDefault(&fallbackPad);
@@ -1651,7 +1651,7 @@ int main() {
                 const auto& game=games[selected];const auto& listing=game.listings[detailSource];
                 linkRowHits.clear();
                 const int top=116, bottom=712, x=ntream::theme::contentX+6, w=ntream::theme::contentW-12;
-                const int heroPad=14, resTitleH=32, rowH=56, rowGap=8;
+                const int heroPad=14, resTitleH=46, rowH=60, rowGap=8;
                 const int maxQuick=4;
                 const auto panel=ntream::theme::panelAlpha;
                 const auto imagePanel=ntream::theme::imageAlpha;
@@ -1688,16 +1688,16 @@ int main() {
                 };
                 // HERO CARD: left cover well (fills block height), right resources.
                 ui.roundRect(x, y, w, heroH, ntream::theme::radiusCard, panel);
-                const int cw = 300, ch = heroH - 2*heroPad;
-                drawImage(x+heroPad, y+heroPad, cw, ch, wantedCover, true);
-                const int rx = x + heroPad + cw + 16, rw = w - (rx - x) - heroPad;
+                const int cw = 168, ch = std::min(heroH - 2*heroPad, 200);
+                drawImage(x+heroPad, y+(heroH-ch)/2, cw, ch, wantedCover, true);
+                const int rx = x + heroPad + cw + 20, rw = w - (rx - x) - heroPad;
                 ui.text(rx, y+heroPad, "游戏资源", 20, white, 120);
                 const auto quickStatus = detailLoading ? "正在获取完整详情…" :
                     detailData.error.empty() ? (detailData.links.empty() ?
                         (resourceLoading ? "正在识别资源二维码…" : (detailData.resourceStatus.empty() ? "暂无可用资源" : detailData.resourceStatus)) :
                         "已识别 "+std::to_string(detailData.links.size())+" 条资源") : detailData.error;
-                ui.filename(rx+104, y+heroPad+3, quickStatus, 15, muted, rw-104);
-                int ry = y + heroPad + resTitleH;
+                ui.filename(rx, y+heroPad+28, quickStatus, 15, muted, rw);
+                int ry = y + heroPad + resTitleH + 10;
                 if(diagnostic){
                     for(std::size_t i=0; i<diagnosticLines.size() && i<3; ++i){ ui.text(rx, ry+6+static_cast<int>(i)*24, diagnosticLines[i], 15, muted, rw); }
                     ry += resRowsH + rowGap;
@@ -1711,8 +1711,8 @@ int main() {
                             !quarkShareLink(link.url).empty() && !parseQuarkShareUrl(link.url).pwdId.empty();
                         ui.roundRect(rx, ry, rw, rowH, ntream::theme::radiusSmall, ntream::theme::cardElevated);
                         ui.text(rx+14, ry+7, link.label, 16, white, rw-120);
-                        ui.filename(rx+14, ry+29, link.url, 14, muted, rw-120);
-                        const int px = rx + rw - 96, pw = 84, py = ry + 12;
+                        ui.filename(rx+14, ry+31, link.url, 14, muted, rw-120);
+                        const int px = rx + rw - 96, pw = 84, py = ry + (rowH-32)/2;
                         ui.roundRect(px, py, pw, 32, ntream::theme::radiusPill,
                             transferable ? ntream::theme::accent : ntream::theme::card, 42);
                         ui.text(px+8, py+7, transferable?"转存":"详情", 16, transferable?mint:muted, pw-16, true);
@@ -1744,17 +1744,18 @@ int main() {
                     const int startX = x + (w - stripW)/2;
                     const int ty = py + 20;
                     const std::size_t show = std::min<std::size_t>(3, n);
-                    const std::size_t cur = screenshotIndex % show;
+                    const std::size_t base = (screenshotIndex / show) * show;
+                    const std::size_t cur = screenshotIndex - base;
                     for(std::size_t i=0; i<show; ++i){
                         const int xx = startX + static_cast<int>(i)*(thumbW+gap);
                         ui.roundRect(xx-2, ty-2, thumbW+4, thumbH+4, ntream::theme::radiusSmall+2,
                             i==cur ? accent : ntream::theme::cardBorder);
-                        drawImage(xx, ty, thumbW, thumbH, detailData.screenshots[(screenshotIndex+i)%n]);
+                        drawImage(xx, ty, thumbW, thumbH, detailData.screenshots[(base+i)%n]);
                     }
                     const int arrowY = ty + thumbH/2 - 11;
                     ui.icon(x+14, arrowY, 22, 21, accent);
                     ui.icon(x+w-36, arrowY, 22, 22, accent);
-                    ui.text(x+w-92, py+8, std::to_string(cur+1)+" / "+std::to_string(n), 15, accent, 80);
+                    ui.text(x+w-92, py+8, std::to_string(screenshotIndex+1)+" / "+std::to_string(n), 15, accent, 80);
                 } else {
                     ui.text(x+24, py+galleryPanelH/2-11,
                         detailLoading?"正在获取游戏截图…":"来源未提供可识别的截图", 21, muted, w-48);
