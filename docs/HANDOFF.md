@@ -488,6 +488,8 @@ v0.0.73 将所有分享文件名行（非光标行用面板打开时刻 `sharePa
 
 风险与未确认项：搜索按钮位置假设来源数 ≤4（超过 4 个时按钮在第二行行尾，需真机确认）；搜索模式 L/R 翻页仍保留但提示未列。
 
+构建与部署：提交 `c815771`（首推 d797f8f 因 hintRow 早退 return 无返回值构建失败，改为 return x），[Actions #173](https://github.com/Annihilatexv/Ntream/actions/runs/51757303329) `build` 与 `host-tests` 均 success（#172 run 51756758937 构建失败仅涉及该 return）。产物 `Ntream-v0.0.96`（ID `17837017434`），ZIP SHA-256 `934008997cd59f2f508de4a642666b540e47174a96cf321ebb1853d0b0298ff8`，NRO 4,040,156 字节，SHA-256 `f820c7646a3478d529cbbc02389d66342cadafd698af35a9c1b5a43f694bea41`，内嵌 `Ntream/0.0.96`。已部署至 `192.168.1.171:5000` 的 `SD:/switch/Ntream/Ntream.nro`，上传回读与最终回读哈希一致；旧版备份 `Ntream-before-v0.0.96.nro`。胶囊间距、搜索按钮、提示两两排布待真机验收。
+
 ## v0.0.95 按键帽图标与看板放大
 
 用户反馈三项：侧边栏按键提示希望用图形按键（X/Y/ZL/ZR/L/R 等）；详情页资源行的「转存」「详情」标签错位；「极速云盘下载」前有显示异常图标（emoji 缺字形绘制为 .notdef 方块）。另外侧边栏偏宽、看板希望更大。
