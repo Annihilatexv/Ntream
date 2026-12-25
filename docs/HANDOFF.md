@@ -485,6 +485,8 @@ v0.0.73 将所有分享文件名行（非光标行用面板打开时刻 `sharePa
 - 右缘元素同步：main.cpp 触控界 x<1244→contentRight、详情滚动条 1236→contentRight-8、详情副标题宽度 1244→contentRight、页码胶囊 1170→1206、主题胶囊 1186→1214/图标 1199→1227（touch 1210..1266）；cloud_ui 操作胶囊 985→contentRight-259、箭头 1204→contentRight-40、大小 1030→contentRight-214；download_ui 页码触控 994/1000、箭头 1158→1182、大小 966→990、进度条 700→724、主题胶囊同步。
 - 版本号同步 0.2.2。
 
+构建与部署：提交 `4fe391a`，[Actions #198](https://github.com/Annihilatexv/Ntream/actions/runs/51840401515) `build` 与 `host-tests` 均 success。产物 `Ntream-v0.2.2`（ID `17870380749`），ZIP SHA-256 `7c1f990d9379327e0faf6b155403d6fc24cc3e0bd033cf1d30c23d7364c11563`，NRO 4,044,252 字节，SHA-256 `f92d93d27e3bfea229bdb431105ee2a26944c2823cc8c3d07d594fca6d647a7e`，内嵌 `Ntream/0.2.2`。已部署至 `192.168.1.171:5000`，上传回读与最终回读哈希一致；旧版备份 `Ntream-before-v0.2.2.nro`。待真机验收。
+
 ## v0.2.1 看板封面与主题图标修正
 
 - 看板卡片：移除 subtitle（来源/版本），coverH cellH-40→cellH-28，标题 y+coverH+6；coverCroppedTop 改名 coverStretchTop 并改为拉伸填满（不再居中裁切），整张封面完整显示。
