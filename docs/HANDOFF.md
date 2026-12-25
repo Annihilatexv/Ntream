@@ -488,6 +488,8 @@ v0.0.73 将所有分享文件名行（非光标行用面板打开时刻 `sharePa
 - Hero 标题/状态：resTitleH 32→46，状态 filename 移到 y+heroPad+28 独占一行；rowH 56→60，ry 起点 +10；胶囊 py=ry+(rowH-32)/2 垂直居中，URL y+31。
 - 版本号同步 0.2.5。
 
+构建与部署：提交 `6264fcf`，[Actions #202](https://github.com/Annihilatexv/Ntream/actions/runs/51864975666) `build` 与 `host-tests` 均 success。产物 `Ntream-v0.2.5`（ID `17879845845`），ZIP SHA-256 `50f04649f50d71d6f63f2e4a8205f11c8f6ab1457c5d658440f4a3b0939111ba`，NRO 4,044,252 字节，SHA-256 `f71a7d41b6d870cfb4ee70016e46ee004394d99d5d67e08a8a9110ccbf3bd39a`，内嵌 `Ntream/0.2.5`。已部署至 `192.168.1.171:5000`，上传回读与最终回读哈希一致；旧版备份 `Ntream-before-v0.2.5.nro`。待真机验收。
+
 ## v0.2.4 游戏详情页布局重构
 
 依据 docs/superpowers/plans/2026-12-26-detail-layout.md 执行（inline）：
