@@ -488,6 +488,8 @@ v0.0.73 将所有分享文件名行（非光标行用面板打开时刻 `sharePa
 
 风险与未确认项：弹窗打开时点击其他区域（网格外空白）不会自动收起，需观察是否困扰；跳页范围只到 page+5，无法跳到未知的更远页（源没有总页数 API）。
 
+构建与部署：提交 `f06bcb3`，[Actions #177](https://github.com/Annihilatexv/Ntream/actions/runs/51767037920) `build` 与 `host-tests` 均 success。产物 `Ntream-v0.0.99`（ID `17841800837`），ZIP SHA-256 `9c00585d1081a572cbae31d1363884d50f44e2ca9b24b975467b612400851d31`，NRO 4,044,252 字节，SHA-256 `4142c12259ad752928864bad74b88cefa6e56f38b2182480fa2302651e3d0fc8`，内嵌 `Ntream/0.0.99`。已部署至 `192.168.1.171:5000`，上传回读与最终回读哈希一致；旧版备份 `Ntream-before-v0.0.99.nro`。待真机验收。
+
 ## v0.0.98 详情页底部空间与滑条
 
 - 详情内容区 top=110/bottom=712（原 650），可视高度 +62px；触摸滚动判定（detailTouchY<712）与截图区可见性裁剪（detailScroll+712）同步。
