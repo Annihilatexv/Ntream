@@ -479,6 +479,13 @@ v0.0.73 将所有分享文件名行（非光标行用面板打开时刻 `sharePa
 - 真机交互验收待完成：重启应用，检查分享预览第五行与翻页是否各自响应、网盘拖动及跨页、截图导航、亮暗主题可读性。FTP 回读只验证部署，不代表交互已通过。
 
 
+## v0.1.04 触屏滑动与布局优化
+
+- kTouchThreshold 26→10（shareTouch/cloudTouch 共用），网盘目录滑动起手更灵敏。
+- 侧边栏：折叠 rail 64→76px（theme.hpp sidebarRailWidth），折叠态 logo 46×46、导航图标 30px（x=23）、轨道 60px；展开态导航图标 24→28px（x=25,y+12）。
+- 看板：新增 browseGridX()=contentX+14，kBrowseSidePad=14，browseCellW 扣除两侧内边距；网格绘制与触控命中均按 browseGridX 计算。
+- 版本号同步 0.1.04。
+
 ## v0.1.03 图标源全面更换与截图居中
 
 - icons.hpp 由官方 Phosphor SVG 重新生成：gen 管线（/tmp/gen_icons2.js，node + npm @phosphor-icons/core）下载/读取 fill/regular SVG → parsePath（M/L/C/Q/S/A/Z，圆弧标准端点→圆心采样 16 段，修复了最初的 fy 映射错误 (y+0.5)/SS*256 → (y+0.5)*256/size）→ 4x 超采样扫描线 nonzero 填充 → 降采样为 24×24 十六进制画。24 个图标全量替换；phosphor 包临时装在 C:/Users/Jambo/AppData/Local/Temp/phosphor。

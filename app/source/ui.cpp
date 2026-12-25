@@ -347,7 +347,7 @@ void SearchUi::drawSidebar(int activeIndex, const std::string& version,
             continue;
         }
         if(active){ roundRect(12,y,194,52,12,ntream::theme::accent,48); rect(12,y+12,4,28,ntream::theme::accent); }
-        icon(26,y+14,24,kinds[i],active?ntream::theme::accent:ntream::theme::textSecondary);
+        icon(25,y+12,28,kinds[i],active?ntream::theme::accent:ntream::theme::textSecondary);
         text(58,y+13,labels[i],22,active?ntream::theme::accent:ntream::theme::textSecondary,146);
     }
     if(collapsed) return;

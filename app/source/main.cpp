@@ -27,7 +27,7 @@
 
 namespace {
 using namespace ntream;
-constexpr const char* Version = "0.1.03";
+constexpr const char* Version = "0.1.04";
 std::string readFile(const std::string& path, std::size_t limit) {
     std::ifstream file(path, std::ios::binary);
     if (!file) throw std::runtime_error("Cannot open configuration/resource file");
@@ -281,7 +281,7 @@ int main() {
     if (!ui.initialize()) {
         ui.close();
         consoleInit(nullptr);
-        std::printf("Ntream v0.1.03: graphics/shared font initialization failed. Press + to exit.\n");
+        std::printf("Ntream v0.1.04: graphics/shared font initialization failed. Press + to exit.\n");
         padConfigureInput(1, HidNpadStyleSet_NpadStandard);
         PadState fallbackPad;
         padInitializeDefault(&fallbackPad);
@@ -563,7 +563,7 @@ int main() {
     std::size_t shareDirNameSelected=0;
     auto shareDirNameSince=Clock::now();
     // Unified touch gesture state for share dialog and cloud directory.
-    constexpr int kTouchThreshold = 26;
+    constexpr int kTouchThreshold = 10;
     struct TouchGesture {
         bool active=false, dragged=false;
         int startX=0, startY=0, lastX=0, lastY=0;
@@ -760,7 +760,9 @@ int main() {
     constexpr int kBrowsePageSize=kBrowseColumns*kBrowseRows;
     constexpr int kBrowseGap=10;
     constexpr int kBrowseBottom=712;
-    auto browseCellW=[&] { return (ntream::theme::contentW-(kBrowseColumns-1)*kBrowseGap)/kBrowseColumns; };
+    constexpr int kBrowseSidePad=14;
+    auto browseGridX=[&] { return ntream::theme::contentX+kBrowseSidePad; };
+    auto browseCellW=[&] { return (ntream::theme::contentW-2*kBrowseSidePad-(kBrowseColumns-1)*kBrowseGap)/kBrowseColumns; };
     auto browsePitchX=[&] { return browseCellW()+kBrowseGap; };
     auto browseGridTop=[&] { return 16+48+10; };
     auto browseCellH=[&] { return std::max(88,(kBrowseBottom-browseGridTop()-(kBrowseRows-1)*kBrowseGap)/kBrowseRows); };
@@ -1072,11 +1074,11 @@ int main() {
                     }
                     pageJumpOpen = false; dirty = true;
                 }
-            } else if (!detail && x >= ntream::theme::contentX && x < 1244 && y >= browseGridTop() &&
+            } else if (!detail && x >= browseGridX() && x < 1244 && y >= browseGridTop() &&
                        y < browseGridTop()+kBrowseRows*browsePitchY()-kBrowseGap) {
                 pageJumpOpen=false;
                 const int row=(y-browseGridTop())/browsePitchY();
-                const int col=(x-ntream::theme::contentX)/browsePitchX();
+                const int col=(x-browseGridX())/browsePitchX();
                 if(row<kBrowseRows && col<kBrowseColumns) {
                     const auto index=selected/kBrowsePageSize*kBrowsePageSize+static_cast<std::size_t>(row*kBrowseColumns+col);
                     if (index < games.size()) { sourceFocus = false; selected = index; buttons |= HidNpadButton_A; }
@@ -1767,7 +1769,7 @@ int main() {
             const int coverW=cellW-8, coverH=std::max(44,cellH-42);
             for (auto i = firstCard; i < std::min(firstCard + kBrowsePageSize, games.size()); ++i) {
                     const int slot=static_cast<int>(i-firstCard);
-                    const int x = ntream::theme::contentX + (slot%kBrowseColumns)*browsePitchX();
+                    const int x = browseGridX() + (slot%kBrowseColumns)*browsePitchX();
                     const int y = browseGridTop() + (slot/kBrowseColumns)*browsePitchY();
                     const bool focused = i == selected && !sourceFocus;
                     ui.shadowRect(x,y,cellW,cellH,ntream::theme::radiusCard);
