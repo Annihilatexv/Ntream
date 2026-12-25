@@ -487,6 +487,8 @@ v0.0.73 将所有分享文件名行（非光标行用面板打开时刻 `sharePa
 - 游戏截图：横向滑动视窗 viewL=x+56..viewR=x+w-56，thumbW=viewW-24、step=thumbW+10、offset=screenshotIndex*step，clipHorizontal 裁剪；箭头改为 32×44 radiusPill 竖条 + triangleLeft/Right(14)；触控 dx>10 横向滑动切换截图（保留左右箭头点击与垂直滚动）。
 - 版本号同步 0.2.6。
 
+构建与部署：提交 `a572c1d`，[Actions #203](https://github.com/Annihilatexv/Ntream/actions/runs/51866667199) `build` 与 `host-tests` 均 success。产物 `Ntream-v0.2.6`（ID `17880411356`），ZIP SHA-256 `327af05966a9cee185776c46eb005ce653de6f2718df58b6b673cbce41eb95e6`，NRO 4,044,252 字节，SHA-256 `16548677569b046a6c287e583108b1722e77ff3fff916eb154018f414c2c56d8`，内嵌 `Ntream/0.2.6`。已部署至 `192.168.1.171:5000`，上传回读与最终回读哈希一致；旧版备份 `Ntream-before-v0.2.6.nro`。待真机验收。
+
 ## v0.2.5 详情页小改
 
 按 docs/superpowers/plans/2026-12-26-detail-smallfix.md 执行（v0.2.4 基础上小改，无重构）：
