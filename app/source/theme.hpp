@@ -34,23 +34,30 @@ inline unsigned int shadowNear    = 45;
 inline std::uint32_t track        = RGBA8_MAXALPHA(46, 58, 80);
 inline std::uint32_t rowFill      = RGBA8_MAXALPHA(24, 32, 48);
 
-inline constexpr int radiusCard   = 14;
-inline constexpr int radiusPill   = 18;
-inline constexpr int radiusSmall  = 8;
+inline constexpr int radiusCard   = 16;
+inline constexpr int radiusPill   = 999;
+inline constexpr int radiusSmall  = 10;
+inline constexpr int radiusMedium = 12;
 // Sidebar geometry is runtime-adjustable: collapsed rail shows icons only.
-inline int sidebarWidth = 170;
-inline int contentX     = 228;
-inline int contentW     = 1016;
+// sidebarExpandedWidth is the single source of truth for the expanded width;
+// applySidebarLayout and the startup initializer both use it (bug: it used
+// to hardcode 218 while the initializer said 170, so the width jumped after
+// the first collapse toggle).
+inline constexpr int sidebarExpandedWidth = 176;
+inline int sidebarWidth = sidebarExpandedWidth;
 inline bool sidebarCollapsed = false;
 inline constexpr int sidebarRailWidth = 68;
 inline constexpr int contentRight   = 1244;
+inline int contentX     = sidebarWidth + 12;
+inline int contentW     = contentRight - contentX;
 inline void applySidebarLayout(bool collapsed) {
     sidebarCollapsed = collapsed;
-    sidebarWidth = collapsed ? sidebarRailWidth : 218;
+    sidebarWidth = collapsed ? sidebarRailWidth : sidebarExpandedWidth;
     contentX = sidebarWidth + 12;
     contentW = contentRight - contentX;
 }
 inline constexpr int pad          = 16;
+inline constexpr int gutter       = 12;
 
 inline void setMode(Mode m) {
     mode = m;
