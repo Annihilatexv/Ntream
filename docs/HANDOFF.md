@@ -490,6 +490,8 @@ v0.0.73 将所有分享文件名行（非光标行用面板打开时刻 `sharePa
 - download_ui.hpp：分组头/子任务行左坐标改 contentX 相对（修复 275/286/310 等错位），操作菜单圆角 radiusCard。
 - 版本号同步 0.2.0。计划 ledger：.superpowers/sdd/2026-12-26-ios-redesign/progress.md。
 
+构建与部署：提交 `c5d7fea`，[Actions #196](https://github.com/Annihilatexv/Ntream/actions/runs/51834056559) `build` 与 `host-tests` 均 success。产物 `Ntream-v0.2.0`（ID `17866847486`），ZIP SHA-256 `a5ec4356ee19c660648ad2dad55353157c2fdd7812797479f7db9cf165460098`，NRO 4,044,252 字节，SHA-256 `3677cd4666abac4da120bfb0839696552bc1f9dcc479804d277b689d5ad60929`，内嵌 `Ntream/0.2.0`。已部署至 `192.168.1.171:5000`，上传回读与最终回读哈希一致；旧版备份 `Ntream-before-v0.2.0.nro`。待真机截图验收。
+
 ## v0.1.16 详情画廊不变形裁切
 
 - 新增 SearchUi::coverCropped（居中裁切、带圆角、clip 裁剪），详情页 drawImage 用于封面大图（300×160）与截图缩略图（272×156）替换原 coverRounded；看板卡片 coverRounded 保持拉伸填满（用户此前接受）。
