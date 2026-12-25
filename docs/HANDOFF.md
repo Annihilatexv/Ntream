@@ -479,6 +479,14 @@ v0.0.73 将所有分享文件名行（非光标行用面板打开时刻 `sharePa
 - 真机交互验收待完成：重启应用，检查分享预览第五行与翻页是否各自响应、网盘拖动及跨页、截图导航、亮暗主题可读性。FTP 回读只验证部署，不代表交互已通过。
 
 
+## v0.2.6 详情页布局与滑动画廊
+
+- ui.hpp/cpp：新增 clipHorizontal(left,right) 与 clipLeft/clipRight，所有绘制原语与 layoutText 改用 clipLeft/clipRight 做水平裁剪。
+- 详情 Hero 恢复横向封面 300×160（contain），右侧来源徽章/状态/版本及可选登录按钮。
+- 「游戏资源」标题移到独立标题行（y+4），下方圆角卡片内含最多 4 条资源行；转存/详情胶囊文字居中（ui.text(px,py+7,label,16,color,pw) 去掉右对齐）。
+- 游戏截图：横向滑动视窗 viewL=x+56..viewR=x+w-56，thumbW=viewW-24、step=thumbW+10、offset=screenshotIndex*step，clipHorizontal 裁剪；箭头改为 32×44 radiusPill 竖条 + triangleLeft/Right(14)；触控 dx>10 横向滑动切换截图（保留左右箭头点击与垂直滚动）。
+- 版本号同步 0.2.6。
+
 ## v0.2.5 详情页小改
 
 按 docs/superpowers/plans/2026-12-26-detail-smallfix.md 执行（v0.2.4 基础上小改，无重构）：

@@ -28,6 +28,7 @@ public:
     void begin();
     void beginOverlay();
     void clipVertical(int top, int bottom);
+    void clipHorizontal(int left, int right);
     void resetClip();
     void end();
     void rect(int x, int y, int width, int height, std::uint32_t color);
@@ -74,5 +75,5 @@ private:
     bool plReady = false;
     std::uint32_t* pixels = nullptr;
     u32 stride = 0;
-    int clipTop=0, clipBottom=720;
+    int clipTop=0, clipBottom=720, clipLeft=0, clipRight=1280;
 };

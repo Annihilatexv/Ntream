@@ -42,12 +42,13 @@ void SearchUi::beginOverlay() {
     resetClip();
 }
 void SearchUi::clipVertical(int top,int bottom) { clipTop=std::clamp(top,0,720); clipBottom=std::clamp(bottom,clipTop,720); }
-void SearchUi::resetClip() { clipTop=0; clipBottom=720; }
+void SearchUi::clipHorizontal(int left,int right) { clipLeft=std::clamp(left,0,1280); clipRight=std::clamp(right,clipLeft,1280); }
+void SearchUi::resetClip() { clipTop=0; clipBottom=720; clipLeft=0; clipRight=1280; }
 void SearchUi::end() { framebufferEnd(&framebuffer); pixels = nullptr; }
 void SearchUi::rect(int x, int y, int width, int height, std::uint32_t color) {
     if (!pixels) return;
     for (int row = std::max(clipTop, y); row < std::min(clipBottom, y + height); ++row)
-        for (int col = std::max(0, x); col < std::min(1280, x + width); ++col)
+        for (int col = std::max(clipLeft, x); col < std::min(clipRight, x + width); ++col)
             pixels[row * stride + col] = color;
 }
 void SearchUi::blendRect(int x, int y, int width, int height, std::uint32_t color, unsigned int alpha) {
@@ -56,7 +57,7 @@ void SearchUi::blendRect(int x, int y, int width, int height, std::uint32_t colo
     const unsigned int inv=255-alpha;
     for (int row = std::max(clipTop, y); row < std::min(clipBottom, y + height); ++row) {
         auto* line = pixels + row*stride;
-        for (int col = std::max(0, x); col < std::min(1280, x + width); ++col) {
+        for (int col = std::max(clipLeft, x); col < std::min(clipRight, x + width); ++col) {
             const auto old=line[col];
             std::uint32_t out=0xff000000u;
             for (unsigned int shift : {0U,8U,16U})
@@ -70,7 +71,7 @@ void SearchUi::roundRect(int x, int y, int width, int height, int radius, std::u
     radius=std::clamp(radius,0,std::min(width,height)/2);
     for (int row = std::max(clipTop, y); row < std::min(clipBottom, y + height); ++row) {
         const int dy = row - y;
-        for (int col = std::max(0, x); col < std::min(1280, x + width); ++col) {
+        for (int col = std::max(clipLeft, x); col < std::min(clipRight, x + width); ++col) {
             const int dx = col - x;
             int cx = 0, cy = 0;
             if (dx < radius) cx = radius - dx;
@@ -129,7 +130,7 @@ void SearchUi::blurredCover(int x, int y, int width, int height, const Cover& co
     for (int row = std::max(clipTop, y); row < std::min(clipBottom, y + height); ++row) {
         const int sy=(row-y)*bh/height;
         auto* line = pixels + row*stride;
-        for (int col = std::max(0, x); col < std::min(1280, x + width); ++col) {
+        for (int col = std::max(clipLeft, x); col < std::min(clipRight, x + width); ++col) {
             const int sx=(col-x)*bw/width;
             line[col]=blurCache[sy*bw+sx];
         }
@@ -158,7 +159,7 @@ void SearchUi::coverImageScaled(int x, int y, int width, int height, const Cover
         cover.pixels.size()!=static_cast<std::size_t>(cover.width)*cover.height) return;
     for (int row = std::max(clipTop, y); row < std::min(clipBottom, y + height); ++row) {
         const int sy = (row-y)*cover.height/height;
-        for (int col = std::max(0, x); col < std::min(1280, x + width); ++col) {
+        for (int col = std::max(clipLeft, x); col < std::min(clipRight, x + width); ++col) {
             const int sx = (col-x)*cover.width/width;
             pixels[row*stride+col] = cover.pixels[sy*cover.width+sx];
         }
@@ -171,7 +172,7 @@ void SearchUi::coverRounded(int x, int y, int width, int height, int radius, con
         cover.pixels.size()!=static_cast<std::size_t>(cover.width)*cover.height) return;
     for(int row=std::max(clipTop,y);row<std::min(clipBottom,y+height);++row){
         const int dy=row-y;
-        for(int col=std::max(0,x);col<std::min(1280,x+width);++col){
+        for(int col=std::max(clipLeft,x);col<std::min(clipRight,x+width);++col){
             const int dx=col-x;
             int cx=0,cy=0;
             if(dx<radius)cx=radius-dx; else if(col>=x+width-radius)cx=col-(x+width-radius-1);
@@ -196,7 +197,7 @@ void SearchUi::coverCropped(int x, int y, int width, int height, int radius, con
     const int offX=(cover.width-cropW)/2, offY=(cover.height-cropH)/2;
     for(int row=std::max(clipTop,y);row<std::min(clipBottom,y+height);++row){
         const int dy=row-y;
-        for(int col=std::max(0,x);col<std::min(1280,x+width);++col){
+        for(int col=std::max(clipLeft,x);col<std::min(clipRight,x+width);++col){
             const int dx=col-x;
             int cx=0,cy=0;
             if(dx<radius)cx=radius-dx; else if(col>=x+width-radius)cx=col-(x+width-radius-1);
@@ -216,7 +217,7 @@ void SearchUi::coverStretchTop(int x, int y, int width, int height, int radius, 
     // edge stays square where it meets the title strip.
     for(int row=std::max(clipTop,y);row<std::min(clipBottom,y+height);++row){
         const int dy=row-y;
-        for(int col=std::max(0,x);col<std::min(1280,x+width);++col){
+        for(int col=std::max(clipLeft,x);col<std::min(clipRight,x+width);++col){
             const int dx=col-x;
             int cx=0,cy=0;
             if(dx<radius)cx=radius-dx; else if(col>=x+width-radius)cx=col-(x+width-radius-1);
@@ -241,7 +242,7 @@ void SearchUi::coverContained(int x, int y, int width, int height, int radius, c
     const int offX=(width-dw)/2, offY=(height-dh)/2;
     for(int row=std::max(clipTop,y);row<std::min(clipBottom,y+height);++row){
         const int dy=row-y;
-        for(int col=std::max(0,x);col<std::min(1280,x+width);++col){
+        for(int col=std::max(clipLeft,x);col<std::min(clipRight,x+width);++col){
             const int dx=col-x;
             int cx=0,cy=0;
             if(dx<radius)cx=radius-dx; else if(col>=x+width-radius)cx=col-(x+width-radius-1);
@@ -320,7 +321,7 @@ void SearchUi::icon(int x, int y, int size, int kind, std::uint32_t color) {
     for(int row=std::max(clipTop,y);row<std::min(clipBottom,y+size);++row){
         const int sy=std::min(S-1,(row-y)*S/size);
         auto* line=pixels+row*stride;
-        for(int col=std::max(0,x);col<std::min(1280,x+size);++col){
+        for(int col=std::max(clipLeft,x);col<std::min(clipRight,x+size);++col){
             const int sx=std::min(S-1,(col-x)*S/size);
             const char ch=data[sy*S+sx];
             const int v=(ch>='0'&&ch<='9')?ch-'0':(ch>='a'&&ch<='f')?ch-'a'+10:0;
@@ -452,7 +453,7 @@ int SearchUi::layoutText(int x, int y, std::string_view value, int size, std::ui
                          int maxWidth, bool alignRight, bool measure, int scroll) {
     if (fonts.empty() || (!measure && (!pixels || y+size+8<clipTop || y>=clipBottom))) return 0;
     for (auto face : fonts) FT_Set_Pixel_Sizes(face, 0, size);
-    const int right = measure ? 1000000 : std::min(1280, x + maxWidth);
+    const int right = measure ? 1000000 : std::min(clipRight, x + maxWidth);
     auto layout = [&](int pen, bool draw) {
         for (std::size_t i = 0; i < value.size();) {
             auto first = static_cast<unsigned char>(value[i++]);
@@ -487,7 +488,7 @@ int SearchUi::layoutText(int x, int y, std::string_view value, int size, std::ui
                 for (unsigned int row = 0; row < bitmap.rows; ++row) {
                     for (unsigned int col = 0; col < bitmap.width; ++col) {
                         const int xx = left + static_cast<int>(col), yy = top + static_cast<int>(row);
-                        if (xx < x || xx >= right || yy < clipTop || yy >= clipBottom) continue;
+                        if (xx < std::max(x,clipLeft) || xx >= right || yy < clipTop || yy >= clipBottom) continue;
                         const int pitch = bitmap.pitch;
                         const auto index = pitch >= 0 ? row * pitch + col : (bitmap.rows - 1 - row) * (-pitch) + col;
                         const unsigned int alpha = bitmap.buffer[index];
