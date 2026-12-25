@@ -485,6 +485,8 @@ v0.0.73 将所有分享文件名行（非光标行用面板打开时刻 `sharePa
 - applySidebarLayout contentX = sidebarWidth+28 → +14（展开 214、折叠 82），看板贴近侧栏。
 - 版本号同步 0.1.10。
 
+构建与部署：提交 `4ec8190`，[Actions #189](https://github.com/Annihilatexv/Ntream/actions/runs/51805026599) `build` 与 `host-tests` 均 success。产物 `Ntream-v0.1.10`（ID `17856217813`），ZIP SHA-256 `54841d39d446c32d4db151262e63188c600f1c1e69216b6e153cf5ada493d88a`，NRO 4,040,156 字节，SHA-256 `192f43c39a09425a5272291369e7092ecbd96cb79ad9726b90d47b456c64b399`，内嵌 `Ntream/0.1.10`。已部署至 `192.168.1.171:5000`，上传回读与最终回读哈希一致；旧版备份 `Ntream-before-v0.1.10.nro`。诊断依据：用户 Switch 相册截图（album_sd:/2026/12/25）经 FTP 取回分析。待真机验收。
+
 ## v0.1.09 侧栏收窄与提示纵向化
 
 - theme.hpp：展开 sidebarWidth 218→200、contentX 246→228、contentW 998→1016；折叠 rail 76→68。
