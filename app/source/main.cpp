@@ -27,7 +27,7 @@
 
 namespace {
 using namespace ntream;
-constexpr const char* Version = "0.0.92";
+constexpr const char* Version = "0.0.93";
 std::string readFile(const std::string& path, std::size_t limit) {
     std::ifstream file(path, std::ios::binary);
     if (!file) throw std::runtime_error("Cannot open configuration/resource file");
@@ -281,7 +281,7 @@ int main() {
     if (!ui.initialize()) {
         ui.close();
         consoleInit(nullptr);
-        std::printf("Ntream v0.0.92: graphics/shared font initialization failed. Press + to exit.\n");
+        std::printf("Ntream v0.0.93: graphics/shared font initialization failed. Press + to exit.\n");
         padConfigureInput(1, HidNpadStyleSet_NpadStandard);
         PadState fallbackPad;
         padInitializeDefault(&fallbackPad);
@@ -753,7 +753,16 @@ int main() {
         const int rows=std::max(1,static_cast<int>((sources.size()+3)/4));
         return 16+rows*46+6;
     };
-    auto browseGridTop=[&] { return mode==BrowseMode::Search ? 160 : browseFilterY()+38+10; };
+    constexpr int kBrowseColumns=5;
+    constexpr int kBrowseRows=4;
+    constexpr int kBrowsePageSize=kBrowseColumns*kBrowseRows;
+    constexpr int kBrowseGap=10;
+    constexpr int kBrowseBottom=648;
+    auto browseCellW=[&] { return (ntream::theme::contentW-(kBrowseColumns-1)*kBrowseGap)/kBrowseColumns; };
+    auto browsePitchX=[&] { return browseCellW()+kBrowseGap; };
+    auto browseGridTop=[&] { return mode==BrowseMode::Search ? 150 : browseFilterY()+38+10; };
+    auto browseCellH=[&] { return std::max(88,(kBrowseBottom-browseGridTop()-(kBrowseRows-1)*kBrowseGap)/kBrowseRows); };
+    auto browsePitchY=[&] { return browseCellH()+kBrowseGap; };
     load();
     while (appletMainLoop()) {
         for (auto& job : jobs) {
@@ -1019,9 +1028,14 @@ int main() {
                 }
             } else if (!detail && mode != BrowseMode::Search && x >= 274 && x < 1010 && y >= browseFilterY() && y < browseFilterY()+38) {
                 openFilter(static_cast<std::size_t>((x-274)/372));
-            } else if (!detail && x >= 274 && x < 1246 && y >= browseGridTop() && y < browseGridTop()+3*158) {
-                const auto index = selected/12*12 + (y-browseGridTop())/158*4 + (x-274)/242;
-                if (index < games.size()) { sourceFocus = false; selected = index; buttons |= HidNpadButton_A; }
+            } else if (!detail && x >= 274 && x < 1244 && y >= browseGridTop() &&
+                       y < browseGridTop()+kBrowseRows*browsePitchY()-kBrowseGap) {
+                const int row=(y-browseGridTop())/browsePitchY();
+                const int col=(x-274)/browsePitchX();
+                if(row<kBrowseRows && col<kBrowseColumns) {
+                    const auto index=selected/kBrowsePageSize*kBrowsePageSize+static_cast<std::size_t>(row*kBrowseColumns+col);
+                    if (index < games.size()) { sourceFocus = false; selected = index; buttons |= HidNpadButton_A; }
+                }
             } else if (y >= 674 && x >= 274) {
                 if (detail) buttons |= HidNpadButton_B;
                 else if (x < 550) buttons |= HidNpadButton_L;
@@ -1257,10 +1271,16 @@ int main() {
         }
         {
             if (!detail && !games.empty()) {
-                if ((buttons & HidNpadButton_Right) && selected+1 < games.size()) ++selected;
-                if ((buttons & HidNpadButton_Left) && selected) --selected;
-                if ((buttons & HidNpadButton_Down) && selected+4 < games.size()) selected += 4;
-                if ((buttons & HidNpadButton_Up) && selected >= 4) selected -= 4;
+                const auto first=selected/kBrowsePageSize*kBrowsePageSize;
+                const auto last=std::min<std::size_t>(first+kBrowsePageSize,games.size());
+                if ((buttons & HidNpadButton_Right) && selected+1 < last) ++selected;
+                if ((buttons & HidNpadButton_Left) && selected > first) --selected;
+                if ((buttons & HidNpadButton_Down) && selected+kBrowseColumns < last) selected += kBrowseColumns;
+                if ((buttons & HidNpadButton_Up) && selected >= kBrowseColumns && selected-kBrowseColumns >= first) selected -= kBrowseColumns;
+                if (mode==BrowseMode::Search) {
+                    if ((buttons & HidNpadButton_ZL) && first>=kBrowsePageSize) { selected-=kBrowsePageSize; sourceFocus=false; }
+                    if ((buttons & HidNpadButton_ZR) && first+kBrowsePageSize<games.size()) { selected+=kBrowsePageSize; sourceFocus=false; }
+                }
                 if (buttons) dirty = true;
             }
             if (detail && !games.empty()) {
@@ -1417,7 +1437,7 @@ int main() {
             if(cache.count(wantedCover) && !cache.at(wantedCover).error.empty() && !listing.cover.empty())
                 wantedCover=listing.cover;
         } else if(!detailKey.empty()) resetDetail();
-        const auto firstCard = selected / 12 * 12;
+        const auto firstCard = selected / kBrowsePageSize * kBrowsePageSize;
         auto bestCover = [&](const GameResult& game) {
             std::string failed;
             for (const auto& listing : game.listings) {
@@ -1444,12 +1464,12 @@ int main() {
         else if (!games.empty()) {
             // Selected card first; all visible cards ahead of next-screen prefetch.
             want(bestCover(games[selected]));
-            for (auto i = firstCard; i < std::min(firstCard + 12, games.size()); ++i)
+            for (auto i = firstCard; i < std::min(firstCard + kBrowsePageSize, games.size()); ++i)
                 want(bestCover(games[i]));
             const bool visibleReady = std::all_of(wanted.begin(), wanted.end(),
                 [&](const auto& url) { return cache.count(url) != 0; });
             if (visibleReady)
-                for (auto i = firstCard + 12; i < std::min(firstCard + 24, games.size()); ++i)
+                for (auto i = firstCard + kBrowsePageSize; i < std::min(firstCard + 2*kBrowsePageSize, games.size()); ++i)
                     want(bestCover(games[i]));
         }
         for (auto& job : coverJobs) {
@@ -1657,22 +1677,28 @@ int main() {
                     ui.rect(1254,top+(track-thumb)*detailScroll/detailMaxScroll,4,thumb,accent);
                 }
             } else {
-            for (auto i = firstCard; i < std::min(firstCard + 12, games.size()); ++i) {
-                    int x = 274 + int((i-firstCard)%4)*242;
-                    int y = browseGridTop() + int((i-firstCard)/4)*158;
+            const int cellW=browseCellW(), cellH=browseCellH();
+            const int coverW=cellW-8, coverH=std::max(44,cellH-42);
+            for (auto i = firstCard; i < std::min(firstCard + kBrowsePageSize, games.size()); ++i) {
+                    const int slot=static_cast<int>(i-firstCard);
+                    const int x = 274 + (slot%kBrowseColumns)*browsePitchX();
+                    const int y = browseGridTop() + (slot/kBrowseColumns)*browsePitchY();
                     const bool focused = i == selected && !sourceFocus;
-                    ui.shadowRect(x,y,232,150,ntream::theme::radiusCard);
-                    ui.roundRect(x,y,232,150,ntream::theme::radiusCard,ntream::theme::cardBorder);
-                    ui.roundRect(x+1,y+1,230,148,ntream::theme::radiusCard-1,
+                    ui.shadowRect(x,y,cellW,cellH,ntream::theme::radiusCard);
+                    ui.roundRect(x,y,cellW,cellH,ntream::theme::radiusCard,ntream::theme::cardBorder);
+                    ui.roundRect(x+1,y+1,cellW-2,cellH-2,ntream::theme::radiusCard-1,
                         focused ? ntream::theme::cardFocused : ntream::theme::card);
-                    if (focused) ui.roundRect(x,y,232,150,ntream::theme::radiusCard,ntream::theme::accent,42);
+                    if (focused) ui.roundRect(x,y,cellW,cellH,ntream::theme::radiusCard,ntream::theme::accent,42);
                     const auto& url = bestCover(games[i]);
                     auto image = cache.find(url);
                     if (image != cache.end() && !image->second.pixels.empty())
-                        ui.coverRounded(x+4,y+4,224,112,10,image->second);
-                    else { ui.coverRounded(x+4,y+4,224,112,10,Cover{}); ui.text(x+12,y+46,url.empty() ? "来源未提供封面" : image == cache.end() ? "加载封面中" : image->second.error,15,muted,212); }
-                    ui.rect(x, y+120, 232, 1, ntream::theme::separator);
-                    ui.filename(x+8,y+124,games[i].title,17,focused?white:textPrimary,216);
+                        ui.coverRounded(x+4,y+4,coverW,coverH,9,image->second);
+                    else {
+                        ui.coverRounded(x+4,y+4,coverW,coverH,9,Cover{});
+                        ui.text(x+10,y+4+std::max(8,coverH/2-8),url.empty() ? "来源未提供封面" : image == cache.end() ? "加载封面中" : image->second.error,14,muted,coverW-12);
+                    }
+                    ui.rect(x+10,y+coverH+8,cellW-20,1,ntream::theme::separator);
+                    ui.filename(x+8,y+coverH+12,games[i].title,16,focused?white:textPrimary,cellW-16);
                 }
                 if (games.empty() && !busy()) {
                     ui.text(300, 300, "暂无结果", 28, white, 900);
@@ -1681,9 +1707,12 @@ int main() {
                 }
             }
                 if (!detail && !games.empty()) {
-                    const auto group=selected/12;
-                    const auto groups=(games.size()+11)/12;
-                    ui.text(280, 650, "本页共 "+std::to_string(games.size())+" 项 · 第 "+std::to_string(group+1)+"/"+std::to_string(groups)+" 组  (↑↓ 移动 4 格 / 翻组)", 15, muted, 950);
+                    const auto localPage=selected/kBrowsePageSize+1;
+                    const auto localPages=(games.size()+kBrowsePageSize-1)/kBrowsePageSize;
+                    std::string line="本页共 "+std::to_string(games.size())+" 项  ·  5×4 看板";
+                    if(localPages>1) line+="  ·  本地 "+std::to_string(localPage)+"/"+std::to_string(localPages)+(mode==BrowseMode::Search?"（ZL/ZR 换页）":"");
+                    else line+=mode==BrowseMode::Search?std::string{}:"  ·  L/R 翻页";
+                    ui.text(280, 650, line, 15, muted, 950);
                 } else ui.text(280, 650, preferenceSaveFailed ? "来源选择保存失败，请检查 SD 卡；本次选择仍有效" : message, 15, muted, 950);
             if(detail) ui.blendRect(ntream::theme::sidebarWidth,668,1280-ntream::theme::sidebarWidth,44,ntream::theme::panelAlpha,215);
             else ui.roundRect(274,668,970,44,ntream::theme::radiusSmall,ntream::theme::sidebar,230);
@@ -1863,15 +1892,17 @@ int main() {
                                 fmt!=ntream::GamePackageFormat::Unsupported?accent:
                                 nro?RGBA8_MAXALPHA(102,176,255):muted;
                             ui.text(494,y+11,kindLabel,15,tagColor,52);
+                            const int nameWidth=entry.directory?378:262;
                             if(i==previewCursor) {
                                 const auto now=Clock::now();
                                 if(previewNameRow!=row) {previewNameRow=row;previewNameSince=now;}
                                 const auto elapsedName=std::chrono::duration_cast<std::chrono::milliseconds>(now-previewNameSince).count();
-                                previewNameScrolling=ui.scrollingFilename(552,y+9,entry.name,18,white,378,elapsedName);
+                                previewNameScrolling=ui.scrollingFilename(552,y+9,entry.name,18,white,nameWidth,elapsedName);
                             } else {
-                                ui.filename(552,y+9,entry.name,18,white,378);
+                                ui.filename(552,y+9,entry.name,18,white,nameWidth);
                             }
                             if(entry.directory) ui.icon(960,y+9,18,22,muted);
+                            else ui.text(826,y+11,ntream::formatDownloadBytes(entry.bytes),15,muted,120,true);
                         }
                         if(rows.empty())ui.text(434,375,"目录为空",17,muted,550);
                         if(first>0){ui.icon(438,498,18,21,accent);ui.text(464,498,"上一页",15,accent,100);}

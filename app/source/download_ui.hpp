@@ -459,20 +459,36 @@ class DownloadCenter {
     static constexpr int menuRowHeight = 40;
     std::string gameOf(const Task& t) const { return t.gameKey.empty()?gameKeyFor(t.relativeDirectory,t.name):t.gameKey; }
     bool gameExpanded(const std::string& key) const { return expandedGame==key; }
+    std::size_t groupCount(const std::string& key) const {
+        return static_cast<std::size_t>(std::count_if(tasks.begin(),tasks.end(),
+            [&](const auto& task){return gameOf(*task)==key;}));
+    }
+    bool isGroupHeader(std::size_t index) const {
+        if(index>=tasks.size())return false;
+        const auto key=gameOf(*tasks[index]);
+        if(groupCount(key)<2)return false;
+        for(std::size_t i=0;i<index;++i) if(gameOf(*tasks[i])==key) return false;
+        return true;
+    }
     std::vector<std::size_t> visibleTaskRows() const {
         std::vector<std::size_t> rows;
         std::set<std::string> seen;
         for(std::size_t i=0;i<tasks.size();++i) {
             const auto key=gameOf(*tasks[i]);
-            if(expandedGame==key){rows.push_back(i);continue;}
-            if(seen.insert(key).second)rows.push_back(i);
+            if(!seen.insert(key).second)continue;
+            rows.push_back(i);
+            if(groupCount(key)>1 && expandedGame==key)
+                for(std::size_t j=i+1;j<tasks.size();++j)
+                    if(gameOf(*tasks[j])==key)rows.push_back(j);
         }
         return rows;
     }
     std::size_t selectedRow(const std::vector<std::size_t>& rows) const {
-        const auto key=taskSelected<tasks.size()?gameOf(*tasks[taskSelected]):std::string{};
-        for(std::size_t i=0;i<rows.size();++i)
-            if(rows[i]==taskSelected || (expandedGame.empty() && gameOf(*tasks[rows[i]])==key)) return i;
+        for(std::size_t i=0;i<rows.size();++i) if(rows[i]==taskSelected) return i;
+        if(taskSelected<tasks.size()){
+            const auto key=gameOf(*tasks[taskSelected]);
+            for(std::size_t i=0;i<rows.size();++i) if(gameOf(*tasks[rows[i]])==key) return i;
+        }
         return 0;
     }
     int menuTop() const {
@@ -983,7 +999,8 @@ public:
                 const auto index=rowSelection/7*7+row;
                 if (index<rows.size()) {
                     rowSelection=index;
-                    if(x<310)buttons|=HidNpadButton_X;
+                    const bool header=isGroupHeader(rows[index]);
+                    if(x<(header?310:346))buttons|=HidNpadButton_X;
                     else buttons|=HidNpadButton_A;
                 }
             } else if (y>=674) {
@@ -1009,12 +1026,15 @@ public:
         if (buttons & HidNpadButton_X) { toggleMark(taskSelected); return; }
         if (buttons & HidNpadButton_Y) { toggleMarkAll(rows); return; }
         if (buttons & HidNpadButton_A) {
-            const auto key=gameOf(*tasks[taskSelected]);
-            if(!gameExpanded(key)) {
-                expandedGame=key;
-                const auto first=std::find_if(tasks.begin(),tasks.end(),[&](const auto& t){return gameOf(*t)==key;});
-                if(first!=tasks.end())taskSelected=static_cast<std::size_t>(first-tasks.begin());
-                notice="已展开 "+key;
+            if(!markedTasks.empty()){openActionMenu();return;}
+            if(isGroupHeader(taskSelected)) {
+                const auto key=gameOf(*tasks[taskSelected]);
+                if(gameExpanded(key)){expandedGame.clear();notice="已折叠 "+key;}
+                else{
+                    expandedGame=key;notice="已展开 "+key;
+                    const auto first=std::find_if(tasks.begin(),tasks.end(),[&](const auto& t){return gameOf(*t)==key;});
+                    if(first!=tasks.end())taskSelected=static_cast<std::size_t>(first-tasks.begin());
+                }
             } else openActionMenu();
         }
     }
@@ -1099,11 +1119,9 @@ public:
         const auto base=current/7*7;
         for(std::size_t i=base;i<std::min(base+7,rows.size());++i) {
             const auto& t=*tasks[rows[i]];const int y=184+static_cast<int>(i-base)*66;
-            ui.roundRect(274,y,970,62,ntream::theme::radiusSmall,
-                i==current?ntream::theme::cardFocused:ntream::theme::card);
             const auto key=gameOf(t);
-            const bool isGroup=!gameExpanded(key);
-            if(isGroup) {
+            const bool header=isGroupHeader(rows[i]);
+            if(header) {
                 unsigned count=0, done=0;
                 std::uint64_t groupReceived=0,groupTotal=0,groupRate=0;
                 std::time_t latestComplete=0;
@@ -1119,35 +1137,52 @@ public:
                 }
                 const int pct=groupTotal?static_cast<int>(std::min<std::uint64_t>(100,groupReceived*100/groupTotal)):
                     (done==count?100:0);
+                const bool expanded=gameExpanded(key);
+                ui.roundRect(274,y,970,62,ntream::theme::radiusSmall,expanded?accent:ntream::theme::cardBorder);
+                ui.roundRect(275,y+1,968,60,ntream::theme::radiusSmall-1,
+                    i==current?ntream::theme::cardFocused:(expanded?ntream::theme::cardElevated:ntream::theme::card));
                 ui.checkBox(286,y+22,18,markedTasks.count(rows[i])!=0,accent);
-                ui.themedIcon(312, y+19, 2, ntream::theme::gold);
-                ui.filename(348,y+5,key,20,white,460);
-                ui.themedIcon(964,y+8,11,accent);
-                ui.text(984,y+9,std::to_string(done)+"/"+std::to_string(count)+"  "+std::to_string(pct)+"%",16,accent,240,true);
-                // Second line: aggregated speed (running) or completion date (all done).
+                ui.themedIcon(312,y+19,2,ntream::theme::gold);
+                ui.filename(348,y+5,key,20,white,520);
+                ui.text(900,y+10,std::to_string(done)+"/"+std::to_string(count)+"  "+std::to_string(pct)+"%",16,accent,242,true);
+                ui.icon(1158,y+20,22,expanded?9:11,expanded?accent:muted);
                 if(groupRate>0){
                     const auto remaining=groupTotal>groupReceived?groupTotal-groupReceived:0;
                     std::string line=ntream::formatDownloadBytes(groupRate)+"/s";
                     if(remaining>0) line+="  ·  剩 "+ntream::formatDownloadEta((remaining+groupRate-1)/groupRate);
-                    ui.text(348,y+33,line,15,ntream::theme::mint,580);
+                    ui.text(348,y+33,line,15,ntream::theme::mint,540);
                 }
                 else if(done==count && latestComplete>0){
                     std::tm finished{};
                     const auto date=hasToday && localtime_r(&latestComplete,&finished)
                         ? ntream::formatDownloadDate(finished,today) : std::string{};
-                    if(!date.empty()) ui.text(348,y+33,"完成于 "+date,15,muted,360);
-                } else ui.text(348,y+33,"A 展开查看",15,muted,360);
+                    if(!date.empty()) ui.text(348,y+33,"完成于 "+date+"  ·  共 "+std::to_string(count)+" 项",15,muted,540);
+                } else if(expanded) ui.text(348,y+33,"已展开  ·  共 "+std::to_string(count)+" 项子任务  ·  A 折叠",15,accent,540);
+                else ui.text(348,y+33,"A 展开  ·  共 "+std::to_string(count)+" 项任务",15,muted,540);
                 ui.roundRect(286,y+54,946,4,2,ntream::theme::track);
                 if(pct)ui.roundRect(286,y+54,946*pct/100,4,2,accent);
                 continue;
             }
+            const bool child=!expandedGame.empty() && key==expandedGame && groupCount(key)>1;
+            if(child){
+                ui.rect(288,y,2,66,ntream::theme::separator);
+                ui.rect(288,y+32,22,2,ntream::theme::separator);
+                ui.roundRect(310,y+5,934,54,ntream::theme::radiusSmall,
+                    i==current?ntream::theme::cardFocused:ntream::theme::card);
+                if(i==current) ui.roundRect(310,y+5,4,54,2,accent);
+            } else {
+                ui.roundRect(274,y,970,62,ntream::theme::radiusSmall,
+                    i==current?ntream::theme::cardFocused:ntream::theme::card);
+            }
+            const int checkX=child?322:286, iconX=child?348:312, textX=child?384:348;
+            const int nameW=child?566:612, statusW=child?374:410;
             const auto received=t.progress.received.load(), total=t.progress.total.load();
             const bool completed=t.state==State::Complete;
-            ui.checkBox(286,y+22,18,markedTasks.count(rows[i])!=0,accent);
+            ui.checkBox(checkX,y+(child?23:22),18,markedTasks.count(rows[i])!=0,accent);
             const auto fmt=ntream::gamePackageFormat(t.name);
             const int iconKind=fmt!=ntream::GamePackageFormat::Unsupported?1:ntream::isNroName(t.name)?2:3;
-            ui.themedIcon(312,y+19,iconKind==1?14:iconKind==2?13:12,i==current?accent:ntream::theme::textSecondary);
-            ui.filename(348,y+(completed?18:5),t.name,20,markedTasks.count(rows[i])?accent:white,612);
+            ui.themedIcon(iconX,y+(child?20:19),iconKind==1?14:iconKind==2?13:12,i==current?accent:ntream::theme::textSecondary);
+            ui.filename(textX,y+(completed?18:5),t.name,child?19:20,markedTasks.count(rows[i])?accent:white,nameW);
             if (completed) {
                 std::tm finished{};
                 const auto date=hasToday && t.completedAt>0 && localtime_r(&t.completedAt,&finished)
@@ -1160,7 +1195,7 @@ public:
                 t.authorizing.load() ? "获取授权" : stateText(t.state);
             const auto statusColor = t.state==State::Failed || t.state==State::Interrupted ?
                 RGBA8_MAXALPHA(245,174,113) : t.state==State::Running ? accent : muted;
-            ui.text(348,y+33,t.error.empty()?status:t.error,15,statusColor,410);
+            ui.text(textX,y+33,t.error.empty()?status:t.error,15,statusColor,statusW);
             auto size=ntream::formatDownloadBytes(received);
             if (total) size+=" / "+ntream::formatDownloadBytes(total);
             ui.text(966,y+5,size,17,white,262,true);
@@ -1190,8 +1225,11 @@ public:
         ui.text(770,685,"L/R  切换网盘",17,muted,220);
         if(!rows.empty()) {
             ui.roundRect(1000,680,244,34,ntream::theme::radiusSmall,focus);
-            const bool grouped=!expandedGame.empty();
-            ui.text(1016,685,markedTasks.empty()?(grouped?"A 操作菜单":"A 展开游戏"):"A 勾选操作",17,accent,214);
+            const auto selectedIndex=rows[selectedRow(rows)];
+            const bool header=isGroupHeader(selectedIndex);
+            const bool expanded=header && gameExpanded(gameOf(*tasks[selectedIndex]));
+            const char* label=!markedTasks.empty()?"A 勾选操作":header?(expanded?"A 折叠游戏":"A 展开游戏"):"A 操作菜单";
+            ui.text(1016,685,label,17,accent,214);
         }
         if(taskDetails&&taskSelected<tasks.size()){
             const auto& t=*tasks[taskSelected];
