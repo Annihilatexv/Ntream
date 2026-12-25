@@ -485,6 +485,8 @@ v0.0.73 将所有分享文件名行（非光标行用面板打开时刻 `sharePa
 - coverRounded 核心修改：原实现 sx=dx*coverW/width 拉伸填满导致竖版封面纵向压扁；改为按盒子宽高比在源图上居中取 cropW/cropH 后缩放采样（srcAR>boxAR 裁宽，否则裁高），详情页与搜索页共用。
 - 版本号同步 0.1.12。
 
+构建与部署：提交 `2e74bd0`，[Actions #191](https://github.com/Annihilatexv/Ntream/actions/runs/51815415346) `build` 与 `host-tests` 均 success。产物 `Ntream-v0.1.12`（ID `17860450341`），ZIP SHA-256 `76be33d4b47078798eb0163a8af53e716c8275330b41a7d4d3f39dbd51b3525f`，NRO 4,044,252 字节，SHA-256 `d01c22f2155e384aa29935449d54e26464b028aad5134cd0f3fa0dd349adaaa3`，内嵌 `Ntream/0.1.12`。已部署至 `192.168.1.171:5000`，上传回读与最终回读哈希一致；旧版备份 `Ntream-before-v0.1.12.nro`。待真机验收。
+
 ## v0.1.11 侧栏适配与网盘底部信息栏
 
 - drawSidebar 元素按 200px 宽重排：头部 Ntream/版本 x=78 宽 112；导航轨道 10..190（宽 180）、图标 x=24、文字 x=56 宽 130；退出卡片 10..190；折叠态 logo x=11、轨道 6..62、图标 x=19（rail 68）。
