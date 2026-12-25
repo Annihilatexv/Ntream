@@ -484,6 +484,8 @@ v0.0.73 将所有分享文件名行（非光标行用面板打开时刻 `sharePa
 - 顶栏右区排序改为 筛选 → 搜索 → 页码（右到左依次锚定），搜索胶囊从「源胶囊之后」移入右区（searchX2=pageX-toolGap-searchW），绘制与触控同步；搜索在浏览/搜索两种模式都显示。
 - 版本号同步 0.2.3。
 
+构建与部署：提交 `7c99a3c`，[Actions #199](https://github.com/Annihilatexv/Ntream/actions/runs/51845418440) `build` 与 `host-tests` 均 success。产物 `Ntream-v0.2.3`（ID `17871412242`），ZIP SHA-256 `557c5115e25276e984590af3eee1aa151b5ff850eaa52d4ad6964275de16885f`，NRO 4,044,252 字节，SHA-256 `0d0f4f3ddeea9d24962d7f634d49eed75af27723846a7e99737f9b4daeb21333`，内嵌 `Ntream/0.2.3`。首次部署因应用占用失败，用户退出后重试成功（清理残留 .new）；已部署至 `192.168.1.171:5000`，上传回读与最终回读哈希一致；旧版备份 `Ntream-before-v0.2.3.nro`。待真机验收。
+
 ## v0.2.2 内容区右缘扩展
 
 - 根因：theme.hpp contentRight=1244 而 framebuffer 1280，右侧 36px 从未利用。改 contentRight=1268（对称 12px 边距），contentW 1056→1080。
