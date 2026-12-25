@@ -486,6 +486,8 @@ v0.0.73 将所有分享文件名行（非光标行用面板打开时刻 `sharePa
 - 看板：kBrowseGap 6→4、kBrowseSidePad 2→0（封面全宽贴边）、cellW=(1062-16)/5=209、coverW=cellW 全宽、coverH=cellH-30（纵向拉长至 123px，label 135..151 在 cellH 153 内）。
 - 版本号同步 0.1.15。
 
+构建与部署：提交 `4e7e665`，[Actions #194](https://github.com/Annihilatexv/Ntream/actions/runs/51828090335) `build` 与 `host-tests` 均 success。产物 `Ntream-v0.1.15`（ID `17864843936`），ZIP SHA-256 `48ec524f402de6bfcb2cef2156ac60a0da3d78008cce67f4cfd79fa7a064bb86`，NRO 4,044,252 字节，SHA-256 `7072d422d33bc907c2c3f248a22b5e59b9937dd39e7762a3126118c3ee8213a2`，内嵌 `Ntream/0.1.15`。已部署至 `192.168.1.171:5000`，上传回读与最终回读哈希一致；旧版备份 `Ntream-before-v0.1.15.nro`。待真机验收。
+
 ## v0.1.14 封面横向加宽
 
 - applySidebarLayout contentX = sidebarWidth+14 → +12（contentX=212、contentW=1032）。
