@@ -351,37 +351,11 @@ void SearchUi::drawSidebar(int activeIndex, const std::string& version,
         text(58,y+13,labels[i],22,active?ntream::theme::accent:ntream::theme::textSecondary,146);
     }
     if(collapsed) return;
-    // Contextual button hints with key-cap icons. Short hints pair two per
-    // line; long ones keep a full row.
+    // Contextual button hints, one per line, compact block above the exit row.
     if (hints && hintCount) {
-        auto labelHalfWidths=[](const std::string& hint){
-            // Estimate label width after the button tokens: CJK counts double.
-            std::size_t start=0;
-            for(std::size_t k=0;k+1<hint.size();++k)
-                if(hint[k]!=' '&&hint[k+1]==' '){start=k+1;break;}
-            int w=0;
-            for(std::size_t k=start;k<hint.size();){
-                const auto c=static_cast<unsigned char>(hint[k]);
-                if((c&0xc0)!=0x80) w += c>=0x80 ? 2 : 1;
-                ++k;
-            }
-            return w;
-        };
-        const int colW=(ntream::theme::sidebarWidth-16-12)/2;
-        // Precompute pairing so hints sit as one compact block above the exit row.
-        std::vector<std::pair<std::size_t,int>> plan; // (start index, hints in row)
-        for(std::size_t i=0;i<hintCount;){
-            if(labelHalfWidths(hints[i])<=10 && i+1<hintCount && labelHalfWidths(hints[i+1])<=10){
-                plan.push_back({i,2}); i+=2;
-            } else { plan.push_back({i,1}); ++i; }
-        }
-        const int hintY=std::max(430,652-static_cast<int>(plan.size())*36);
-        int row=0;
-        for(const auto& entry:plan){
-            hintRow(16,hintY+row*36,hints[entry.first]);
-            if(entry.second==2) hintRow(16+colW,hintY+row*36,hints[entry.first+1]);
-            ++row;
-        }
+        const int hintY=std::max(430,652-static_cast<int>(hintCount)*36);
+        for(std::size_t i=0;i<hintCount;++i)
+            hintRow(16,hintY+static_cast<int>(i)*36,hints[i]);
     }
     roundRect(12,666,194,40,10,ntream::theme::card,190);
     icon(28,675,22,23,ntream::theme::textTertiary);

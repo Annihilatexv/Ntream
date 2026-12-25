@@ -87,7 +87,7 @@ HttpResponse httpsGet(const std::string& url, const std::string& caFile, std::si
     }
     option(CURLOPT_NOSIGNAL, 1L);
     if (!followImageRedirects) option(CURLOPT_ACCEPT_ENCODING, "");
-    option(CURLOPT_USERAGENT, "Ntream/0.1.08");
+    option(CURLOPT_USERAGENT, "Ntream/0.1.09");
     option(CURLOPT_WRITEFUNCTION, &receive);
     option(CURLOPT_WRITEDATA, &buffer);
     // A caller-provided store wins; otherwise use a bundled root for the few
