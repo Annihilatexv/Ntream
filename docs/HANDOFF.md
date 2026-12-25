@@ -486,6 +486,8 @@ v0.0.73 将所有分享文件名行（非光标行用面板打开时刻 `sharePa
 - 下载任务入口修复根因：downloads.input() 残留 4-tab 时代侧栏分区（y140-258 关闭、272-324 切网盘、338-390 切任务），与 3-tab 新布局错位——点「下载任务」(264-320) 命中「切到网盘」。已更新为 y136-199 关闭 / 200-263 网盘 / 264-327 任务。
 - 版本号同步 0.1.06。
 
+构建与部署：提交 `b24524e`（首推 07ed94d 两轮类型错误：const moved 缺 auto、clamp/min 的 size_t 混用，均已修复），[Actions #185](https://github.com/Annihilatexv/Ntream/actions/runs/51791690292) `build` 与 `host-tests` 均 success。产物 `Ntream-v0.1.06`（ID `17851635029`），ZIP SHA-256 `65a8d513c481ca87e083df57ab8312aaca5ad51083dc926677af0068ca98b0ed`，NRO 4,044,252 字节，SHA-256 `2aabf4968ddb4f8fe08e7d3bc606017da6ed43e3b10985a508f8c3aa4b29cc78`，内嵌 `Ntream/0.1.06`。已部署至 `192.168.1.171:5000`（FTP 偶发 PASV 失败，重试成功），上传回读与最终回读哈希一致；旧版备份 `Ntream-before-v0.1.06.nro`。待真机验收。
+
 ## v0.1.05 筛选弹窗位置与截图细节
 
 - 图标重生成改用 @resvg/resvg-js（官方 SVG 光栅化，路径渲染质量远超手写扫描线）：192px 渲染 alpha 降采样至 24×24，24 个图标全量重生成；sun/moon/power 形状正确（此前手写扫描线的圆弧采样导致太阳射线错乱）。
