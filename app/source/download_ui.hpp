@@ -1033,7 +1033,7 @@ public:
             ntream::formatDownloadBytes(done)+(total?" / "+ntream::formatDownloadBytes(total):"");
         if (total) status+="  "+std::to_string(static_cast<int>(std::min<std::uint64_t>(100,done*100/total)))+"%";
         ui.text(286,652,status,15,accent,946);
-        ui.roundRect(286,672,946,4,2,RGBA8_MAXALPHA(64,76,95));
+        ui.roundRect(286,672,946,4,2,ntream::theme::track);
         if (total) {
             const auto percent=static_cast<int>(std::min<std::uint64_t>(100,done*100/total));
             if (percent) ui.rect(286,672,946*percent/100,4,accent);
@@ -1046,26 +1046,7 @@ public:
             accent=ntream::theme::accent, panel=ntream::theme::card,
             focus=ntream::theme::focus;
         ui.begin();
-        ui.rect(0,0,246,720,ntream::theme::sidebar);
-        ui.rect(245,0,1,720,ntream::theme::separator);
-        ui.roundRect(22,24,58,58,13,ntream::theme::accent);
-        ui.roundRect(30,32,42,42,9,RGBA8_MAXALPHA(255,255,255),235);
-        ui.text(36,40,"N",30,ntream::theme::accent,32);
-        ui.text(90,30,"Ntream",30,white,145);
-        ui.text(90,68,"v0.0.91 · Switch",15,textTertiary,145);
-        const char* labels[]={"游戏源","聚合搜索","我的网盘","下载管理"};
-        const int iconKinds[]={0,1,2,3};
-        for (int i=0;i<4;++i) {
-            const bool active=i==(cloudPage?2:3);
-            if(active){
-                ui.roundRect(14,140+i*66,218,52,12,ntream::theme::accent,48);
-                ui.rect(14,152+i*66,4,28,ntream::theme::accent);
-            }
-            ui.themedIcon(30, 154+i*66, iconKinds[i], active?accent:muted);
-            ui.text(64,150+i*66,labels[i],23,active?accent:muted,160);
-        }
-        ui.roundRect(14,596,218,40,10,ntream::theme::card,190);
-        ui.text(28,605,"+ 退出",18,textTertiary,190);
+        ui.drawSidebar(cloudPage?2:3, Version);
         // Top-right theme icon (iOS SF Symbols style)
         ui.roundRect(1178,26,62,46,ntream::theme::radiusSmall,ntream::theme::card,230);
         ui.themedIcon(1197, 37, ntream::theme::current()==ntream::theme::Mode::Dark?4:5, ntream::theme::gold);
@@ -1081,7 +1062,7 @@ public:
         ui.roundRect(274,116,970,44,ntream::theme::radiusSmall,ntream::theme::sidebar);
         const auto completed = std::count_if(tasks.begin(), tasks.end(),
             [](const auto& task) { return task->state == State::Complete; });
-        ui.text(286,124,"已完成 "+std::to_string(completed)+"    全部 "+std::to_string(tasks.size())+"/32",19,white,690);
+        ui.text(286,124,"已完成 "+std::to_string(completed)+"    全部 "+std::to_string(tasks.size())+"/32",19,white,560);
         const auto now=std::time(nullptr);
         std::tm today{};
         const bool hasToday=localtime_r(&now,&today)!=nullptr;
@@ -1107,13 +1088,13 @@ public:
                 if(remaining>0) right+="  剩 "+ntream::formatDownloadEta((remaining+batchRate-1)/batchRate);
                 ui.text(920,158,right,16,accent,310,true);
             }
-            ui.roundRect(286,179,946,4,2,RGBA8_MAXALPHA(64,76,95));
+            ui.roundRect(286,179,946,4,2,ntream::theme::track);
             if(pct)ui.roundRect(286,179,946*pct/100,4,2,accent);
         }
         if(rows.size()>7) {
-            if(current>=7) {ui.rect(994,119,111,38,focus);ui.text(1004,125,"ZL 上页",16,accent,94);}
-            if(current/7*7+7<rows.size()) {ui.rect(1117,119,123,38,focus);ui.text(1129,125,"ZR 下页",16,accent,98);}
-            ui.text(890,125,std::to_string(current/7+1)+"/"+std::to_string((rows.size()+6)/7),16,muted,100);
+            ui.text(892,125,std::to_string(current/7+1)+"/"+std::to_string((rows.size()+6)/7),16,muted,82,true);
+            if(current>=7) {ui.roundRect(994,119,111,38,ntream::theme::radiusSmall,focus);ui.icon(1035,126,22,21,accent);}
+            if(current/7*7+7<rows.size()) {ui.roundRect(1117,119,123,38,ntream::theme::radiusSmall,focus);ui.icon(1168,126,22,22,accent);}
         }
         const auto base=current/7*7;
         for(std::size_t i=base;i<std::min(base+7,rows.size());++i) {
@@ -1156,7 +1137,7 @@ public:
                         ? ntream::formatDownloadDate(finished,today) : std::string{};
                     if(!date.empty()) ui.text(348,y+33,"完成于 "+date,15,muted,360);
                 } else ui.text(348,y+33,"A 展开查看",15,muted,360);
-                ui.roundRect(286,y+54,946,4,2,RGBA8_MAXALPHA(64,76,95));
+                ui.roundRect(286,y+54,946,4,2,ntream::theme::track);
                 if(pct)ui.roundRect(286,y+54,946*pct/100,4,2,accent);
                 continue;
             }
@@ -1187,7 +1168,7 @@ public:
                 ui.text(966,y+33,transferStatus(t,received,total),16,statusColor,262,true);
             if (total) {
                 const auto percent=static_cast<int>(std::min(100.0,100.0*received/total));
-                ui.roundRect(700,y+52,245,4,2,RGBA8_MAXALPHA(64,76,95));
+                ui.roundRect(700,y+52,245,4,2,ntream::theme::track);
                 if (percent) ui.roundRect(700,y+52,245*percent/100,4,2,accent);
             }
         }
@@ -1214,7 +1195,7 @@ public:
         }
         if(taskDetails&&taskSelected<tasks.size()){
             const auto& t=*tasks[taskSelected];
-            ui.rect(400,130,770,470,RGBA8_MAXALPHA(12,20,33));
+            ui.roundRect(400,130,770,470,ntream::theme::radiusCard,ntream::theme::scrimColor(),ntream::theme::scrimAlpha());
             ui.rect(420,150,730,430,panel);
             ui.text(444,168,"下载详情",30,white,680);
             const auto elapsed=std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now()-detailOpened).count();

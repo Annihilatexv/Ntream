@@ -438,13 +438,13 @@ public:
     // (no drag) triggers open / mark / menu actions.
     bool touchDrag(int dy) {
         if(menu!=Menu::None || entries.empty())return false;
-        const int step=dy/55;
+        const int step=dy/66;
         if(!step)return false;
         const int next=static_cast<int>(std::clamp(static_cast<int>(selected)+step,0,static_cast<int>(entries.size())-1));
         if(next==static_cast<int>(selected))return false;
         // Auto page turn when dragging past the visible 8-row window.
-        if(next/8>selected/8 && hasNext && !job){++page;restoreSelected=0;selected=0;request();return true;}
-        if(next/8<selected/8 && page>1 && !job){--page;restoreSelected=0;selected=0;request();return true;}
+        if(next/7>selected/7 && hasNext && !job){++page;restoreSelected=0;selected=0;request();return true;}
+        if(next/7<selected/7 && page>1 && !job){--page;restoreSelected=0;selected=0;request();return true;}
         selected=static_cast<std::size_t>(next);
         return true;
     }
@@ -457,8 +457,8 @@ public:
                 return;
             }
             buttons|=HidNpadButton_X;
-        }else if(y>=184&&y<624&&loaded){
-            auto i=selected/8*8+static_cast<std::size_t>((y-184)/55);
+        }else if(y>=184&&y<646&&loaded){
+            auto i=selected/7*7+static_cast<std::size_t>((y-184)/66);
             if(i<entries.size()){
                 selected=i;
                 if(x<345)buttons|=HidNpadButton_X;
@@ -512,10 +512,10 @@ public:
     }
     void drawMenu(SearchUi& ui){
         if(menu==Menu::None)return;
-        const auto white=RGBA8_MAXALPHA(236,241,252),muted=RGBA8_MAXALPHA(153,168,193),
-            accent=RGBA8_MAXALPHA(85,217,179),panel=RGBA8_MAXALPHA(29,40,57),focus=RGBA8_MAXALPHA(36,91,86);
-        ui.rect(448,110,654,518,RGBA8_MAXALPHA(12,20,33));
-        ui.rect(470,132,610,474,panel);
+        const auto white=ntream::theme::textPrimary,muted=ntream::theme::textSecondary,
+            accent=ntream::theme::accent,panel=ntream::theme::card,focus=ntream::theme::focus;
+        ui.roundRect(448,110,654,518,ntream::theme::radiusCard,ntream::theme::scrimColor(),ntream::theme::scrimAlpha());
+        ui.roundRect(470,132,610,474,ntream::theme::radiusCard,panel);
         const bool valid=selected<entries.size();
         const std::string name=menu==Menu::Batch?std::to_string(marked.size())+" 个已选项目":valid?entries[selected].name:"";
         ui.text(490,148,menu==Menu::Details?"文件属性":menu==Menu::Batch?"批量操作":
@@ -529,7 +529,7 @@ public:
             const bool game=ntream::isGamePackageName(entries[selected].name);
             ui.text(490,252,game?"下载完成后安装到 SD 卡内容存储":"下载完成后复制到 SD:/switch/",22,white,566);
             ui.text(490,300,game?"安装后可从系统主菜单启动":"安装后从 Homebrew Menu 启动",20,muted,566);
-            ui.rect(490,490,570,54,focus);ui.text(510,504,"确认下载并安装",22,accent,530);
+            ui.roundRect(490,490,570,54,ntream::theme::radiusSmall,focus);ui.text(510,504,"确认下载并安装",22,accent,530);
         }else if(menu==Menu::InstallBatch){
             ui.text(490,252,job?"正在读取文件夹内容…":"准备下载队列",22,white,566);
             ui.text(490,300,"自动包含主程序、升级补丁与 DLC；逐项下载后依次安装",20,muted,566);
@@ -547,7 +547,7 @@ public:
             const auto labels=menuLabels();
             for(std::size_t i=0;i<labels.size();++i){
                 const int y=248+static_cast<int>(i)*58;
-                ui.rect(490,y,570,52,i==menuIndex?focus:RGBA8_MAXALPHA(38,49,66));
+                ui.roundRect(490,y,570,52,ntream::theme::radiusSmall,i==menuIndex?focus:ntream::theme::cardElevated);
                 ui.text(510,y+12,labels[i],22,i==menuIndex?accent:white,530);
             }
         }
@@ -577,20 +577,19 @@ public:
             ui.text(820,365,"二维码最长有效 5 分钟",19,muted,400);
         }else{
             ui.text(286,164,"远程目录  ·  第 "+std::to_string(page)+" 页  ·  "+std::to_string(entries.size())+" 项  ·  已选 "+std::to_string(marked.size()),16,muted,910);
-            const auto base=selected/8*8;
-            for(std::size_t i=base;i<std::min(base+8,entries.size());++i){
-                const auto& e=entries[i];const int y=184+static_cast<int>(i-base)*55;
-                ui.roundRect(274,y,970,51,ntream::theme::radiusSmall,i==selected?focus:panel);
+            const auto base=selected/7*7;
+            for(std::size_t i=base;i<std::min(base+7,entries.size());++i){
+                const auto& e=entries[i];const int y=184+static_cast<int>(i-base)*66;
+                ui.roundRect(274,y,970,60,ntream::theme::radiusSmall,i==selected?focus:panel);
                 if(e.directory){
                     const auto gold=RGBA8_MAXALPHA(224,184,93);
-                    ui.rect(292,y+13,15,5,gold);ui.rect(292,y+18,35,23,gold);
+                    ui.roundRect(292,y+20,35,24,4,gold);
                 }else{
-                    ui.rect(294,y+14,30,28,RGBA8_MAXALPHA(90,111,139));
-                    ui.rect(297,y+17,24,22,i==selected?focus:panel);
-                    if(marked.count(e.id))ui.rect(301,y+21,16,14,accent);
+                    ui.icon(294,y+18,28,12,i==selected?accent:muted);
+                    if(marked.count(e.id))ui.checkBox(320,y+35,16,true,accent);
                 }
-                ui.filename(346,y+12,e.name,20,marked.count(e.id)?accent:white,675);
-                ui.text(1030,y+12,e.directory?"文件夹  >":sizeText(e.bytes),19,muted,200);
+                ui.filename(346,y+19,e.name,20,marked.count(e.id)?accent:white,675);
+                if(e.directory) ui.icon(1204,y+18,22,22,muted); else ui.text(1030,y+19,sizeText(e.bytes),19,muted,200);
             }
             if(entries.empty())ui.text(300,280,job?"正在加载…":loaded?"当前目录为空":
                 session.empty()?"按 X 使用夸克 App 扫码登录":"尚未取得目录",24,muted,910);

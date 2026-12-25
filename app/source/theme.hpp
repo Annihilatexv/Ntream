@@ -31,6 +31,8 @@ inline std::uint32_t rowDanger    = RGBA8_MAXALPHA(94, 42, 40);
 inline std::uint32_t cardBorder   = RGBA8_MAXALPHA(64, 80, 108);
 inline unsigned int shadowFar     = 70;
 inline unsigned int shadowNear    = 45;
+inline std::uint32_t track        = RGBA8_MAXALPHA(46, 58, 80);
+inline std::uint32_t rowFill      = RGBA8_MAXALPHA(24, 32, 48);
 
 inline constexpr int radiusCard   = 14;
 inline constexpr int radiusPill   = 18;
@@ -56,6 +58,7 @@ inline void setMode(Mode m) {
         rowDanger=RGBA8_MAXALPHA(94,42,40);
         cardBorder=RGBA8_MAXALPHA(64,80,108);
         shadowFar=70; shadowNear=45;
+        track=RGBA8_MAXALPHA(46,58,80); rowFill=RGBA8_MAXALPHA(24,32,48);
     } else {
         backdrop=RGBA8_MAXALPHA(233,237,243); sidebar=RGBA8_MAXALPHA(226,231,239);
         card=RGBA8_MAXALPHA(255,255,255); cardElevated=RGBA8_MAXALPHA(247,249,253);
@@ -70,7 +73,10 @@ inline void setMode(Mode m) {
         rowDanger=RGBA8_MAXALPHA(255,226,222);
         cardBorder=RGBA8_MAXALPHA(206,214,227);
         shadowFar=22; shadowNear=12;
+        track=RGBA8_MAXALPHA(220,226,236); rowFill=RGBA8_MAXALPHA(247,249,252);
     }
 }
+inline unsigned int scrimAlpha() { return mode==Mode::Dark ? 210u : 150u; }
+inline std::uint32_t scrimColor() { return mode==Mode::Dark ? RGBA8_MAXALPHA(8,12,20) : RGBA8_MAXALPHA(40,52,74); }
 inline Mode current() { return mode; }
 }

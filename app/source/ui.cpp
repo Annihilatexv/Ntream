@@ -165,40 +165,34 @@ void SearchUi::coverImageScaled(int x, int y, int width, int height, const Cover
     }
 }
 
-void SearchUi::fileIcon(int x, int y, int kind, bool focused) {
-    if(kind==0){
-        const auto gold=RGBA8_MAXALPHA(224,184,93);
-        rect(x+1,y+3,10,4,gold);
-        rect(x,y+6,22,15,gold);
-        rect(x+2,y+8,18,11,RGBA8_MAXALPHA(244,206,116));
-    }else if(kind==1){
-        const auto body=RGBA8_MAXALPHA(85,217,179);
-        rect(x+2,y+1,18,21,body);
-        rect(x+5,y+3,12,10,RGBA8_MAXALPHA(22,52,54));
-        rect(x+4,y+16,14,3,RGBA8_MAXALPHA(214,246,238));
-    }else if(kind==2){
-        rect(x+2,y+3,18,18,RGBA8_MAXALPHA(102,176,255));
-        rect(x+5,y+6,12,12,ntream::theme::backdrop);
-    }else{
-        const auto paper=RGBA8_MAXALPHA(128,148,178);
-        rect(x+3,y+1,14,22,paper);
-        rect(x+5,y+5,10,2,ntream::theme::backdrop);
-        rect(x+5,y+10,10,2,ntream::theme::backdrop);
-        rect(x+5,y+15,7,2,ntream::theme::backdrop);
+void SearchUi::coverRounded(int x, int y, int width, int height, int radius, const Cover& cover) {
+    roundRect(x,y,width,height,radius,ntream::theme::imageAlpha);
+    if(!pixels || cover.width<=0 || cover.height<=0 ||
+        cover.pixels.size()!=static_cast<std::size_t>(cover.width)*cover.height) return;
+    for(int row=std::max(clipTop,y);row<std::min(clipBottom,y+height);++row){
+        const int dy=row-y;
+        for(int col=std::max(0,x);col<std::min(1280,x+width);++col){
+            const int dx=col-x;
+            int cx=0,cy=0;
+            if(dx<radius)cx=radius-dx; else if(col>=x+width-radius)cx=col-(x+width-radius-1);
+            if(dy<radius)cy=radius-dy; else if(row>=y+height-radius)cy=row-(y+height-radius-1);
+            if(cx>0&&cy>0&&cx*cx+cy*cy>radius*radius)continue;
+            const int sy=dy*cover.height/height, sx=dx*cover.width/width;
+            pixels[row*stride+col]=cover.pixels[sy*cover.width+sx];
+        }
     }
+}
+
+void SearchUi::fileIcon(int x, int y, int kind, bool focused) {
+    (void)focused;
+    icon(x, y, 24, kind==0?2:kind==1?14:kind==2?13:12, kind==0?ntream::theme::gold:ntream::theme::textSecondary);
 }
 
 void SearchUi::checkBox(int x, int y, int size, bool checked, std::uint32_t accent) {
     if(!checked)return;
-    rect(x,y,size,size,accent);
-    const auto ink=ntream::theme::mode==ntream::theme::Mode::Dark ?
-        RGBA8_MAXALPHA(12,26,30) : RGBA8_MAXALPHA(255,255,255);
-    rect(x+3,y+size/2-1,3,2,ink);
-    rect(x+4,y+size/2+1,3,3,ink);
-    rect(x+6,y+size/2,3,3,ink);
-    rect(x+8,y+size/2-2,3,3,ink);
-    rect(x+10,y+size/2-4,3,3,ink);
-    rect(x+11,y+size/2-5,3,3,ink);
+    roundRect(x,y,size,size,5,accent);
+    icon(x+std::max(0,(size-20)/2),y+std::max(0,(size-20)/2),20,7,
+        ntream::theme::mode==ntream::theme::Mode::Dark?RGBA8_MAXALPHA(8,18,34):RGBA8_MAXALPHA(255,255,255));
 }
 
 void SearchUi::triangleDown(int x, int y, int size, std::uint32_t color) {
@@ -220,8 +214,8 @@ void SearchUi::triangleRight(int x, int y, int size, std::uint32_t color) {
     }
 }
 
-void SearchUi::themedIcon(int x, int y, int kind, std::uint32_t color) {
-    if(!pixels)return;
+void SearchUi::icon(int x, int y, int size, int kind, std::uint32_t color) {
+    if(!pixels || size<=0) return;
     const char* data=nullptr;
     switch(kind){
         case 0: data=ntream::icons::gamecontroller; break;
@@ -239,88 +233,58 @@ void SearchUi::themedIcon(int x, int y, int kind, std::uint32_t color) {
         case 12: data=ntream::icons::file; break;
         case 13: data=ntream::icons::package; break;
         case 14: data=ntream::icons::archive; break;
-        default: data=ntream::icons::star; break;
+        case 15: data=ntream::icons::star; break;
+        case 16: data=ntream::icons::dotsthreehorizontal; break;
+        case 17: data=ntream::icons::play; break;
+        case 18: data=ntream::icons::trashsimple; break;
+        case 19: data=ntream::icons::image; break;
+        case 20: data=ntream::icons::funnel; break;
+        case 21: data=ntream::icons::arrowleft; break;
+        case 22: data=ntream::icons::arrowright; break;
+        default: data=ntream::icons::folder; break;
     }
     const int S=ntream::icons::Size;
-    // icons.hpp stores one hex digit (4-bit alpha) per pixel: 24 rows x 24 chars
-    // concatenated into a single string literal. No two-pixel packing.
-    auto alphaAt=[&](int px,int py)->unsigned int{
-        const char c=data[py*S+px];
-        const int v=(c>='0'&&c<='9')?c-'0':(c>='a'&&c<='f')?c-'a'+10:0;
-        return static_cast<unsigned int>(v*17);
-    };
-    for(int row=std::max(clipTop,y);row<std::min(clipBottom,y+S);++row){
-        const int sy=row-y;
+    for(int row=std::max(clipTop,y);row<std::min(clipBottom,y+size);++row){
+        const int sy=std::min(S-1,(row-y)*S/size);
         auto* line=pixels+row*stride;
-        for(int col=std::max(0,x);col<std::min(1280,x+S);++col){
-            const unsigned int a=alphaAt(col-x,sy);
-            if(!a)continue;
+        for(int col=std::max(0,x);col<std::min(1280,x+size);++col){
+            const int sx=std::min(S-1,(col-x)*S/size);
+            const char ch=data[sy*S+sx];
+            const int v=(ch>='0'&&ch<='9')?ch-'0':(ch>='a'&&ch<='f')?ch-'a'+10:0;
+            const unsigned int alpha=static_cast<unsigned int>(v*17);
+            if(!alpha) continue;
             const auto old=line[col];
-            const unsigned int inv=255-a;
+            const unsigned int inv=255-alpha;
             std::uint32_t out=0xff000000u;
             for(unsigned int sh:{0U,8U,16U})
-                out|=((((color>>sh)&255u)*a+((old>>sh)&255u)*inv)/255u)<<sh;
+                out|=((((color>>sh)&255u)*alpha+((old>>sh)&255u)*inv)/255u)<<sh;
             line[col]=out;
         }
     }
 }
 
-void SearchUi::iosIcon(int x, int y, int size, int kind, std::uint32_t color) {
-    // Apple HIG / SF Symbols style: 24x24 grid, uniform 2px stroke, optical padding.
-    // Every glyph is drawn from primitives (no background-colored cutouts, no font glyphs).
-    const int s=size;
-    const int cx=s/2, cy=s/2;
-    auto strokeCircle=[&](int px,int py,int radius,int weight){
-        for(int row=-radius-1;row<=radius+1;++row)for(int col=-radius-1;col<=radius+1;++col){
-            const int d=col*col+row*row;
-            const int lo=(radius-weight)*(radius-weight), hi=(radius+1)*(radius+1);
-            if(d>=lo && d<=hi) rect(x+px+col,y+py+row,1,1,color);
-        }
-    };
-    if(kind==4){ // moon.crescent: true pixel cancellation, works on glass backgrounds
-        const int R=s/2-3, r=R-2, ox=R/2+2, oy=-R/3;
-        for(int row=-R-1;row<=R+1;++row)for(int col=-R-1;col<=R+1;++col){
-            const int d1=col*col+row*row, d2=(col-ox)*(col-ox)+(row-oy)*(row-oy);
-            if(d1<=R*R && d2>r*r) rect(x+cx+col,y+cy+row,1,1,color);
-        }
-        // small star accent
-        rect(x+s-5,y+4,2,2,color);rect(x+s-6,y+5,4,1,color);rect(x+s-4,y+3,1,4,color);
-    }else if(kind==5){ // sun.max with 8 round rays
-        strokeCircle(cx,cy,4,2);
-        for(int i=0;i<8;++i){
-            const double ang=i*3.14159265/4;
-            const int rx=cx+int(std::cos(ang)*(s/2-2)), ry=cy+int(std::sin(ang)*(s/2-2));
-            rect(x+rx-1,y+ry-1,2,2,color);
-        }
-    }else if(kind==1){ // magnifyingglass
-        strokeCircle(cx-2,cy-2,5,2);
-        for(int k=0;k<6;++k) rect(x+cx+2+k,y+cy+2+k,2,2,color);
-    }else if(kind==2){ // folder
-        rect(x+2,y+5,8,2,color);
-        roundRect(x+2,y+7,s-4,s-10,3,color);
-    }else if(kind==3){ // square.and.arrow.down (optically centered)
-        rect(x+cx-1,y+3,2,9,color);
-        triangleDown(x+cx-4,y+10,8,color);
-        roundRect(x+3,y+s-6,s-6,3,2,color);
-    }else if(kind==6){ // gearshape
-        strokeCircle(cx,cy,4,2);
-        for(int i=0;i<8;++i){
-            const double a=i*3.14159265/4;
-            rect(x+cx+int(std::cos(a)*7)-1,y+cy+int(std::sin(a)*7)-1,2,2,color);
-        }
-    }else if(kind==7){ // checkmark
-        rect(x+3,y+cy,3,2,color);rect(x+5,y+cy+2,3,2,color);
-        rect(x+7,y+cy-1,3,2,color);rect(x+9,y+cy-3,3,2,color);
-        rect(x+11,y+cy-5,3,2,color);rect(x+13,y+cy-7,3,2,color);
-    }else if(kind==8){ // xmark
-        for(int k=0;k<9;++k){rect(x+5+k,y+5+k,2,2,color);rect(x+13-k,y+5+k,2,2,color);}
-    }else{ // 0 gamecontroller
-        roundRect(x+2,y+6,s-4,12,5,color);
-        rect(x+6,y+cy-1,5,2,ntream::theme::card);
-        rect(x+8,y+cy-3,2,6,ntream::theme::card);
-        rect(x+s-8,y+cy-2,2,2,ntream::theme::card);
-        rect(x+s-5,y+cy,2,2,ntream::theme::card);
+void SearchUi::drawSidebar(int activeIndex, const std::string& version) {
+    rect(0,0,246,720,ntream::theme::sidebar);
+    rect(245,0,1,720,ntream::theme::separator);
+    roundRect(22,24,58,58,13,ntream::theme::accent);
+    roundRect(30,32,42,42,9,RGBA8_MAXALPHA(255,255,255),235);
+    text(36,40,"N",30,ntream::theme::accent,32);
+    text(90,30,"Ntream",30,ntream::theme::textPrimary,145);
+    text(90,68,"v"+version+" · Switch",15,ntream::theme::textTertiary,145);
+    const char* labels[]={"游戏源","聚合搜索","我的网盘","下载任务"};
+    for(int i=0;i<4;++i){
+        const int y=140+i*66; const bool active=i==activeIndex;
+        if(active){ roundRect(14,y,218,52,12,ntream::theme::accent,48); rect(14,y+12,4,28,ntream::theme::accent); }
+        icon(30,y+14,24,i,active?ntream::theme::accent:ntream::theme::textSecondary);
+        text(64,y+13,labels[i],23,active?ntream::theme::accent:ntream::theme::textSecondary,160);
     }
+    text(28,410,"右摇杆  网盘/任务",16,ntream::theme::mint,210);
+    roundRect(14,596,218,40,10,ntream::theme::card,190);
+    text(28,605,"+  退出",18,ntream::theme::textTertiary,190);
+}
+
+void SearchUi::themedIcon(int x, int y, int kind, std::uint32_t color) {
+    icon(x, y, ntream::icons::Size, kind, color);
 }
 
 int SearchUi::layoutText(int x, int y, std::string_view value, int size, std::uint32_t color,
