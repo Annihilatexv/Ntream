@@ -234,6 +234,33 @@ void SearchUi::coverCroppedTop(int x, int y, int width, int height, int radius, 
     }
 }
 
+void SearchUi::coverContained(int x, int y, int width, int height, int radius, const Cover& cover) {
+    roundRect(x,y,width,height,radius,ntream::theme::imageAlpha);
+    if(!pixels || cover.width<=0 || cover.height<=0 ||
+        cover.pixels.size()!=static_cast<std::size_t>(cover.width)*cover.height) return;
+    // Scale-to-fit (letterbox): whole cover, centered, aspect preserved.
+    const double srcAR=static_cast<double>(cover.width)/cover.height;
+    const double boxAR=static_cast<double>(width)/height;
+    int dw=width, dh=height;
+    if(srcAR>boxAR) dh=static_cast<int>(width/srcAR);
+    else dw=static_cast<int>(height*srcAR);
+    const int offX=(width-dw)/2, offY=(height-dh)/2;
+    for(int row=std::max(clipTop,y);row<std::min(clipBottom,y+height);++row){
+        const int dy=row-y;
+        for(int col=std::max(0,x);col<std::min(1280,x+width);++col){
+            const int dx=col-x;
+            int cx=0,cy=0;
+            if(dx<radius)cx=radius-dx; else if(col>=x+width-radius)cx=col-(x+width-radius-1);
+            if(dy<radius)cy=radius-dy; else if(row>=y+height-radius)cy=row-(y+height-radius-1);
+            if(cx>0&&cy>0&&cx*cx+cy*cy>radius*radius)continue;
+            const int ix=dx-offX, iy=dy-offY;
+            if(ix<0||ix>=dw||iy<0||iy>=dh)continue;
+            const int sy=iy*cover.height/dh, sx=ix*cover.width/dw;
+            pixels[row*stride+col]=cover.pixels[sy*cover.width+sx];
+        }
+    }
+}
+
 void SearchUi::fileIcon(int x, int y, int kind, bool focused) {
     (void)focused;
     icon(x, y, 24, kind==0?2:kind==1?14:kind==2?13:12, kind==0?ntream::theme::gold:ntream::theme::textSecondary);
@@ -317,6 +344,10 @@ void SearchUi::icon(int x, int y, int size, int kind, std::uint32_t color) {
 
 int SearchUi::labelWidth(const std::string& value, int size) {
     return layoutText(0,0,value,size,0,0,false,true,0);
+}
+
+int SearchUi::textWidth(const std::string& value, int size) {
+    return labelWidth(value, size);
 }
 
 // Draws one rounded key cap with centered label text.

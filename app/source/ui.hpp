@@ -22,6 +22,8 @@ public:
     void coverCropped(int x, int y, int width, int height, int radius, const Cover& cover);
     // Full-bleed center-crop with rounded top corners only (board cards).
     void coverCroppedTop(int x, int y, int width, int height, int radius, const Cover& cover);
+    // Letterbox fit: show the whole cover at its aspect, centered, no crop.
+    void coverContained(int x, int y, int width, int height, int radius, const Cover& cover);
     void begin();
     void beginOverlay();
     void clipVertical(int top, int bottom);
@@ -56,6 +58,8 @@ public:
     // Unified icon API: draws a Phosphor glyph scaled to size x size, vertically
     // centered when the box height is provided. kind 0..22 maps to icons.hpp.
     void icon(int x, int y, int size, int kind, std::uint32_t color);
+    // Measure rendered text width in pixels (for laying out adjacent labels).
+    int textWidth(const std::string& value, int size);
 private:
     int labelWidth(const std::string& value, int size);
     int layoutText(int x, int y, std::string_view value, int size, std::uint32_t color,

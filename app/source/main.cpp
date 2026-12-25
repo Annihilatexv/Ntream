@@ -1591,9 +1591,12 @@ int main() {
                 ui.rect(ntream::theme::sidebarWidth,108,1280-ntream::theme::sidebarWidth,1,ntream::theme::separator);
                 // Single top bar line: game title with source info right after it.
                 const auto title=selected<games.size()?games[selected].title:std::string("游戏详情");
-                ui.filename(ntream::theme::contentX+6, 34, title, 30, white, 620);
-                if(!detailSubtitle.empty())
-                    ui.filename(ntream::theme::contentX+6+640, 44, detailSubtitle, 19, textSecondary, ntream::theme::contentW-640-14);
+                const int titleX=ntream::theme::contentX+6;
+                ui.filename(titleX, 34, title, 30, white, 620);
+                if(!detailSubtitle.empty()) {
+                    const int subX = titleX + std::min(620, ui.textWidth(title, 30)) + 18;
+                    ui.filename(subX, 44, detailSubtitle, 19, textSecondary, 1244-16-subX);
+                }
             } else if (mode == BrowseMode::Search) {
                 // Search results share the browse layout; show the active query
                 // and per-source status inside the filter row instead of a
@@ -1674,15 +1677,17 @@ int main() {
                 detailScroll=std::clamp(detailScroll,0,detailMaxScroll);
                 int y=top-detailScroll;
                 ui.clipVertical(top,bottom);
-                auto drawImage=[&](int xx,int yy,int ww,int hh,const std::string& url) {
+                auto drawImage=[&](int xx,int yy,int ww,int hh,const std::string& url,bool contain=false) {
                     ui.roundRect(xx,yy,ww,hh,ntream::theme::radiusSmall,imagePanel);
                     const auto it=cache.find(url);
-                    if(it!=cache.end() && !it->second.pixels.empty())
-                        ui.coverCropped(xx,yy,ww,hh,ntream::theme::radiusSmall,it->second);
+                    if(it!=cache.end() && !it->second.pixels.empty()) {
+                        if(contain) ui.coverContained(xx,yy,ww,hh,ntream::theme::radiusSmall,it->second);
+                        else ui.coverCropped(xx,yy,ww,hh,ntream::theme::radiusSmall,it->second);
+                    }
                     else ui.text(xx+10,yy+hh/2-10,url.empty()?"暂无图片":it==cache.end()?"加载图片中…":it->second.error,17,muted,ww-20);
                 };
                 ui.roundRect(x,y,w,heroH,ntream::theme::radiusCard,panel);
-                drawImage(x+12,y+10,300,160,wantedCover);
+                drawImage(x+12,y+10,300,160,wantedCover,true);
                 const int rx=x+326, rw=w-338;
                 ui.text(rx,y+10,"游戏资源",20,white,240);
                 const auto quickStatus=detailLoading?"正在获取完整详情…":
