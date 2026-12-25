@@ -314,9 +314,10 @@ int SearchUi::hintRow(int x, int y, const std::string& hint) {
     while(i<hint.size() && hint[i]==' ') ++i;
     if(i<hint.size()){
         const auto label=hint.substr(i);
-        if(drewCap) text(pen,y+9,label,15,labelColor,ntream::theme::sidebarWidth-pen-24);
-        else text(pen+2,y+9,label,15,labelColor,ntream::theme::sidebarWidth-pen-28);
+        if(drewCap) { text(pen,y+9,label,15,labelColor,labelWidth(label,15)); pen+=labelWidth(label,15); }
+        else { text(pen+2,y+9,label,15,labelColor,labelWidth(label,15)); pen+=2+labelWidth(label,15); }
     }
+    return pen;
 }
 
 void SearchUi::drawSidebar(int activeIndex, const std::string& version,
