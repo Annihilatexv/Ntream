@@ -350,41 +350,48 @@ void SearchUi::drawSidebar(int activeIndex, const std::string& version,
                            const char* const* hints, std::size_t hintCount) {
     const bool collapsed = ntream::theme::sidebarCollapsed;
     const int w = ntream::theme::sidebarWidth;
+    const int pad = ntream::theme::pad;
     rect(0,0,w-1,720,ntream::theme::sidebar);
     rect(w-1,0,1,720,ntream::theme::separator);
-    const int cx = collapsed ? w/2-13 : 0;
-    roundRect(collapsed?12:18,24,40,40,13,ntream::theme::accent);
-    roundRect(collapsed?17:25,29,30,30,9,RGBA8_MAXALPHA(255,255,255),235);
-    text(collapsed?22:30,32,"N",22,ntream::theme::accent,30);
+    // Header: rounded-square app mark + wordmark + subtitle, all w-relative.
+    // Expanded: mark left-aligned, wordmark to its right. Collapsed: centered mark.
+    const int markSize = collapsed ? 44 : 40;
+    const int markX = collapsed ? (w - markSize)/2 : pad;
+    roundRect(markX, 20, markSize, markSize, ntream::theme::radiusSmall, ntream::theme::accent);
+    roundRect(markX+6, 26, markSize-12, markSize-12, ntream::theme::radiusSmall-2, RGBA8_MAXALPHA(255,255,255),235);
+    text(markX + (collapsed?14:12), 30, "N", collapsed?22:26, ntream::theme::accent, markSize-12);
     if(!collapsed){
-        text(84,30,"Ntream",28,ntream::theme::textPrimary,130);
-        text(84,66,"v"+version+" · Switch",14,ntream::theme::textTertiary,130);
+        text(pad+48, 26, "Ntream", 26, ntream::theme::textPrimary, w-pad-48-8);
+        text(pad+48, 60, "v"+version+" · Switch", 13, ntream::theme::textTertiary, w-pad-48-8);
     }
     const char* labels[]={"游戏源","我的网盘","下载任务"};
     // icon kinds: 0 game source, 2 cloud folder, 3 download tasks (search lives
     // beside the source pills on the content side, not as a sidebar page).
     const int kinds[]={0,2,3};
     for(int i=0;i<3;++i){
-        const int y=136+i*64; const bool active=i==activeIndex;
+        const int y=132+i*56; const bool active=i==activeIndex;
         if(collapsed){
-            if(active){ roundRect(8,y,48,52,12,ntream::theme::accent,48); rect(8,y+12,4,28,ntream::theme::accent); }
-            icon(20,y+14,24,kinds[i],active?ntream::theme::accent:ntream::theme::textSecondary);
+            if(active){ roundRect(6,y, w-12, 48, ntream::theme::radiusPill, ntream::theme::accent, 48); rect(6,y+12,4,24,ntream::theme::accent); }
+            icon((w-30)/2, y+10, 30, kinds[i], active?ntream::theme::accent:ntream::theme::textSecondary);
             continue;
         }
-        if(active){ roundRect(12,y,194,52,12,ntream::theme::accent,48); rect(12,y+12,4,28,ntream::theme::accent); }
-        icon(25,y+12,28,kinds[i],active?ntream::theme::accent:ntream::theme::textSecondary);
-        text(58,y+13,labels[i],22,active?ntream::theme::accent:ntream::theme::textSecondary,146);
+        if(active){ roundRect(pad-4, y, w-2*pad+8, 48, ntream::theme::radiusPill, ntream::theme::accent, 48); rect(pad-4,y+12,4,24,ntream::theme::accent); }
+        icon(pad+8, y+10, 28, kinds[i], active?ntream::theme::accent:ntream::theme::textSecondary);
+        text(pad+44, y+11, labels[i], 20, active?ntream::theme::accent:ntream::theme::textSecondary, w-pad-44-8);
     }
     if(collapsed) return;
-    // Contextual button hints, one per line, compact block above the exit row.
+    // Button hints grouped in a card above the exit row.
     if (hints && hintCount) {
-        const int hintY=std::max(430,652-static_cast<int>(hintCount)*36);
+        const int hintCardH = static_cast<int>(hintCount)*32 + 16;
+        const int hintTop = 720 - 52 - 8 - hintCardH;
+        roundRect(pad, hintTop, w-2*pad, hintCardH, ntream::theme::radiusCard, ntream::theme::card);
         for(std::size_t i=0;i<hintCount;++i)
-            hintRow(14,hintY+static_cast<int>(i)*36,hints[i]);
+            hintRow(pad+8, hintTop+8+static_cast<int>(i)*32, hints[i]);
     }
-    roundRect(12,666,194,40,10,ntream::theme::card,190);
-    icon(28,675,22,23,ntream::theme::textTertiary);
-    text(58,676,"退出",16,ntream::theme::textTertiary,120);
+    // Exit row.
+    roundRect(pad, 720-52, w-2*pad, 44, ntream::theme::radiusCard, ntream::theme::card, 190);
+    icon(pad+10, 720-41, 22, 23, ntream::theme::textTertiary);
+    text(pad+40, 720-40, "退出", 16, ntream::theme::textTertiary, w-pad-40-8);
 }
 void SearchUi::themedIcon(int x, int y, int kind, std::uint32_t color) {
     icon(x, y, ntream::icons::Size, kind, color);
