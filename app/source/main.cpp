@@ -27,7 +27,7 @@
 
 namespace {
 using namespace ntream;
-constexpr const char* Version = "0.1.07";
+constexpr const char* Version = "0.1.08";
 std::string readFile(const std::string& path, std::size_t limit) {
     std::ifstream file(path, std::ios::binary);
     if (!file) throw std::runtime_error("Cannot open configuration/resource file");
@@ -281,7 +281,7 @@ int main() {
     if (!ui.initialize()) {
         ui.close();
         consoleInit(nullptr);
-        std::printf("Ntream v0.1.07: graphics/shared font initialization failed. Press + to exit.\n");
+        std::printf("Ntream v0.1.08: graphics/shared font initialization failed. Press + to exit.\n");
         padConfigureInput(1, HidNpadStyleSet_NpadStandard);
         PadState fallbackPad;
         padInitializeDefault(&fallbackPad);
@@ -855,11 +855,14 @@ int main() {
                 }
             }
             const bool cloudDrag=!touching && cloudTouch.active && cloudTouch.dragged;
+            // A tap is a release that never developed into a swipe.
+            const bool releasedTap = !touching && touchHeld && !cloudTouch.dragged;
+            const int tapX = cloudTouch.startX, tapY = cloudTouch.startY;
             if (!touching && cloudTouch.active) cloudTouch.end();
-            if (!cloudDrag && (buttons || newTouch)) downloads.input(buttons,newTouch,touchX,touchY);
+            if (!cloudDrag && (buttons || releasedTap)) downloads.input(buttons,releasedTap,tapX,tapY);
             touchHeld=touching;
             if (!downloads.open()) dirty=true;
-            else if (buttons || newTouch || downloadChanged || cloudDrag) downloads.draw(ui, Version);
+            else if (buttons || newTouch || releasedTap || downloadChanged || cloudDrag) downloads.draw(ui, Version);
             svcSleepThread(16000000);
             continue;
         }
@@ -1603,12 +1606,6 @@ int main() {
                 ui.text(ntream::theme::contentX+14, browseFilterY()+6, status, 19, mint, ntream::theme::contentW-28);
             }
             // Top-right theme toggle (Phosphor moon / sun, tinted)
-            // Theme toggle: circular capsule, rich color per state.
-            const bool dark = ntream::theme::current()==ntream::theme::Mode::Dark;
-            // Sun: warm yellow; moon: pale periwinkle in dark mode, indigo in light.
-            const auto iconColor = dark ? RGBA8_MAXALPHA(255,205,80) : RGBA8_MAXALPHA(110,130,230);
-            ui.roundRect(1186,13,50,50,25, dark ? RGBA8(255,205,80,36) : RGBA8(110,130,230,36), 255);
-            ui.themedIcon(1199, 27, dark?4:5, iconColor);
             if (!detail) {
                 // Top row: source pills (selected expands, others compact), then
                 // 搜索 / 筛选 / 页码 — all on one line, no overlap.
@@ -2049,6 +2046,13 @@ int main() {
                 ui.text(40,40,detailData.screenshots.empty()?"":
                     std::to_string(screenshotIndex+1)+" / "+std::to_string(detailData.screenshots.size()),22,white,300);
                 ui.text(40,660,"←/→ 切换   A / B 返回",18,muted,600);
+            }
+            // Theme toggle overlay: drawn last so popovers never cover it.
+            {
+                const bool dark = ntream::theme::current()==ntream::theme::Mode::Dark;
+                const auto iconColor = dark ? RGBA8_MAXALPHA(255,205,80) : RGBA8_MAXALPHA(110,130,230);
+                ui.roundRect(1186,13,50,50,25, dark ? RGBA8(255,205,80,36) : RGBA8(110,130,230,36), 255);
+                ui.themedIcon(1199, 27, dark?4:5, iconColor);
             }
             ui.end();
             dirty = false;

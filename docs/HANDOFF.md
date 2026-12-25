@@ -479,6 +479,12 @@ v0.0.73 将所有分享文件名行（非光标行用面板打开时刻 `sharePa
 - 真机交互验收待完成：重启应用，检查分享预览第五行与翻页是否各自响应、网盘拖动及跨页、截图导航、亮暗主题可读性。FTP 回读只验证部署，不代表交互已通过。
 
 
+## v0.1.08 点按/滑动识别与主题图标绘制
+
+- 网盘点按/滑动识别：主循环 open() 块内新增 releasedTap = 手指释放 && !cloudTouch.dragged（滑动阈值 10px），tap 坐标用按下时 startY/startX；downloads.input 的 touched 参数只在 releasedTap 帧为 true——滑动中不再触发 touchTap 误进目录；绘制条件加入 releasedTap。
+- 深浅色切换图标移到帧末覆盖绘制（ui.end() 之前），筛选弹窗等不再覆盖；输入区 y10-78 不变。
+- 版本号同步 0.1.08。
+
 ## v0.1.07 滚动方向触屏化
 
 - main.cpp 网盘拖拽调用取反：cloudScrollDrag(-dyBefore)。手指上滑 dy<0 → scrollY 增加 → 内容上移；下拉在 scrollY=0 边缘触发上一页。
