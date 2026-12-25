@@ -485,6 +485,8 @@ v0.0.73 将所有分享文件名行（非光标行用面板打开时刻 `sharePa
 - 深浅色切换图标移到帧末覆盖绘制（ui.end() 之前），筛选弹窗等不再覆盖；输入区 y10-78 不变。
 - 版本号同步 0.1.08。
 
+构建与部署：提交 `bed9ca4`，[Actions #187](https://github.com/Annihilatexv/Ntream/actions/runs/51795741390) `build` 与 `host-tests` 均 success。产物 `Ntream-v0.1.08`（ID `17853035224`），ZIP SHA-256 `cc48ece780adb5f244119242f245888531455377f61588ca040fe430829c5d67`，NRO 4,044,252 字节，SHA-256 `f04e5955764aca685b7e2c223be0f890bae723c49b5bf18a0a57eb2222aa6c88`，内嵌 `Ntream/0.1.08`。已部署至 `192.168.1.171:5000`（首次因应用占用失败，用户退出后成功；FTP 上传偶发需清理残留 .new 重试），上传回读与最终回读哈希一致；旧版备份 `Ntream-before-v0.1.08.nro`。待真机验收。
+
 ## v0.1.07 滚动方向触屏化
 
 - main.cpp 网盘拖拽调用取反：cloudScrollDrag(-dyBefore)。手指上滑 dy<0 → scrollY 增加 → 内容上移；下拉在 scrollY=0 边缘触发上一页。
