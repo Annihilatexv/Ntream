@@ -270,7 +270,7 @@ int SearchUi::labelWidth(const std::string& value, int size) {
 // Draws one rounded key cap with centered label text.
 // Returns the x position after the rendered hint (caps + label).
 int SearchUi::hintRow(int x, int y, const std::string& hint) {
-    if(!pixels) return;
+    if(!pixels) return x;
     const auto cap=ntream::theme::card, capBorder=ntream::theme::separator,
         capText=ntream::theme::textSecondary, labelColor=ntream::theme::textSecondary;
     int pen=x;
