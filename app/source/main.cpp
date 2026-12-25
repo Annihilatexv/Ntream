@@ -27,7 +27,7 @@
 
 namespace {
 using namespace ntream;
-constexpr const char* Version = "0.1.05";
+constexpr const char* Version = "0.1.06";
 std::string readFile(const std::string& path, std::size_t limit) {
     std::ifstream file(path, std::ios::binary);
     if (!file) throw std::runtime_error("Cannot open configuration/resource file");
@@ -281,7 +281,7 @@ int main() {
     if (!ui.initialize()) {
         ui.close();
         consoleInit(nullptr);
-        std::printf("Ntream v0.1.05: graphics/shared font initialization failed. Press + to exit.\n");
+        std::printf("Ntream v0.1.06: graphics/shared font initialization failed. Press + to exit.\n");
         padConfigureInput(1, HidNpadStyleSet_NpadStandard);
         PadState fallbackPad;
         padInitializeDefault(&fallbackPad);
@@ -847,13 +847,11 @@ int main() {
             }
             if (touching && !touchHeld) cloudTouch.begin(touch.touches[0].x,touch.touches[0].y);
             else if (touching && touchHeld && cloudTouch.active) {
-                cloudTouch.move(touch.touches[0].x,touch.touches[0].y);
-                if (cloudTouch.dragged && cloudTouch.accumY!=0) {
-                    const int step=cloudTouch.accumY/CloudBrowser::RowPitch;
-                    if(step!=0) {
-                        cloudTouch.accumY-=step*CloudBrowser::RowPitch;
-                        if(downloads.cloudTouchDrag(step)) downloads.draw(ui, Version);
-                    }
+                // Web-like: every move scrolls the directory by the finger delta.
+                const int dyBefore=touch.touches[0].y-cloudTouch.lastY;
+                const moved=cloudTouch.move(touch.touches[0].x,touch.touches[0].y);
+                if(moved && dyBefore!=0) {
+                    if(downloads.cloudScrollDrag(dyBefore)) downloads.draw(ui, Version);
                 }
             }
             const bool cloudDrag=!touching && cloudTouch.active && cloudTouch.dragged;

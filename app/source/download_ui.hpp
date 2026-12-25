@@ -810,7 +810,7 @@ public:
     void restoreQuarkSession() { if(ready) cloud.restoreSessionForShare(); }
     bool quarkSessionPending() const { return cloud.sessionCheckPending(); }
     std::string quarkSession() const { return cloud.connectedSession(); }
-    bool cloudTouchDrag(int step) { return cloudPage ? cloud.touchDrag(step) : false; }
+    bool cloudScrollDrag(int dy) { return cloudPage ? cloud.scrollDrag(dy) : false; }
     bool enqueueCloud(const std::vector<ntream::CloudEntry>& files,std::uint64_t epoch,std::string& message,bool autoInstall){
         return enqueueCloudImpl(files,epoch,message,autoInstall);
     }
@@ -979,10 +979,11 @@ public:
             cloudPage=showCloud;returnToCloud=false;taskDetails=false;
             if(cloudPage&&ready)cloud.show();
         };
-        if(touched && x<246){
-            if(y>=140 && y<258){visible=false;return;}
-            if(y>=272 && y<324){selectTab(true);return;}
-            if(y>=338 && y<390){selectTab(false);return;}
+        if(touched && x<ntream::theme::sidebarWidth){
+            // Sidebar nav, 3-tab layout (游戏源/我的网盘/下载任务).
+            if(y>=136 && y<199){visible=false;return;}
+            if(y>=200 && y<263){selectTab(true);return;}
+            if(y>=264 && y<327){selectTab(false);return;}
         }
         if(buttons & (HidNpadButton_L|HidNpadButton_R)){
             selectTab(!cloudPage);return;

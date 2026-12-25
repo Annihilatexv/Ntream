@@ -227,7 +227,7 @@ class CloudBrowser {
         job=std::move(next);qrDrawn=false;
         notice=login?"正在获取登录二维码…":(silentLoading?"已显示缓存列表，后台更新中…":"正在请求远程目录…");
     }
-    void request(){start(false,false);}
+    void request(){ scrollY=0;start(false,false);}
     void startExpand(const std::vector<ntream::CloudEntry>& seeds,bool install=true){
         if(job||seeds.empty()||session.empty())return;
         closeMenu();
@@ -437,6 +437,25 @@ public:
     // Touch gesture support: drag moves the selection / turns pages; only a tap
     // (no drag) triggers open / mark / menu actions.
     static constexpr int RowPitch=66;
+    int scrollY=0; // continuous scroll offset for web-like dragging
+    int maxScrollY() const { return std::max(0, static_cast<int>(entries.size())*RowPitch - 7*RowPitch); }
+    // Web-like drag: scroll the directory continuously; crossing the window
+    // edge auto-turns pages. Returns true if the view changed.
+    bool scrollDrag(int dy) {
+        if(menu!=Menu::None || entries.empty())return false;
+        const int before=scrollY;
+        scrollY=std::clamp(scrollY+dy,0,maxScrollY());
+        if(scrollY==before && dy!=0){
+            // At the edge: auto page turn like a webview would load more.
+            if(dy>0 && hasNext && !job){++page;restoreSelected=0;selected=0;scrollY=0;request();return true;}
+            if(dy<0 && page>1 && !job){--page;restoreSelected=0;selected=6;scrollY=maxScrollY();request();return true;}
+            return false;
+        }
+        // Keep the highlight inside the visible window while scrolling.
+        const auto b=scrollY/RowPitch;
+        selected=std::clamp(selected,b,b+6);
+        return scrollY!=before;
+    }
     bool touchDrag(int step) {
         if(menu!=Menu::None || entries.empty())return false;
         if(!step)return false;
@@ -458,7 +477,7 @@ public:
             }
             buttons|=HidNpadButton_X;
         }else if(y>=184&&y<646&&loaded){
-            auto i=selected/7*7+static_cast<std::size_t>((y-184)/RowPitch);
+            auto i=static_cast<std::size_t>((y-184+scrollY)/RowPitch);
             if(i<entries.size()){
                 selected=i;
                 if(x<345)buttons|=HidNpadButton_X;
@@ -577,9 +596,10 @@ public:
             ui.text(820,365,"二维码最长有效 5 分钟",19,muted,400);
         }else{
             ui.text(ntream::theme::contentX+12,164,"远程目录  ·  第 "+std::to_string(page)+" 页  ·  "+std::to_string(entries.size())+" 项  ·  已选 "+std::to_string(marked.size()),16,muted,910);
-            const auto base=selected/7*7;
-            for(std::size_t i=base;i<std::min(base+7,entries.size());++i){
-                const auto& e=entries[i];const int y=184+static_cast<int>(i-base)*RowPitch;
+            const auto base=scrollY/RowPitch;
+            for(std::size_t i=base;i<std::min(base+8,entries.size());++i){
+                const auto& e=entries[i];const int y=184+static_cast<int>(i)*RowPitch-scrollY;
+                if(y<170||y>640)continue;
                 ui.roundRect(ntream::theme::contentX,y,ntream::theme::contentW,60,ntream::theme::radiusSmall,i==selected?focus:panel);
                 if(e.directory){
                     const auto gold=RGBA8_MAXALPHA(224,184,93);
