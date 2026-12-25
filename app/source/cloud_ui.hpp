@@ -595,7 +595,6 @@ public:
                 session.empty()?"按 X 使用夸克 App 扫码登录":"尚未取得目录",24,muted,910);
         }
         ui.text(280,650,notice,16,muted,950);
-        ui.text(280,684,connected?"B 返回   A 打开/操作   X 多选   Y 刷新   ZL/ZR 翻页   - 退出":"B 返回/取消   X 扫码登录   Y 刷新   - 退出账号",17,muted,950);
         drawMenu(ui);
     }
 };

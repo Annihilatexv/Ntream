@@ -78,6 +78,10 @@ class DownloadCenter {
     std::string expandedGame;
     bool visible = false, ready = false;
     CloudBrowser cloud;
+    // Sidebar button hints, split per page. Counts must match array sizes.
+    const char* cloudHintsConnected[6] = {"B  返回","A  打开/操作","X  多选","Y  刷新","ZL/ZR  翻页","-  退出"};
+    const char* cloudHintsGuest[4] = {"B  返回/取消","X  扫码登录","Y  刷新","-  退出账号"};
+    const char* downloadHints[6] = {"B  返回","A  展开/操作","X  勾选","Y  全选","L/R  切换网盘","ZL  安装记录"};
     bool cloudPage = true, returnToCloud = false, taskDetails = false;
     Task* running = nullptr;
     Thread worker{};
@@ -1066,7 +1070,11 @@ public:
             accent=ntream::theme::accent, panel=ntream::theme::card,
             focus=ntream::theme::focus;
         ui.begin();
-        ui.drawSidebar(cloudPage?2:3, version);
+        ui.drawSidebar(cloudPage?2:3, version,
+            cloudPage ? (cloud.connected ? static_cast<const char* const*>(cloudHintsConnected)
+                                         : static_cast<const char* const*>(cloudHintsGuest))
+                      : static_cast<const char* const*>(downloadHints),
+            cloudPage ? (cloud.connected ? 6 : 4) : 6);
         // Top-right theme icon (iOS SF Symbols style)
         ui.roundRect(1178,26,62,46,ntream::theme::radiusSmall,ntream::theme::card,230);
         ui.themedIcon(1197, 37, ntream::theme::current()==ntream::theme::Mode::Dark?4:5, ntream::theme::gold);
@@ -1219,18 +1227,6 @@ public:
             ui.text(280,650,historyError ? "下载历史保存失败，请检查 SD 卡" : notice,16,muted,950);
         }
         ui.roundRect(274,668,970,44,ntream::theme::radiusSmall,ntream::theme::sidebar,230);
-        ui.roundRect(274,680,170,34,ntream::theme::radiusSmall,ntream::theme::card);
-        ui.text(288,685,expandedGame.empty()?"B 返回":"B 折叠游戏",17,muted,156);
-        ui.text(460,685,"X 勾选   Y 全选",17,markedTasks.empty()?muted:accent,290);
-        ui.text(770,685,"L/R  切换网盘",17,muted,220);
-        if(!rows.empty()) {
-            ui.roundRect(1000,680,244,34,ntream::theme::radiusSmall,focus);
-            const auto selectedIndex=rows[selectedRow(rows)];
-            const bool header=isGroupHeader(selectedIndex);
-            const bool expanded=header && gameExpanded(gameOf(*tasks[selectedIndex]));
-            const char* label=!markedTasks.empty()?"A 勾选操作":header?(expanded?"A 折叠游戏":"A 展开游戏"):"A 操作菜单";
-            ui.text(1016,685,label,17,accent,214);
-        }
         if(taskDetails&&taskSelected<tasks.size()){
             const auto& t=*tasks[taskSelected];
             ui.roundRect(400,130,770,470,ntream::theme::radiusCard,ntream::theme::scrimColor(),ntream::theme::scrimAlpha());

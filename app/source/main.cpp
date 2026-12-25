@@ -27,7 +27,7 @@
 
 namespace {
 using namespace ntream;
-constexpr const char* Version = "0.0.93";
+constexpr const char* Version = "0.0.94";
 std::string readFile(const std::string& path, std::size_t limit) {
     std::ifstream file(path, std::ios::binary);
     if (!file) throw std::runtime_error("Cannot open configuration/resource file");
@@ -281,7 +281,7 @@ int main() {
     if (!ui.initialize()) {
         ui.close();
         consoleInit(nullptr);
-        std::printf("Ntream v0.0.93: graphics/shared font initialization failed. Press + to exit.\n");
+        std::printf("Ntream v0.0.94: graphics/shared font initialization failed. Press + to exit.\n");
         padConfigureInput(1, HidNpadStyleSet_NpadStandard);
         PadState fallbackPad;
         padInitializeDefault(&fallbackPad);
@@ -757,7 +757,7 @@ int main() {
     constexpr int kBrowseRows=4;
     constexpr int kBrowsePageSize=kBrowseColumns*kBrowseRows;
     constexpr int kBrowseGap=10;
-    constexpr int kBrowseBottom=648;
+    constexpr int kBrowseBottom=712;
     auto browseCellW=[&] { return (ntream::theme::contentW-(kBrowseColumns-1)*kBrowseGap)/kBrowseColumns; };
     auto browsePitchX=[&] { return browseCellW()+kBrowseGap; };
     auto browseGridTop=[&] { return mode==BrowseMode::Search ? 150 : browseFilterY()+38+10; };
@@ -1517,7 +1517,18 @@ int main() {
                 }
             }
             const int activeSidebar = mode == BrowseMode::Search ? 1 : 0;
-            ui.drawSidebar(activeSidebar, Version);
+            if (detail && !games.empty()) refreshShareLinks();
+            // Button hints live in the sidebar, per mode and detail state.
+            const char* browseHints[] = {"L/R  翻页","ZL/ZR  切换来源","X  筛选","Y  刷新","A  打开详情","B  返回"};
+            const char* searchHints[] = {"L/R  切换来源","ZL/ZR  换页","X  返回最新","Y  刷新","A  打开详情"};
+            const char* detailHintsShare[] = {"X  转存夸克分享","←/→  切换截图","↑/↓  滚动","L/R  切换来源","Y  重试","B  返回"};
+            const char* detailHintsPlain[] = {"←/→  切换截图","↑/↓  滚动","L/R  切换来源","Y  重试","B  返回"};
+            const bool detailPlain=detail && shareLinks.empty() &&
+                !(selected<games.size() && detailSource<games[selected].listings.size() && !siteAccountPage(games[selected].listings[detailSource]).empty());
+            const char* const* hints = detail ? (detailPlain ? detailHintsPlain : detailHintsShare)
+                : mode == BrowseMode::Search ? searchHints : browseHints;
+            ui.drawSidebar(activeSidebar, Version, hints,
+                detail ? (detailPlain ? 5 : 6) : (mode == BrowseMode::Search ? 5 : 6));
             // Top area: sources at the very top, theme toggle at right, then filters + page.
             const std::string detailSubtitle=detail && selected<games.size() &&
                 detailSource<games[selected].listings.size() ?
@@ -1565,11 +1576,11 @@ int main() {
                 if (filters.empty()) ui.text(280,browseFilterY()+10,nativeBrowse()?"Switch 游戏历史目录 / 按更新时间":"自定义来源 / 原始订阅",19,muted,720);
                 // Page indicator sits right of the filter buttons.
                 ui.roundRect(1024, browseFilterY(), 212, 38, ntream::theme::radiusSmall, ntream::theme::card, 220);
-                ui.text(1044, browseFilterY()+6, "第 " + std::to_string(page) + " 页", 19, mint, 180);
+            ui.text(1044, browseFilterY()+6, "第 " + std::to_string(page) + " 页" +
+                (games.empty() ? std::string{} : " · " + std::to_string(games.size()) + " 项"), 19, mint, 180);
             }
             if (detail && !games.empty()) {
                 const auto& game=games[selected];const auto& listing=game.listings[detailSource];
-                refreshShareLinks();
                 linkRowHits.clear();
                 const int top=110,bottom=650,x=280,w=960;
                 const auto panel=ntream::theme::panelAlpha;
@@ -1706,23 +1717,7 @@ int main() {
                         loaded.front().error : page>1 ? "本页暂无结果，按 L 返回上一页" : "请检查来源状态或修改筛选", 21, muted, 900);
                 }
             }
-                if (!detail && !games.empty()) {
-                    const auto localPage=selected/kBrowsePageSize+1;
-                    const auto localPages=(games.size()+kBrowsePageSize-1)/kBrowsePageSize;
-                    std::string line="本页共 "+std::to_string(games.size())+" 项  ·  5×4 看板";
-                    if(localPages>1) line+="  ·  本地 "+std::to_string(localPage)+"/"+std::to_string(localPages)+(mode==BrowseMode::Search?"（ZL/ZR 换页）":"");
-                    else line+=mode==BrowseMode::Search?std::string{}:"  ·  L/R 翻页";
-                    ui.text(280, 650, line, 15, muted, 950);
-                } else ui.text(280, 650, preferenceSaveFailed ? "来源选择保存失败，请检查 SD 卡；本次选择仍有效" : message, 15, muted, 950);
-            if(detail) ui.blendRect(ntream::theme::sidebarWidth,668,1280-ntream::theme::sidebarWidth,44,ntream::theme::panelAlpha,215);
-            else ui.roundRect(274,668,970,44,ntream::theme::radiusSmall,ntream::theme::sidebar,230);
-            ui.rect(274,668,4,44,accent);
-            ui.text(290,680,
-                detail ? (shareLinks.empty() ?
-                    "←/→ 截图   ↑/↓ 滚动   L/R 来源   A 登录   Y 重试   B 返回" :
-                    "X 转存夸克分享   ←/→ 截图   ↑/↓ 滚动   L/R 来源   Y 重试   B 返回") :
-                mode == BrowseMode::Search ? "L/R 切源   X 返回最新   Y 刷新   A 打开详情" :
-                "L/R 翻页   ZL/ZR 切源   X 筛选   Y 刷新   A 打开详情", 16, muted, 940);
+            if (!detail) ui.text(280, 650, preferenceSaveFailed ? "来源选择保存失败，请检查 SD 卡；本次选择仍有效" : message, 15, muted, 950);
             if (filterOpen) {
                 const auto filters=currentFilters();
                 if (filterGroup<filters.size()) {

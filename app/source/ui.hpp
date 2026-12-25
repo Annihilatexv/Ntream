@@ -43,7 +43,8 @@ public:
     // SF Symbols inspired vector icons drawn from primitives (no emoji/font glyphs).
     // kind: 0 games, 1 search, 2 folder, 3 downloads, 4 moon, 5 sun, 6 settings.
     void themedIcon(int x, int y, int kind, std::uint32_t color);
-    void drawSidebar(int activeIndex, const std::string& version);
+    void drawSidebar(int activeIndex, const std::string& version,
+                     const char* const* hints = nullptr, std::size_t hintCount = 0);
     // Unified icon API: draws a Phosphor glyph scaled to size x size, vertically
     // centered when the box height is provided. kind 0..22 maps to icons.hpp.
     void icon(int x, int y, int size, int kind, std::uint32_t color);

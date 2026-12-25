@@ -263,7 +263,8 @@ void SearchUi::icon(int x, int y, int size, int kind, std::uint32_t color) {
     }
 }
 
-void SearchUi::drawSidebar(int activeIndex, const std::string& version) {
+void SearchUi::drawSidebar(int activeIndex, const std::string& version,
+                           const char* const* hints, std::size_t hintCount) {
     rect(0,0,246,720,ntream::theme::sidebar);
     rect(245,0,1,720,ntream::theme::separator);
     roundRect(22,24,58,58,13,ntream::theme::accent);
@@ -279,6 +280,12 @@ void SearchUi::drawSidebar(int activeIndex, const std::string& version) {
         text(64,y+13,labels[i],23,active?ntream::theme::accent:ntream::theme::textSecondary,160);
     }
     text(28,410,"右摇杆  网盘/任务",16,ntream::theme::mint,210);
+    // Contextual button hints replace the per-page bottom bar.
+    if (hints) {
+        const int hintY=446;
+        for(std::size_t i=0;i<hintCount && i<6;++i)
+            text(28,hintY+static_cast<int>(i)*26,hints[i],15,ntream::theme::textSecondary,206);
+    }
     roundRect(14,596,218,40,10,ntream::theme::card,190);
     text(28,605,"+  退出",18,ntream::theme::textTertiary,190);
 }
