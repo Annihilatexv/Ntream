@@ -27,7 +27,7 @@
 
 namespace {
 using namespace ntream;
-constexpr const char* Version = "0.2.2";
+constexpr const char* Version = "0.2.3";
 std::string readFile(const std::string& path, std::size_t limit) {
     std::ifstream file(path, std::ios::binary);
     if (!file) throw std::runtime_error("Cannot open configuration/resource file");
@@ -281,7 +281,7 @@ int main() {
     if (!ui.initialize()) {
         ui.close();
         consoleInit(nullptr);
-        std::printf("Ntream v0.2.2: graphics/shared font initialization failed. Press + to exit.\n");
+        std::printf("Ntream v0.2.3: graphics/shared font initialization failed. Press + to exit.\n");
         padConfigureInput(1, HidNpadStyleSet_NpadStandard);
         PadState fallbackPad;
         padInitializeDefault(&fallbackPad);
@@ -1037,10 +1037,11 @@ int main() {
                     mode = BrowseMode::Latest; page = 1; sourceFocus = false; requestReload();
                 }
             } else if (!detail && x >= ntream::theme::contentX && x < ntream::theme::contentRight && y >= 16 && y < 56) {
-                // Top row touch: cumulative source pill widths, then tools.
+                // Top row touch: source pills (cumulative widths), then
+                // 搜索 / 筛选 / 页码 right-anchored.
                 const int activeW=196, compactW=92, pillGap=8;
                 const int searchW=96, toolGap=10, filterW=96, pageW=150;
-                const int pageX=1206-pageW, filterX2=pageX-toolGap-filterW;
+                const int pageX=1206-pageW, searchX2=pageX-toolGap-searchW, filterX2=searchX2-toolGap-filterW;
                 const auto current = mode == BrowseMode::Search ? sources.size() : sourceIndex();
                 int px = ntream::theme::contentX;
                 std::size_t hit = sources.size();
@@ -1053,18 +1054,16 @@ int main() {
                     if (mode == BrowseMode::Search) { mode = BrowseMode::Latest; }
                     sourceFocus = true;
                     switchSource(hit);
-                } else {
-                    px += 2; // search pill
-                    if (x >= px && x < px+searchW) {
-                        buttons |= HidNpadButton_Minus;
-                    } else if (x >= filterX2 && x < filterX2+filterW) {
-                        pageJumpOpen=false;
-                        openFilter(0);
-                    } else if (x >= pageX && x < pageX+pageW) {
-                        pageJumpMax = std::max<std::size_t>(pageJumpMax, page+5);
-                        pageJumpTop = page > 3 ? page-3 : 1;
-                        pageJumpOpen = !pageJumpOpen; dirty = true;
-                    }
+                } else if (x >= searchX2 && x < searchX2+searchW) {
+                    // Search pill.
+                    buttons |= HidNpadButton_Minus;
+                } else if (x >= filterX2 && x < filterX2+filterW) {
+                    pageJumpOpen=false;
+                    openFilter(0);
+                } else if (x >= pageX && x < pageX+pageW) {
+                    pageJumpMax = std::max<std::size_t>(pageJumpMax, page+5);
+                    pageJumpTop = page > 3 ? page-3 : 1;
+                    pageJumpOpen = !pageJumpOpen; dirty = true;
                 }
             } else if (!detail && pageJumpOpen && x >= 1010 && x < 1232 && y >= browseFilterY()-8 && y < browseFilterY()+8+8*44+26) {
                 const int ry0 = browseFilterY()-8;
@@ -1611,31 +1610,29 @@ int main() {
             // Top-right theme toggle (Phosphor moon / sun, tinted)
             if (!detail) {
                 // Top row: source pills (selected expands, others compact), then
-                // 搜索 / 筛选 / 页码 — all on one line, no overlap.
+                // 筛选 / 搜索 / 页码 right-anchored, all on one line.
                 const int activeW=196, compactW=92, pillGap=8;
                 const int searchW=96, toolGap=10, filterW=96, pageW=150;
-                const int pageX=1206-pageW;                 // 页码 right edge at 1206, clear of theme capsule
-                const int filterX2=pageX-toolGap-filterW;   // 筛选 left of 页码
+                const int pageX=1206-pageW;                  // 页码 right edge, clear of theme capsule
+                const int searchX2=pageX-toolGap-searchW;    // 搜索 left of 页码
+                const int filterX2=searchX2-toolGap-filterW; // 筛选 left of 搜索
                 const auto current = mode == BrowseMode::Search ? sources.size() : sourceIndex();
                 int px = ntream::theme::contentX;
-                int selX = -1;
                 for (std::size_t i = 0; i < sources.size(); ++i) {
                     const int w = i==current ? activeW : compactW;
                     const bool activeSource = i == current;
-                    if (activeSource) selX = px;
                     if (activeSource && sourceFocus) ui.roundRect(px, 16, w, 40, ntream::theme::radiusPill, accent);
                     ui.roundRect(px, 16, w, 40, ntream::theme::radiusPill, activeSource ?
                         RGBA8_MAXALPHA(10,132,255) : ntream::theme::card, activeSource?210:220);
                     ui.text(px + 12, 24, sources[i].name, 18, activeSource ? white : muted, w-24);
                     px += w + pillGap;
                 }
-                // Search pill right of the source pills.
-                const int searchX = px + 2;
+                // Search pill (right cluster, always visible in both modes).
                 const bool searchActive = mode == BrowseMode::Search;
-                ui.roundRect(searchX, 16, searchW, 40, ntream::theme::radiusPill, searchActive ?
+                ui.roundRect(searchX2, 16, searchW, 40, ntream::theme::radiusPill, searchActive ?
                     RGBA8_MAXALPHA(10,132,255) : ntream::theme::card, searchActive?210:220);
-                ui.themedIcon(searchX+10, 26, 1, searchActive ? white : muted);
-                ui.text(searchX+36, 24, "搜索", 18, searchActive ? white : muted, 52);
+                ui.themedIcon(searchX2+10, 26, 1, searchActive ? white : muted);
+                ui.text(searchX2+36, 24, "搜索", 18, searchActive ? white : muted, 52);
                 if (mode != BrowseMode::Search) {
                     // Single 筛选 pill opens the grouped filter popover.
                     const bool filterActive = filterOpen;
