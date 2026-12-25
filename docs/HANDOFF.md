@@ -479,18 +479,6 @@ v0.0.73 将所有分享文件名行（非光标行用面板打开时刻 `sharePa
 - 真机交互验收待完成：重启应用，检查分享预览第五行与翻页是否各自响应、网盘拖动及跨页、截图导航、亮暗主题可读性。FTP 回读只验证部署，不代表交互已通过。
 
 
-## v0.3.0 游戏详情页全面重设计
-
-依据 docs/superpowers/plans/2026-12-26-detail-comprehensive.md 修订版执行：
-
-- main.cpp 新增 DetailGeom 结构体 + computeDetailGeom() lambda（局部，绘制与触控共用），一次性算 hero/cover/btnPrimary/btnSecondary/gallery/thumbs/resRows/introCard 及各标题 y，按 detailScroll 偏移为屏幕坐标，并同步 detailMaxScroll/detailScroll。
-- Hero：封面 168×196 竖版（coverContained），信息列来源徽章+版本+更新+摘要首行，底部两颗胶囊（转存并下载/账号登录或刷新资源）。
-- 画廊：3 缩略图分页窗口 base=(screenshotIndex/show)*show，高亮 cur=shot==screenshotIndex，点缩略图=screenshotViewer；箭头垂直居中。
-- 资源：行高 50，图标 cloud(25)/link(24)，右侧胶囊 转存/外链；非可转存点击提示「外部链接请用电脑浏览器打开」；转存点击按 URL 映射到 shareLinks 再 openShareMenu。
-- 触控/A键：A=有截图则预览否则主操作；openAccountLogin 提取为 lambda；侧栏点击 tab 0/1/2 分别回列表/开网盘/开下载。
-- 移除 linkRowHits/galleryTop/accountButtonTop 散落变量。新增图标 link/cloud/key/qrCode（kind 24..27）。
-- 版本号同步 0.3.0。
-
 ## v0.2.4 游戏详情页布局重构
 
 依据 docs/superpowers/plans/2026-12-26-detail-layout.md 执行（inline）：

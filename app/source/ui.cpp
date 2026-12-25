@@ -314,10 +314,6 @@ void SearchUi::icon(int x, int y, int size, int kind, std::uint32_t color) {
         case 21: data=ntream::icons::arrowleft; break;
         case 22: data=ntream::icons::arrowright; break;
         case 23: data=ntream::icons::power; break;
-        case 24: data=ntream::icons::link; break;
-        case 25: data=ntream::icons::cloud; break;
-        case 26: data=ntream::icons::key; break;
-        case 27: data=ntream::icons::qrCode; break;
         default: data=ntream::icons::folder; break;
     }
     const int S=ntream::icons::Size;
