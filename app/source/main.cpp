@@ -27,7 +27,7 @@
 
 namespace {
 using namespace ntream;
-constexpr const char* Version = "0.1.13";
+constexpr const char* Version = "0.1.14";
 std::string readFile(const std::string& path, std::size_t limit) {
     std::ifstream file(path, std::ios::binary);
     if (!file) throw std::runtime_error("Cannot open configuration/resource file");
@@ -281,7 +281,7 @@ int main() {
     if (!ui.initialize()) {
         ui.close();
         consoleInit(nullptr);
-        std::printf("Ntream v0.1.13: graphics/shared font initialization failed. Press + to exit.\n");
+        std::printf("Ntream v0.1.14: graphics/shared font initialization failed. Press + to exit.\n");
         padConfigureInput(1, HidNpadStyleSet_NpadStandard);
         PadState fallbackPad;
         padInitializeDefault(&fallbackPad);
@@ -761,9 +761,9 @@ int main() {
     constexpr int kBrowseColumns=5;
     constexpr int kBrowseRows=4;
     constexpr int kBrowsePageSize=kBrowseColumns*kBrowseRows;
-    constexpr int kBrowseGap=10;
+    constexpr int kBrowseGap=6;
     constexpr int kBrowseBottom=712;
-    constexpr int kBrowseSidePad=4;
+    constexpr int kBrowseSidePad=2;
     auto browseGridX=[&] { return ntream::theme::contentX+kBrowseSidePad; };
     auto browseCellW=[&] { return (ntream::theme::contentW-2*kBrowseSidePad-(kBrowseColumns-1)*kBrowseGap)/kBrowseColumns; };
     auto browsePitchX=[&] { return browseCellW()+kBrowseGap; };
@@ -1769,7 +1769,7 @@ int main() {
                 }
             } else {
             const int cellW=browseCellW(), cellH=browseCellH();
-            const int coverW=cellW-4, coverH=std::max(44,cellH-26);
+            const int coverW=cellW-2, coverH=std::max(44,cellH-26);
             for (auto i = firstCard; i < std::min(firstCard + kBrowsePageSize, games.size()); ++i) {
                     const int slot=static_cast<int>(i-firstCard);
                     const int x = browseGridX() + (slot%kBrowseColumns)*browsePitchX();

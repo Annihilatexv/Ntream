@@ -479,6 +479,12 @@ v0.0.73 将所有分享文件名行（非光标行用面板打开时刻 `sharePa
 - 真机交互验收待完成：重启应用，检查分享预览第五行与翻页是否各自响应、网盘拖动及跨页、截图导航、亮暗主题可读性。FTP 回读只验证部署，不代表交互已通过。
 
 
+## v0.1.14 封面横向加宽
+
+- applySidebarLayout contentX = sidebarWidth+14 → +12（contentX=212、contentW=1032）。
+- kBrowseGap 10→6、kBrowseSidePad 4→2：cellW=(1032-4-24)/5=200（+7px）、coverW=cellW-2；网格右缘 1238。
+- 版本号同步 0.1.14。
+
 ## v0.1.13 封面纵向拉伸铺满
 
 - 用户澄清需求：不是要 4 列，也不是拒绝变形，而是希望封面盒纵向拉伸更长、页面两边边距更窄。回退 kBrowseColumns=4→5、gap 12→10、sidePad 保持 4；coverRounded 恢复拉伸填满；coverW=cellW-4、coverH=cellH-26（封面几乎占满整卡，标题紧贴下缘）。
