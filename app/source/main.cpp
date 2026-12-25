@@ -1034,7 +1034,7 @@ int main() {
                 // Top row: source pills (dynamic pitch), then 搜索/筛选/页码 pills.
                 const int searchW=104, toolGap=10, filterW=104, pageW=176;
                 const int pageX=1244-pageW, filterX2=pageX-toolGap-filterW;
-                const int pitch=std::min(246, (filterX2-toolGap-ntream::theme::contentX)/std::max<std::size_t>(1,sources.size()));
+                const int pitch=std::min(246, static_cast<int>((filterX2-toolGap-ntream::theme::contentX)/std::max<std::size_t>(1,sources.size())));
                 const int rel = x - ntream::theme::contentX;
                 const auto slot = static_cast<std::size_t>(rel / pitch);
                 const int off = rel % pitch;
@@ -1606,7 +1606,7 @@ int main() {
                 const int pageX=1244-pageW;                 // 页码 anchored right
                 const int filterX2=pageX-toolGap-filterW;   // 筛选 left of 页码
                 const int pillsRight=filterX2-toolGap;      // pills must end before 筛选
-                const int pitch=std::min(246, (pillsRight-ntream::theme::contentX)/std::max<std::size_t>(1,sources.size()));
+                const int pitch=std::min(246, static_cast<int>((pillsRight-ntream::theme::contentX)/std::max<std::size_t>(1,sources.size())));
                 const int pillW=pitch-12;
                 const auto current = mode == BrowseMode::Search ? sources.size() : sourceIndex();
                 for (std::size_t i = 0; i < sources.size(); ++i) {
