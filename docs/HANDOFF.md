@@ -489,6 +489,8 @@ v0.0.73 将所有分享文件名行（非光标行用面板打开时刻 `sharePa
 
 风险与未确认项：筛选弹窗（filterY=246）从顶部胶囊打开距离较远，观感需真机确认；源胶囊在 4 个源时压缩到 pitch≈174，文字宽度 150 需确认不截断。
 
+构建与部署：提交 `67993bc`（首推 173f007 因 std::min(int, size_t) 类型不匹配构建失败，已显式 cast），[Actions #179](https://github.com/Annihilatexv/Ntream/actions/runs/51769670864) `build` 与 `host-tests` 均 success。产物 `Ntream-v0.1.00`（ID `17842326374`），ZIP SHA-256 `43e185208ab41038202a668400091d460e63dbb2c4d7026d3254e61a30609622`，NRO 4,044,252 字节，SHA-256 `9602f310c04cbf61c505f87d702bbc8f74cf128692e6fccc3ac91d63f2f37588`，内嵌 `Ntream/0.1.00`。部署时设备锁屏导致一次超时（用户解锁后重试成功，遇 DELE 清理残留 .new）；已部署至 `192.168.1.171:5000`，上传回读与最终回读哈希一致；旧版备份 `Ntream-before-v0.1.00.nro`。待真机验收。
+
 ## v0.0.99 页码跳页与触控修复
 
 - 搜索按钮触控修复：旧判定 off∈[234,360) 指向槽 0/1 间隙，永远命中不了位于 slot=sources.size() 的搜索胶囊；改为 slot==sources.size() && off<120 命中。
