@@ -488,6 +488,8 @@ v0.0.73 将所有分享文件名行（非光标行用面板打开时刻 `sharePa
 - 滚动：totalH = heroH+16+(36+184+20)+36+introH+16 与绘制游标一致；触控 detailTouchY 范围 116..712，画廊命中 galleryTop..galleryTop+184（galleryTop 为屏幕坐标已含 -detailScroll）。
 - 版本号同步 0.2.4。ledger：.superpowers/sdd/2026-12-26-detail-layout/progress.md。
 
+构建与部署：提交 `58ee373`，[Actions #200](https://github.com/Annihilatexv/Ntream/actions/runs/51851733582) `build` 与 `host-tests` 均 success。产物 `Ntream-v0.2.4`（ID `17874915005`），ZIP SHA-256 `448ac7c5b920f5d724b900adca3cdf3f3eb394773b24a6f35a7d77abb990a591`，NRO 4,044,252 字节，SHA-256 `09a1de21d078c656afed03382c3c04a54071b913cd780b3104acd472da877de4`，内嵌 `Ntream/0.2.4`。已部署至 `192.168.1.171:5000`，上传回读与最终回读哈希一致；旧版备份 `Ntream-before-v0.2.4.nro`。待真机验收。
+
 ## v0.2.3 顶栏按钮排序调整
 
 - 顶栏右区排序改为 筛选 → 搜索 → 页码（右到左依次锚定），搜索胶囊从「源胶囊之后」移入右区（searchX2=pageX-toolGap-searchW），绘制与触控同步；搜索在浏览/搜索两种模式都显示。
