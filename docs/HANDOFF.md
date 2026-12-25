@@ -487,6 +487,8 @@ v0.0.73 将所有分享文件名行（非光标行用面板打开时刻 `sharePa
 - 主题切换覆盖层绘制前 ui.resetClip()，修复 icon 被活动裁剪区（详情页 clipVertical 等）裁掉不可见的问题。
 - 版本号同步 0.1.09。
 
+构建与部署：提交 `5586df4`，[Actions #188](https://github.com/Annihilatexv/Ntream/actions/runs/51801527176) `build` 与 `host-tests` 均 success。产物 `Ntream-v0.1.09`（ID `17854726483`），ZIP SHA-256 `265e006c538d3de4d9a52f8f5ac439ab9250be45826339190f9a227e665dc859`，NRO 4,040,156 字节，SHA-256 `c72c4efe1514be950bd02862b01877630cf845cc2e0d7bf147c7375b88a28874`，内嵌 `Ntream/0.1.09`。已部署至 `192.168.1.171:5000`，上传回读与最终回读哈希一致；旧版备份 `Ntream-before-v0.1.09.nro`。待真机验收。
+
 ## v0.1.08 点按/滑动识别与主题图标绘制
 
 - 网盘点按/滑动识别：主循环 open() 块内新增 releasedTap = 手指释放 && !cloudTouch.dragged（滑动阈值 10px），tap 坐标用按下时 startY/startX；downloads.input 的 touched 参数只在 releasedTap 帧为 true——滑动中不再触发 touchTap 误进目录；绘制条件加入 releasedTap。
