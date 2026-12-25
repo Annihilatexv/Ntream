@@ -453,7 +453,7 @@ public:
         }
         // Keep the highlight inside the visible window while scrolling.
         const auto b=scrollY/RowPitch;
-        selected=std::clamp(selected,b,b+6);
+        selected=std::clamp(selected,b,b+6u);
         return scrollY!=before;
     }
     bool touchDrag(int step) {
@@ -597,7 +597,7 @@ public:
         }else{
             ui.text(ntream::theme::contentX+12,164,"远程目录  ·  第 "+std::to_string(page)+" 页  ·  "+std::to_string(entries.size())+" 项  ·  已选 "+std::to_string(marked.size()),16,muted,910);
             const auto base=scrollY/RowPitch;
-            for(std::size_t i=base;i<std::min(base+8,entries.size());++i){
+            for(std::size_t i=base;i<std::min<std::size_t>(base+8,entries.size());++i){
                 const auto& e=entries[i];const int y=184+static_cast<int>(i)*RowPitch-scrollY;
                 if(y<170||y>640)continue;
                 ui.roundRect(ntream::theme::contentX,y,ntream::theme::contentW,60,ntream::theme::radiusSmall,i==selected?focus:panel);

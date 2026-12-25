@@ -849,7 +849,7 @@ int main() {
             else if (touching && touchHeld && cloudTouch.active) {
                 // Web-like: every move scrolls the directory by the finger delta.
                 const int dyBefore=touch.touches[0].y-cloudTouch.lastY;
-                const moved=cloudTouch.move(touch.touches[0].x,touch.touches[0].y);
+                const bool moved=cloudTouch.move(touch.touches[0].x,touch.touches[0].y);
                 if(moved && dyBefore!=0) {
                     if(downloads.cloudScrollDrag(dyBefore)) downloads.draw(ui, Version);
                 }
