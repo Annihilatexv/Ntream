@@ -479,6 +479,17 @@ v0.0.73 将所有分享文件名行（非光标行用面板打开时刻 `sharePa
 - 真机交互验收待完成：重启应用，检查分享预览第五行与翻页是否各自响应、网盘拖动及跨页、截图导航、亮暗主题可读性。FTP 回读只验证部署，不代表交互已通过。
 
 
+## v0.2.0 iOS 风格全面重设计
+
+依据 docs/superpowers/plans/2026-12-26-ios-redesign.md 执行。核心：统一设计令牌 + 逐面重设计 + 修复侧栏几何单一数据源 bug。
+
+- theme.hpp：radiusCard 14→16、radiusSmall 8→10、radiusPill 18→999（roundRect 已 clamp）、新增 radiusMedium=12/gutter=12；sidebarExpandedWidth=176 作为单一数据源，applySidebarLayout 与启动初始值共用（修复折叠后宽度跳 218 的 bug）。
+- ui.cpp：drawSidebar 重写为 w-relative（头部 mark+wordmark、导航 3 行 56px、提示卡分组、退出行）；新增 coverCroppedTop（仅顶圆角居中裁切）与 coverContained（letterbox）；公开 textWidth。
+- main.cpp：看板 kBrowseGap=12/kBrowseSidePad=6，卡片=coverCroppedTop+标题17+副标题13；详情 hero 用 coverContained，subtitle 用 textWidth 实测宽度紧跟标题。
+- cloud_ui.hpp：列表行图标/文件名改为 contentX 相对（修复 292/320 绝对坐标错位），文件夹用金色 folder 图标，选中加 4px accent 条，头部标题 26px/状态 15px，底部信息栏 radiusCard。
+- download_ui.hpp：分组头/子任务行左坐标改 contentX 相对（修复 275/286/310 等错位），操作菜单圆角 radiusCard。
+- 版本号同步 0.2.0。计划 ledger：.superpowers/sdd/2026-12-26-ios-redesign/progress.md。
+
 ## v0.1.16 详情画廊不变形裁切
 
 - 新增 SearchUi::coverCropped（居中裁切、带圆角、clip 裁剪），详情页 drawImage 用于封面大图（300×160）与截图缩略图（272×156）替换原 coverRounded；看板卡片 coverRounded 保持拉伸填满（用户此前接受）。
