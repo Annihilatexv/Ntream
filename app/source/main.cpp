@@ -29,7 +29,7 @@
 
 namespace {
 using namespace ntream;
-constexpr const char* Version = "0.2.17";
+constexpr const char* Version = "0.2.18";
 std::string readFile(const std::string& path, std::size_t limit) {
     std::ifstream file(path, std::ios::binary);
     if (!file) throw std::runtime_error("Cannot open configuration/resource file");
@@ -326,7 +326,7 @@ int main() {
     if (!ui.initialize()) {
         ui.close();
         consoleInit(nullptr);
-        std::printf("Ntream v0.2.17: graphics/shared font initialization failed. Press + to exit.\n");
+        std::printf("Ntream v0.2.18: graphics/shared font initialization failed. Press + to exit.\n");
         padConfigureInput(1, HidNpadStyleSet_NpadStandard);
         PadState fallbackPad;
         padInitializeDefault(&fallbackPad);
@@ -498,6 +498,19 @@ int main() {
         message = favoriteSaveFailed ? "收藏保存失败" :
             ntream::favorites::has(favoriteGames,games[selected]) ? "已收藏" : "已取消收藏";
         dirty=true;
+    };
+    auto openSearchKeyboard = [&] {
+        SwkbdConfig keyboard;
+        if (R_SUCCEEDED(swkbdCreate(&keyboard, 0))) {
+            swkbdConfigMakePresetDefault(&keyboard);
+            swkbdConfigSetGuideText(&keyboard, "Search game title or alias");
+            swkbdConfigSetInitialText(&keyboard, query.c_str());
+            swkbdConfigSetStringLenMax(&keyboard, 40);
+            char text[129] = {};
+            const auto result = swkbdShow(&keyboard, text, sizeof(text));
+            swkbdClose(&keyboard);
+            if (R_SUCCEEDED(result) && text[0]) { favoritesOnly = false; query = text; mode = BrowseMode::Search; page = 1; sourceFocus = false; requestReload(); dirty = true; }
+        } else { message = "Keyboard unavailable in this mode"; dirty = true; }
     };
     auto switchSource = [&](std::size_t index) {
         if (mode == BrowseMode::Search || index >= sources.size()) return;
@@ -912,16 +925,12 @@ int main() {
         const int touchX=newTouch?touch.touches[0].x:0, touchY=newTouch?touch.touches[0].y:0;
         const bool downloadChanged=downloads.tick();
         if(downloadChanged && (shareMenuOpen || shareActionOpen || shareDirOpen)) dirty=true;
-        // Sidebar collapse: L-stick button or tap on sidebar header.
-        if((buttons & HidNpadButton_StickL) && !downloads.open() && !filterOpen) {
-            if(detail && !games.empty()) {
-                if(!loginOpen && !shareMenuOpen && !shareActionOpen && !shareDirOpen && !screenshotViewer &&
-                   !(buttons & (HidNpadButton_L|HidNpadButton_R))) toggleFavorite();
-                buttons &= ~HidNpadButton_StickL;
-            } else {
-                ntream::theme::applySidebarLayout(!ntream::theme::sidebarCollapsed);
-                dirty=true;
-            }
+        // '-' key folds/unfolds the sidebar (also tappable via the sidebar header).
+        if((buttons & HidNpadButton_Minus) && !screenshotViewer) {
+            ntream::theme::applySidebarLayout(!ntream::theme::sidebarCollapsed);
+            buttons &= ~HidNpadButton_Minus;
+            dirty = true;
+            if(downloads.open()) { downloads.draw(ui, Version); touchHeld=touching; svcSleepThread(16000000); continue; }
         }
         if(!screenshotViewer && !pageJumpOpen && newTouch && touchX<ntream::theme::sidebarWidth && touchY>=24 && touchY<78 && !downloads.open()) {
             ntream::theme::applySidebarLayout(!ntream::theme::sidebarCollapsed);
@@ -1028,7 +1037,19 @@ int main() {
             buttons=0;
         }
         if (themeIconTap) { toggleTheme(); dirty=true; }
-        if (!themeIconTap && (shareMenuOpen || shareActionOpen || shareDirOpen)) {
+        const bool sidebarNavTap = newTouch && touchX < ntream::theme::sidebarWidth &&
+            touchY >= 132 && touchY < 300 && !screenshotViewer && !loginOpen;
+        if (sidebarNavTap && !(shareMenuOpen || shareActionOpen || shareDirOpen)) {
+            const int tab = (touchY - 132) / 56;
+            if (tab == 1) { if (detail) resetDetail(); detail = false; downloads.show(false); dirty = true; }
+            else if (tab == 2) { if (detail) resetDetail(); detail = false; downloads.show(true); dirty = true; }
+            else if (tab == 0 && (mode != BrowseMode::Latest || detail || favoritesOnly)) {
+                if (detail) resetDetail();
+                mode = BrowseMode::Latest; favoritesOnly = false; detail = false; page = 1; sourceFocus = false; requestReload();
+            }
+            touchHeld = touching;
+        }
+        else if (!themeIconTap && (shareMenuOpen || shareActionOpen || shareDirOpen)) {
             // Continuous drag tracking: only a tap (no drag) triggers actions.
             if (touching && !touchHeld) {
                 const int x=touch.touches[0].x, y=touch.touches[0].y;
@@ -1130,7 +1151,7 @@ int main() {
                 if(detailTouchX>=1078 && detailTouchX<1200 && detailTouchY>=16 && detailTouchY<56) {
                     toggleFavorite(); detailGesture=false;
                 }
-                else if(detailTouchY>=674 || detailTouchX<ntream::theme::sidebarWidth) {buttons|=HidNpadButton_B;detailGesture=false;}
+                else if(detailTouchY>=674) {buttons|=HidNpadButton_B;detailGesture=false;}
             } else if(touching && detailGesture) {
                 const int x=touch.touches[0].x, y=touch.touches[0].y;
                 const int dx=x-detailTouchX,dy=y-detailTouchY;
@@ -1213,8 +1234,9 @@ int main() {
                     sourceFocus = true;
                     switchSource(hit);
                 } else if (x >= searchX2 && x < searchX2+searchW) {
-                    // Search pill.
-                    buttons |= HidNpadButton_Minus;
+                    // Search pill opens the soft keyboard directly (not via '-' key).
+                    openSearchKeyboard();
+                    buttons = 0;
                 } else if (x >= favX2 && x < favX2+favW) {
                     toggleFavoritesView();
                 } else if (x >= filterX2 && x < filterX2+filterW) {
@@ -1453,19 +1475,6 @@ int main() {
                 page < (nativeBrowse() ? 10000U : 100U)) { ++page; turningPage=true; selected=0; sourceFocus=false; reload = true; }
             if ((buttons & HidNpadButton_L) && !detail && !favoritesOnly && !busy() && mode != BrowseMode::Search && page > 1) {
                 --page; turningPage=true; selected=0; sourceFocus=false; reload = true;
-            }
-            if (buttons & HidNpadButton_Minus) {
-                SwkbdConfig keyboard;
-                if (R_SUCCEEDED(swkbdCreate(&keyboard, 0))) {
-                    swkbdConfigMakePresetDefault(&keyboard);
-                    swkbdConfigSetGuideText(&keyboard, "Search game title or alias");
-                    swkbdConfigSetInitialText(&keyboard, query.c_str());
-                    swkbdConfigSetStringLenMax(&keyboard, 40);
-                    char text[129] = {};
-                    const auto result = swkbdShow(&keyboard, text, sizeof(text));
-                    swkbdClose(&keyboard);
-                    if (R_SUCCEEDED(result) && text[0]) { favoritesOnly = false; query = text; mode = BrowseMode::Search; page = 1; sourceFocus = false; reload = true; }
-                } else { message = "Keyboard unavailable in this mode"; dirty = true; }
             }
             if (reload) requestReload(turningPage && mode!=BrowseMode::Search);
         }
@@ -1731,8 +1740,8 @@ int main() {
             const char* browseHints[] = {"L/R  翻页","L+R  选页","ZL/ZR  切源","X  筛选","Y  刷新","A  详情","ZL+ZR  收藏","B  返回"};
             const char* searchHints[] = {"ZL/ZR  换页","X  返回最新","Y  刷新","A  详情","ZL+ZR  收藏"};
             const char* favoriteHints[] = {"L/R  换页","A  详情","B  返回","ZL+ZR  收藏"};
-            const char* detailHintsShare[] = {"X  转存分享","←/→  截图","↑/↓  滚动","L/R  来源","Y  重试","L-  收藏","B  返回"};
-            const char* detailHintsPlain[] = {"←/→  截图","↑/↓  滚动","L/R  来源","Y  重试","L-  收藏","B  返回"};
+            const char* detailHintsShare[] = {"X  转存分享","←/→  截图","↑/↓  滚动","L/R  来源","L-  收藏","-  折叠侧栏","B  返回"};
+            const char* detailHintsPlain[] = {"←/→  截图","↑/↓  滚动","L/R  来源","L-  收藏","-  折叠侧栏","B  返回"};
             const bool detailPlain=detail && shareLinks.empty() &&
                 !(selected<games.size() && detailSource<games[selected].listings.size() && !siteAccountPage(games[selected].listings[detailSource]).empty());
             const char* const* hints = detail ? (detailPlain ? detailHintsPlain : detailHintsShare)

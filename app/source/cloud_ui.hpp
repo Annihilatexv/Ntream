@@ -357,7 +357,7 @@ public:
         return chosen;
     }
     std::vector<std::string> menuLabels() const {
-        if(menu==Menu::Batch)return {"下载所选文件","下载并批量安装","清除选择","取消"};
+        if(menu==Menu::Batch)return {"下载所选文件","下载并批量安装","清除选择","退出登录","取消"};
         if(menu==Menu::File&&selected<entries.size()){
             if(entries[selected].directory){
                 std::vector<std::string> out={"查看属性","下载文件夹","下载文件夹并批量安装",
@@ -405,6 +405,7 @@ public:
         if(!(buttons&HidNpadButton_A))return true;
         const auto action=labels[menuIndex];
         if(action=="取消"){closeMenu();return true;}
+        if(action=="退出登录"){closeMenu();logout();return true;}
         if(action=="下载并安装"){openMenu(Menu::Install);return true;}
         if(action=="下载文件夹") {startExpand({entries[selected]},false);return true;}
         if(action=="下载文件夹并批量安装"){

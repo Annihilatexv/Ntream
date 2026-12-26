@@ -980,10 +980,10 @@ public:
             if(cloudPage&&ready)cloud.show();
         };
         if(touched && x<ntream::theme::sidebarWidth){
-            // Sidebar nav, 3-tab layout (游戏源/我的网盘/下载任务).
-            if(y>=136 && y<199){visible=false;return;}
-            if(y>=200 && y<263){selectTab(true);return;}
-            if(y>=264 && y<327){selectTab(false);return;}
+            // Sidebar nav, 3-tab layout drawn at y=132+i*56 (height 56).
+            if(y>=132 && y<188){visible=false;return;}
+            if(y>=188 && y<244){selectTab(true);return;}
+            if(y>=244 && y<300){selectTab(false);return;}
         }
         if(buttons & (HidNpadButton_L|HidNpadButton_R)){
             selectTab(!cloudPage);return;

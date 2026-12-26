@@ -809,6 +809,12 @@ v0.2.12 翻页滚轮仅移动数字，组合键提示分行。翻页请求期间
 
 main 4b976ad，Actions #244 (51928900502) build 与 host-tests 均成功，产物 17903823895 已下载，ZIP 与 NRO 校验通过。部署时暂存文件回读成功，FTP 重命名旧版返回 553 Device or resource busy，正式安装文件回读仍为 v0.2.11。
 
+## v0.2.18 侧边栏触控与「-」键折叠
+
+- 侧边栏点击失效的 3 处拦截：①详情页分支 detailTouchX<sidebarWidth 触发 B（位置在主侧栏分支之前）；②分享/确认弹层把弹窗外部侧栏点击当作关闭弹层；③download_ui.hpp 的侧栏热区 y136/200/264 与实际绘制 y132/188/244（56px 行距）错位。修复：main.cpp 在触控链最前面新增 sidebarNavTap（y132..300，按 56px 分行；弹层未打开、未登录弹窗、非全屏看图时生效，tab0/1/2 分别回列表/开网盘/开任务），删除详情分支的侧栏 B 拦截；download_ui.hpp 热区对齐 y132..188/188..244/244..300。
+- 「-」键折叠：HidNpadButton_Minus 全局切换 applySidebarLayout（下载/网盘页切换后立即重绘），软键盘搜索改由顶部「搜索」胶囊直接调 openSearchKeyboard lambda（不再借用 Minus）；cloud_ui 原「-」退出登录移到「批量操作」菜单项。
+- 版本号同步 0.2.18。
+
 ## v0.2.17 夸克分享转存修复
 
 - 根因定位（实测复现）：18165 二级页夸克分享顶层是 1 个文件夹，但其子目录含 273 个 DLC 文件；旧 previewQuarkShare 递归遍历全树，遇 tree.nodes.size()>=200 返回 false，报「分享目录读取失败或超过 200 项 / 8 层」。
