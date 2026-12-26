@@ -817,6 +817,8 @@ main 4b976ad，Actions #244 (51928900502) build 与 host-tests 均成功，产�
 - detail hints 恢复「- 折叠侧栏」。
 - 版本号同步 0.2.20。
 
+构建与部署：提交 `cd294e5`，[Actions #257](https://github.com/Annihilatexv/Ntream/actions/runs/51986248339) `build` 与 `host-tests` 均 success。产物 `Ntream-v0.2.20`（ID `17927097451`），ZIP SHA-256 `dc7d7a4c7c2a9c40a034c7c3ab216569312744eec0634c9b89c1effdbcd7d37e`，NRO 4,093,404 字节，SHA-256 `ae9e98883fa4ff8d2eb79bfa6978c19a31d3cb510d23a76ac37eb3fa81ed3eef`，内嵌 `Ntream/0.2.20`。已部署至 `192.168.1.171:5000`，上传/最终回读哈希一致；旧版备份 `Ntream-before-v0.2.20.nro`。待真机验收：左摇杆切侧栏选项、「-」折叠侧栏、侧栏高亮跟随页面。
+
 ## v0.2.19 侧栏交互整理
 
 - 退出图标：drawSidebar 退出行 icon(…,23,power) 改为 text "+"。
