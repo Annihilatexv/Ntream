@@ -121,7 +121,7 @@ struct RangePart {
     std::string expectedEtag;
     bool writePaused = false;
     int fd = -1;
-    std::string partPath;
+    std::string partPath = "";
     std::string range() const {
         return std::to_string(first) + "-" + std::to_string(last);
     }
