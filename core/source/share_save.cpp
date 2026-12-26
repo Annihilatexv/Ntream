@@ -576,6 +576,29 @@ bool loadQuarkShareFolder(QuarkShareTree& tree, std::size_t folderIndex,
     return true;
 }
 
+std::string editQuarkFiles(const std::string& session,const std::string& operation,
+    const std::vector<std::string>& ids,const std::string& value,const std::atomic<bool>* cancel){
+    if(ids.empty() || std::any_of(ids.begin(),ids.end(),[](const auto& id){return !validCloudId(id)||id=="0";}))
+        return "文件标识无效";
+    Json payload;
+    if(operation=="rename"){
+        if(ids.size()!=1 || !validFileName(value) || value=="." || value==".." ||
+           value.find_first_of("/\\")!=std::string::npos) return "新名称无效";
+        payload={{"fid",ids.front()},{"file_name",value}};
+    } else if(operation=="move" || operation=="delete"){
+        payload={{"action_type",1},{"filelist",ids},{"exclude_fids",Json::array()}};
+        if(operation=="move"){
+            if(!validCloudId(value))return "目标目录无效";
+            payload["to_pdir_fid"]=value;
+        }
+    } else return "未知操作";
+    std::string body;long http=0;bool auth=false;
+    if(!requestJson(session,"https://drive-pc.quark.cn/1/clouddrive/file/"+operation+"?pr=ucpro&fr=pc",
+        true,payload.dump(),cancel,body,http,auth))return "夸克请求失败";
+    auto envelope=parseEnvelope(body);
+    return envelope.error;
+}
+
 QuarkSaveResult saveSelectedQuarkShare(const std::string& session,const QuarkShareTree& tree,
     const std::vector<bool>& selected,const std::string& destination,const std::atomic<bool>* cancel) {
     QuarkSaveResult out;
@@ -615,7 +638,34 @@ QuarkSaveResult saveSelectedQuarkShare(const std::string& session,const QuarkSha
             const auto existing=listQuarkFolder(session,target,page,cancel);
             if(!existing.ok()){out.error="无法检查目标目录，请重试";return false;}
             for(const auto& entry:existing.entries) if(names.count(entry.name)) {
-                out.error="目标已有同名文件或文件夹，请更改保存目录";return false;
+                out.error="目标已有同名文件或文件夹，请更改保存目录";
+                if(parent==QuarkShareRoot){
+                    std::string lookupError;
+                    auto candidates=collectQuarkDownloads(session,target,{names.begin(),names.end()},cancel,lookupError);
+                    std::vector<std::string> paths(tree.nodes.size());
+                    for(std::size_t n=0;n<tree.nodes.size();++n){
+                        const auto& node=tree.nodes[n];
+                        paths[n]=(node.parent==QuarkShareRoot?"":paths[node.parent]+"/")+node.entry.name;
+                    }
+                    std::vector<CloudEntry> matches;
+                    std::set<std::size_t> found;
+                    for(auto& file:candidates){
+                        const auto path=(file.relativeDirectory.empty()?"":file.relativeDirectory+"/")+file.name;
+                        for(std::size_t n=0;n<paths.size();++n){
+                            if(!selected[n]) continue;
+                            const auto& node=tree.nodes[n];
+                            if((!node.entry.directory && paths[n]==path && node.entry.bytes==file.bytes) ||
+                               (node.entry.directory && !node.expanded && path.rfind(paths[n]+"/",0)==0)){
+                                matches.push_back(file);found.insert(n);break;
+                            }
+                        }
+                    }
+                    bool complete=!matches.empty();
+                    for(std::size_t n=0;n<paths.size();++n)
+                        if(selected[n] && (!tree.nodes[n].entry.directory || !tree.nodes[n].expanded) && !found.count(n))complete=false;
+                    if(complete)out.existingFiles=std::move(matches);
+                }
+                return false;
             }
             if(!existing.hasNext)break;
             if(page==CloudMaxPage){out.error="目标目录太大，无法检查同名项";return false;}

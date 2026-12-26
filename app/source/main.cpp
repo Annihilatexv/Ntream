@@ -29,7 +29,7 @@
 
 namespace {
 using namespace ntream;
-constexpr const char* Version = "0.2.22";
+constexpr const char* Version = "0.2.23";
 std::string readFile(const std::string& path, std::size_t limit) {
     std::ifstream file(path, std::ios::binary);
     if (!file) throw std::runtime_error("Cannot open configuration/resource file");
@@ -326,7 +326,7 @@ int main() {
     if (!ui.initialize()) {
         ui.close();
         consoleInit(nullptr);
-        std::printf("Ntream v0.2.22: graphics/shared font initialization failed. Press + to exit.\n");
+        std::printf("Ntream v0.2.23: graphics/shared font initialization failed. Press + to exit.\n");
         padConfigureInput(1, HidNpadStyleSet_NpadStandard);
         PadState fallbackPad;
         padInitializeDefault(&fallbackPad);
@@ -1315,8 +1315,14 @@ int main() {
             buttons=0;
         } else if (detail && !games.empty()) {
             if(confirmShareSave) {
-                if(buttons & HidNpadButton_B) {confirmShareSave=false;dirty=true;}
-                else if(buttons & HidNpadButton_A) {confirmShareSave=false;startShareSave(confirmedShareMode);}
+                if(buttons & HidNpadButton_B) {confirmShareSave=false;shareJob.result.existingFiles.clear();dirty=true;}
+                else if(buttons & HidNpadButton_A) {confirmShareSave=false;
+                    if(!shareJob.result.existingFiles.empty()){
+                        if(downloads.enqueueCloud(shareJob.result.existingFiles,shareJob.accountEpoch,shareHint,false)){
+                            shareActionOpen=false;downloads.show(true);
+                        }
+                        shareJob.result.existingFiles.clear();dirty=true;
+                    }else startShareSave(confirmedShareMode);}
             } else if (shareDirOpen) {
                 if (buttons & HidNpadButton_B) {
                     if (dirJob.active) {dirJob.cancel.store(true);shareDirStatus="正在取消…";}
@@ -1543,6 +1549,7 @@ int main() {
                     shareJob.selected.assign(shareJob.preview.nodes.size(),true);
             } else if(!shareJob.error.empty()) {
                 shareHint=shareJob.error;
+                if(shareActionOpen && !shareJob.result.existingFiles.empty()) confirmShareSave=true;
                 message="夸克转存失败："+shareJob.error;
                 shareJob.status.clear();
             } else if(!shareJob.downloadFiles.empty()) {
@@ -2127,14 +2134,15 @@ int main() {
                 if(confirmShareSave) {
                     const auto picked=[&]{std::size_t n=0;for(std::size_t i=0;i<shareJob.selected.size();++i)
                         if(shareJob.selected[i] && i<shareJob.preview.nodes.size() && !shareJob.preview.nodes[i].entry.directory)++n;return n;}();
-                    ui.text(426,124,"确认保存",28,white,570);
-                    ui.text(426,185,confirmedShareMode==ShareSaveMode::SaveOnly?"保存所选项":"保存并下载所选项",22,accent,570);
+                    const bool existing=!shareJob.result.existingFiles.empty();
+                    ui.text(426,124,existing?"网盘中已有同名内容":"确认保存",28,white,570);
+                    ui.text(426,185,existing?"直接下载保存目录中的副本？":confirmedShareMode==ShareSaveMode::SaveOnly?"保存所选项":"保存并下载所选项",22,accent,570);
                     ui.text(426,243,"已选 "+std::to_string(picked)+" 项",20,white,570);
                     ui.filename(426,291,"保存到  "+saveTarget.name,20,white,570);
                     ui.roundRect(426,520,274,50,ntream::theme::radiusSmall,ntream::theme::cardElevated);
                     ui.roundRect(720,520,274,50,ntream::theme::radiusSmall,ntream::theme::focus);
                     ui.text(442,533,"B  返回选择",19,muted,250);
-                    ui.text(735,533,"A  确认保存",19,accent,250);
+                    ui.text(735,533,existing?"A  直接下载":"A  确认保存",19,accent,250);
                 } else if(shareDirOpen){
                     // Header section
                     ui.roundRect(414,116,592,86,ntream::theme::radiusSmall,card);

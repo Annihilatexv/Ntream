@@ -26,7 +26,10 @@ struct QuarkShareDetail {
     bool ok() const { return error.empty(); }
 };
 
+std::string editQuarkFiles(const std::string& session,const std::string& operation,
+    const std::vector<std::string>& ids,const std::string& value,const std::atomic<bool>* cancel);
 struct QuarkSaveResult {
+    std::vector<CloudEntry> existingFiles;
     std::string error;
     std::string taskId;
     std::string folderName, toPdirFid;
