@@ -815,6 +815,8 @@ main 4b976ad，Actions #244 (51928900502) build 与 host-tests 均成功，产�
 - 「-」键折叠：HidNpadButton_Minus 全局切换 applySidebarLayout（下载/网盘页切换后立即重绘），软键盘搜索改由顶部「搜索」胶囊直接调 openSearchKeyboard lambda（不再借用 Minus）；cloud_ui 原「-」退出登录移到「批量操作」菜单项。
 - 版本号同步 0.2.18。
 
+构建与部署：提交 `2ac3d81`，[Actions #254](https://github.com/Annihilatexv/Ntream/actions/runs/51979169352) `build` 与 `host-tests` 均 success。产物 `Ntream-v0.2.18`（ID `17923503346`），ZIP SHA-256 `2d6736e7bbad92d79e6a6d502549a93f55b5d1a016d65c81f88ae52be76fd9f5`，NRO 4,093,404 字节，SHA-256 `04ebd9c98627dc802b61dbc672e9256c167da2fbc509ea110d03eecae0ef702b`，内嵌 `Ntream/0.2.18`。已部署至 `192.168.1.171:5000`，上传回读与最终回读哈希一致；旧版备份 `Ntream-before-v0.2.18.nro`。待真机验收侧栏点击与「-」折叠。
+
 ## v0.2.17 夸克分享转存修复
 
 - 根因定位（实测复现）：18165 二级页夸克分享顶层是 1 个文件夹，但其子目录含 273 个 DLC 文件；旧 previewQuarkShare 递归遍历全树，遇 tree.nodes.size()>=200 返回 false，报「分享目录读取失败或超过 200 项 / 8 层」。
