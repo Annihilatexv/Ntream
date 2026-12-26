@@ -801,6 +801,8 @@ v0.2.11 已从 main ce4ab3c 的 Actions #243 (51924933898) 部署，build 和 ho
 - ui.cpp hintRow：L+R 与 L- 的 + / - 画在 L/R 方框外侧（pen+=14），browseHints 增补「L-  收藏」。
 - 版本号同步 0.2.13。
 
+构建与部署：提交 `8a7f6d9`（首推 4c91aaa 因 gold 未加 theme 命名空间失败），[Actions #246](https://github.com/Annihilatexv/Ntream/actions/runs/51932126806) `build` 与 `host-tests` 均 success。产物 `Ntream-v0.2.13`（ID `17906276040`），ZIP SHA-256 `1847f6bc5c1fa5c296da070dcc9a3050945f9323e8369967951ba378beb4613a`，NRO 4,060,636 字节，SHA-256 `3085610f0fb67cc4038221167127921d091d0db044fcacd54834ab19faba4d4a`，内嵌 `Ntream/0.2.13`。已部署至 `192.168.1.171:5000`，上传回读与最终回读哈希一致；旧版备份 `Ntream-before-v0.2.13.nro`。待真机验收。
+
 ## v0.2.12
 
 v0.2.12 翻页滚轮仅移动数字，组合键提示分行。翻页请求期间保留上一页卡片，收到新列表后替换。
