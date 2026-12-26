@@ -928,6 +928,8 @@ Actions #269 (52005352615) 编译与主机测试通过，已部署 v0.2.27 并�
 - 修复：core/source/download.cpp 的 downloadRanges 在 #ifdef NTREAM_SWITCH 下直接 return false（并 (void) 参数），fallback 单线程顺序下载；#else 保留原 range 逻辑供 host 测试。v0.2.28 已把 fallback 改为 close+open(O_TRUNC) 重开，本版让 Switch 不再先空转一次注定失败的 range 探测。
 - 版本号同步 0.2.29。
 
+构建与部署：提交 `2495bd6`，[Actions #261](https://github.com/Annihilatexv/Ntream/actions/runs/52012334024) `build` 与 `host-tests` 均 success。产物 `Ntream-v0.2.29`（ID `17936992684`），NRO 4,097,500 字节，SHA-256 `3a5d6affd1a337a5a80de15112217b578f093276dbc956c6598006106dd69ae8`，内嵌 `Ntream/0.2.29`。已部署至 `192.168.1.171:5000`，上传/最终回读哈希一致；旧版备份 `Ntream-before-v0.2.29.nro`。待真机验收大文件下载。
+
 ## v0.2.28
 
 v0.2.28 分段下载定位或写入失败时，清空本次临时文件并回退顺序单连接。下载日志区分分段和最终传输的 SD 错误码。
