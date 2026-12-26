@@ -29,7 +29,7 @@
 
 namespace {
 using namespace ntream;
-constexpr const char* Version = "0.2.14";
+constexpr const char* Version = "0.2.15";
 std::string readFile(const std::string& path, std::size_t limit) {
     std::ifstream file(path, std::ios::binary);
     if (!file) throw std::runtime_error("Cannot open configuration/resource file");
@@ -283,7 +283,7 @@ int main() {
     if (!ui.initialize()) {
         ui.close();
         consoleInit(nullptr);
-        std::printf("Ntream v0.2.14: graphics/shared font initialization failed. Press + to exit.\n");
+        std::printf("Ntream v0.2.15: graphics/shared font initialization failed. Press + to exit.\n");
         padConfigureInput(1, HidNpadStyleSet_NpadStandard);
         PadState fallbackPad;
         padInitializeDefault(&fallbackPad);
@@ -1925,8 +1925,8 @@ int main() {
                 ui.resetClip();
                 if(detailMaxScroll>0){
                     const int track=bottom-top, thumb=std::max(25, track*track/(track+detailMaxScroll));
-                    ui.rect(ntream::theme::contentRight-8, top, 8, track, imagePanel);
-                    ui.roundRect(ntream::theme::contentRight-8, top+(track-thumb)*detailScroll/detailMaxScroll, 8, thumb, 4, accent);
+                    ui.rect(1272, top, 8, track, imagePanel);
+                    ui.roundRect(1272, top+(track-thumb)*detailScroll/detailMaxScroll, 8, thumb, 4, accent);
                 }
             } else {
             const int cellW=browseCellW(), cellH=browseCellH();
