@@ -1741,8 +1741,8 @@ int main() {
                     // 收藏 pill (before 筛选), toggles favorites-only list.
                     ui.roundRect(favX2, 16, favW, 40, ntream::theme::radiusPill, favoritesOnly ?
                         ntream::theme::focus : ntream::theme::card, 220);
-                    ui.themedIcon(favX2+10, 26, 15, favoritesOnly ? white : gold);
-                    ui.text(favX2+34, 24, "收藏", 18, favoritesOnly ? white : gold, 52);
+                    ui.themedIcon(favX2+10, 26, 15, favoritesOnly ? white : ntream::theme::gold);
+                    ui.text(favX2+34, 24, "收藏", 18, favoritesOnly ? white : ntream::theme::gold, 52);
                     // Single 筛选 pill opens the grouped filter popover.
                     const bool filterActive = filterOpen;
                     ui.roundRect(filterX2, 16, filterW, 40, ntream::theme::radiusPill, filterActive ?
