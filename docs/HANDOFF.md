@@ -819,6 +819,8 @@ main 4b976ad，Actions #244 (51928900502) build 与 host-tests 均成功，产�
 - 详情页 hints：去掉不存在的「L- 收藏」，改为「左摇杆 折叠」，条数 6/7→5/6。
 - 版本号同步 0.2.19。
 
+构建与部署：提交 `334f8a7`，[Actions #256](https://github.com/Annihilatexv/Ntream/actions/runs/51982320934) `build` 与 `host-tests` 均 success。产物 `Ntream-v0.2.19`（ID `17925701786`），ZIP SHA-256 `3ab2a1e3b158888c2bc4c00517a666396f607cf120c466a1201d8e9920122798`，NRO 4,093,404 字节，SHA-256 `67fedeb4001d5ea04e7069ccaa6f65507053643104c1c8d3ebb1c2d7bfaa3c57`，内嵌 `Ntream/0.2.19`。已部署至 `192.168.1.171:5000`，上传/最终回读哈希一致；旧版备份 `Ntream-before-v0.2.19.nro`。待真机验收侧栏触控、「左摇杆」折叠、页码胶囊、网盘多选后 A。
+
 ## v0.2.18 侧边栏触控与「-」键折叠
 
 - 侧边栏点击失效的 3 处拦截：①详情页分支 detailTouchX<sidebarWidth 触发 B（位置在主侧栏分支之前）；②分享/确认弹层把弹窗外部侧栏点击当作关闭弹层；③download_ui.hpp 的侧栏热区 y136/200/264 与实际绘制 y132/188/244（56px 行距）错位。修复：main.cpp 在触控链最前面新增 sidebarNavTap（y132..300，按 56px 分行；弹层未打开、未登录弹窗、非全屏看图时生效，tab0/1/2 分别回列表/开网盘/开任务），删除详情分支的侧栏 B 拦截；download_ui.hpp 热区对齐 y132..188/188..244/244..300。
