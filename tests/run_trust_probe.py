@@ -55,3 +55,13 @@ if probe.returncode != 0:
     print(f"FAIL qrserver TLS handshake: curl {probe.returncode} {probe.stderr.strip()}")
     sys.exit(1)
 print(f"PASS qrserver TLS handshake with bundled root (HTTP {probe.stdout.strip()})")
+
+probe = subprocess.run(
+    ["curl", "--silent", "--show-error", "--output", "/dev/null", "--write-out", "%{http_code}",
+     "--head", "--max-time", "20", "--cacert", str(root / "resources" / "gamer520-root-yr.pem"),
+     "https://520.gamers520.com/"],
+    capture_output=True, text=True, timeout=40)
+if probe.returncode != 0:
+    print(f"FAIL 520.gamers520.com TLS handshake: curl {probe.returncode} {probe.stderr.strip()}")
+    sys.exit(1)
+print(f"PASS 520.gamers520.com TLS handshake with bundled root (HTTP {probe.stdout.strip()})")

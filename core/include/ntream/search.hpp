@@ -82,6 +82,10 @@ bool valid618Code(const std::string& code);
 // Verified same-origin article identity; native account UI only.
 std::string siteAccountPage(const GameListing& listing);
 GameDetail parseSiteDetail(const GameListing& listing, const std::string& body);
+// Gamer520 secondary download page: sidebar "/go?post_id=<digits>" entry, and
+// the "window.location='https://520.gamers520.com/<id>.html'" JS redirect body.
+std::string findSecondaryDownloadUrl(const std::string& body);
+std::string resolveSecondaryDownloadUrl(const std::string& body);
 // Resolve recognized public QR generator payloads without additional I/O.
 // Remaining image candidates are passed to the ordinary QR worker.
 void resolveEmbeddedResources(GameDetail& detail);

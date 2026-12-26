@@ -19,6 +19,7 @@ namespace {
 constexpr const char* BundledRootGamer520 = "romfs:/gamer520-root-yr.pem";  // ISRG Root YR
 constexpr const char* BundledRootQrServer = "romfs:/qrserver-root-ye.pem";  // ISRG Root YE
 constexpr const char* KnownHostGamer520 = "https://www.gamer520.com/";
+constexpr const char* KnownHostGamer520Go = "https://520.gamers520.com/";
 constexpr const char* KnownHostQrServer = "https://api.qrserver.com/";
 bool hostMatches(const std::string& url, const char* prefix) {
     const auto len = std::char_traits<char>::length(prefix);
@@ -26,7 +27,7 @@ bool hostMatches(const std::string& url, const char* prefix) {
 }
 }
 std::string bundledCaFileForUrl(const std::string& url) {
-    if (hostMatches(url, KnownHostGamer520)) return BundledRootGamer520;
+    if (hostMatches(url, KnownHostGamer520) || hostMatches(url, KnownHostGamer520Go)) return BundledRootGamer520;
     if (hostMatches(url, KnownHostQrServer)) return BundledRootQrServer;
     return {};
 }
@@ -87,7 +88,7 @@ HttpResponse httpsGet(const std::string& url, const std::string& caFile, std::si
     }
     option(CURLOPT_NOSIGNAL, 1L);
     if (!followImageRedirects) option(CURLOPT_ACCEPT_ENCODING, "");
-    option(CURLOPT_USERAGENT, "Ntream/0.2.15");
+    option(CURLOPT_USERAGENT, "Ntream/0.2.16");
     option(CURLOPT_WRITEFUNCTION, &receive);
     option(CURLOPT_WRITEDATA, &buffer);
     // A caller-provided store wins; otherwise use a bundled root for the few

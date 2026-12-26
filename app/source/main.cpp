@@ -29,7 +29,7 @@
 
 namespace {
 using namespace ntream;
-constexpr const char* Version = "0.2.15";
+constexpr const char* Version = "0.2.16";
 std::string readFile(const std::string& path, std::size_t limit) {
     std::ifstream file(path, std::ios::binary);
     if (!file) throw std::runtime_error("Cannot open configuration/resource file");
@@ -175,9 +175,52 @@ void fetchDetail(void* opaque) {
         if(response.ok()) {
             job.result=parseSiteDetail(job.listing,response.body);
             if(job.listing.sourceId=="gamer520") {
+                // Secondary download page: some games put resources only on
+                // /go?post_id=... -> window.location='https://520.gamers520.com/<id>.html'.
+                std::string secondaryNote;
+                if(!job.cancel.load(std::memory_order_relaxed) &&
+                   job.result.links.empty() && job.result.resourceImages.empty()) {
+                    const auto goUrl=findSecondaryDownloadUrl(response.body);
+                    if(!goUrl.empty()) {
+                        auto goResp=httpsGet(goUrl,{},262144,false,&job.cancel);
+                        if(goResp.ok() && !job.cancel.load(std::memory_order_relaxed)) {
+                            std::string target=resolveSecondaryDownloadUrl(goResp.body);
+                            if(target.empty() && goResp.body.find("bdp-container")!=std::string::npos &&
+                               goResp.body.find("<div")!=std::string::npos) target=goUrl;
+                            if(!target.empty()) {
+                                auto secResp=httpsGet(target,{},4*1024*1024,false,&job.cancel);
+                                if(secResp.ok() && !job.cancel.load(std::memory_order_relaxed)) {
+                                    GameListing secListing=job.listing;
+                                    GameDetail sec=parseSiteDetail(secListing,secResp.body);
+                                    std::size_t addedLinks=0, addedImgs=0;
+                                    for(const auto& l:sec.links) {
+                                        if(job.result.links.size()>=16) break;
+                                        if(std::none_of(job.result.links.begin(),job.result.links.end(),
+                                            [&](const auto& o){return o.url==l.url;})) {
+                                            job.result.links.push_back(l); ++addedLinks;
+                                        }
+                                    }
+                                    for(const auto& u:sec.resourceImages) {
+                                        if(job.result.resourceImages.size()>=8) break;
+                                        if(u==job.result.cover || u==job.listing.cover) continue;
+                                        if(std::find(job.result.resourceImages.begin(),job.result.resourceImages.end(),u)==job.result.resourceImages.end()) {
+                                            job.result.resourceImages.push_back(u); ++addedImgs;
+                                        }
+                                    }
+                                    job.result.resourceContainers+=sec.resourceContainers;
+                                    job.result.resourceCandidates=job.result.resourceImages.size();
+                                    secondaryNote=" | 二级页 HTTP "+std::to_string(secResp.status)+
+                                        " 链接+"+std::to_string(addedLinks)+" 图+"+std::to_string(addedImgs);
+                                    if(addedLinks+addedImgs>0) job.result.resourceStatus.clear();
+                                }
+                            }
+                        }
+                    }
+                }
                 resolveEmbeddedResources(job.result);
                 job.result.resourceDiagnostics="详情 HTTP "+std::to_string(response.status)+" | "+
-                    response.mediaKind+" | "+std::to_string(response.body.size())+" B\n"+job.result.resourceDiagnostics;
+                    response.mediaKind+" | "+std::to_string(response.body.size())+" B"+secondaryNote+
+                    "\n"+job.result.resourceDiagnostics;
             }
         } else {
             job.result.error=response.error+(response.status?" HTTP "+std::to_string(response.status):"");
@@ -283,7 +326,7 @@ int main() {
     if (!ui.initialize()) {
         ui.close();
         consoleInit(nullptr);
-        std::printf("Ntream v0.2.15: graphics/shared font initialization failed. Press + to exit.\n");
+        std::printf("Ntream v0.2.16: graphics/shared font initialization failed. Press + to exit.\n");
         padConfigureInput(1, HidNpadStyleSet_NpadStandard);
         PadState fallbackPad;
         padInitializeDefault(&fallbackPad);

@@ -622,6 +622,60 @@ GameDetail parseNstDetail(const GameListing& listing,const std::string& body) {
     return out;
 }
 }
+std::string findSecondaryDownloadUrl(const std::string& body) {
+    const std::string fullPrefix = "https://www.gamer520.com/go?post_id=";
+    std::size_t pos = std::string::npos;
+    // Absolute URL inside a quoted href.
+    for (std::size_t i = 0; (i = body.find(fullPrefix, i)) != std::string::npos; ++i) {
+        if (i > 0 && (body[i - 1] == '"' || body[i - 1] == '\'')) {
+            pos = i + fullPrefix.size();
+            break;
+        }
+    }
+    // Root-relative "/go?post_id=..." inside a quoted href.
+    if (pos == std::string::npos) {
+        for (std::size_t i = 0; (i = body.find("/go?post_id=", i)) != std::string::npos; ++i) {
+            if (i > 0 && (body[i - 1] == '"' || body[i - 1] == '\'')) {
+                pos = i + std::string("/go?post_id=").size();
+                break;
+            }
+        }
+    }
+    if (pos == std::string::npos) return {};
+    std::size_t end = pos;
+    while (end < body.size() && end - pos < 10 && body[end] >= '0' && body[end] <= '9') ++end;
+    if (end == pos || end >= body.size() || (body[end] != '"' && body[end] != '\'')) return {};
+    return fullPrefix + body.substr(pos, end - pos);
+}
+
+std::string resolveSecondaryDownloadUrl(const std::string& body) {
+    std::size_t search = 0;
+    for (;;) {
+        const auto pos = body.find("window.location", search);
+        if (pos == std::string::npos) return {};
+        std::size_t i = pos + std::string("window.location").size();
+        while (i < body.size() && (body[i] == ' ' || body[i] == '\t')) ++i;
+        if (i >= body.size() || body[i] != '=') { search = i; continue; }
+        ++i;
+        while (i < body.size() && (body[i] == ' ' || body[i] == '\t')) ++i;
+        if (i >= body.size() || (body[i] != '\'' && body[i] != '"')) { search = i; continue; }
+        const char quote = body[i++];
+        const auto end = body.find(quote, i);
+        if (end == std::string::npos || end - i > 2048) return {};
+        const std::string url = body.substr(i, end - i);
+        const std::string prefix = "https://520.gamers520.com/";
+        if (url.compare(0, prefix.size(), prefix) != 0) { search = end; continue; }
+        const auto digitsStart = prefix.size();
+        auto dot = url.find(".html", digitsStart);
+        if (dot == std::string::npos || dot == digitsStart || dot - digitsStart > 10 ||
+            dot + 5 != url.size()) { search = end; continue; }
+        for (std::size_t k = digitsStart; k < dot; ++k)
+            if (url[k] < '0' || url[k] > '9') { dot = 0; break; }
+        if (dot != 0) return url;
+        search = end;
+    }
+}
+
 GameDetail parseSiteDetail(const GameListing& listing, const std::string& body) {
     GameDetail result;
     if (!supportsSiteDetail(listing) || body.size()>4*1024*1024) {

@@ -1,4 +1,5 @@
 #include <ntream/search.hpp>
+#include <algorithm>
 #include <fstream>
 #include <iostream>
 #include <iterator>
@@ -159,6 +160,36 @@ int main() {
     <img src="/wx.png" alt="微信公众号二维码"><div hidden><img src="/private.png" alt="二维码"></div>
     <h2>游戏介绍</h2><p>公开说明</p></div></article>)html");
     check(qrDetail.resourceImages.size()==1 && qrDetail.resourceImages[0]=="https://www.gamer520.com/resource.png","visible resource QR candidates");
+    // Synthetic secondary-page entry tests (no real post/share IDs).
+    const std::string syntheticPrimary =
+        "<aside><a href=\"https://www.gamer520.com/go?post_id=999999\" class=\"go-downblank\">立即下载</a></aside>";
+    check(findSecondaryDownloadUrl(syntheticPrimary)=="https://www.gamer520.com/go?post_id=999999",
+          "gamer520 secondary /go?post_id entry");
+    check(findSecondaryDownloadUrl("<div>no link</div>").empty(), "no false positive on non-redirect page");
+    check(findSecondaryDownloadUrl("<a href=\"https://evil.example.com/go?post_id=123\">x</a>").empty(),
+          "reject non-gamer520 /go host");
+    const std::string syntheticGo =
+        "<script type='text/javascript'>window.location='https://520.gamers520.com/99999.html';</script>";
+    check(resolveSecondaryDownloadUrl(syntheticGo)=="https://520.gamers520.com/99999.html",
+          "resolve window.location to 520.gamers520.com");
+    check(resolveSecondaryDownloadUrl("<script>window.location='https://evil.example.com/1.html'</script>").empty(),
+          "reject open redirect to non-520 host");
+    // Secondary page body (synthetic Quark share ID) parsed under the primary
+    // listing URL must yield a QR candidate whose embedded share resolves.
+    const auto secDetail = parseSiteDetail(detailListing, R"html(<div class="entry-content"><div class="bdp-container">
+      <div class="bdp-grid"><div class="bdp-card bdp-quark"><div class="bdp-card-title">夸克网盘扫码</div>
+      <div class="bdp-qrcode-box"><img src="https://api.qrserver.com/v1/create-qr-code/?size=150x150&#038;data=https%3A%2F%2Fpan.quark.cn%2Fs%2FSECONDARYTEST123" alt="夸克网盘二维码"></div>
+      </div></div></div></div>)html");
+    check(secDetail.resourceContainers==1 && secDetail.resourceImages.size()==1,
+          "secondary page bdp-container candidate extracted");
+    GameDetail secMerged;
+    secMerged.links=detail.links;
+    secMerged.resourceImages=secDetail.resourceImages;
+    secMerged.resourceCandidates=secMerged.resourceImages.size();
+    resolveEmbeddedResources(secMerged);
+    check(std::any_of(secMerged.links.begin(), secMerged.links.end(), [](const DetailLink& l){
+              return l.url=="https://pan.quark.cn/s/SECONDARYTEST123";
+          }), "secondary qrserver entity URL resolves to embedded quark share");
     check(qrDetail.screenshots.size()==1 && qrDetail.screenshots[0]=="https://www.gamer520.com/shot.jpg","resource images separated from gallery");
     // Reconstructed from the redacted 2026-12-21 desktop DOM report.
     // All share IDs and query values are synthetic; no live resources.

@@ -809,6 +809,17 @@ v0.2.12 翻页滚轮仅移动数字，组合键提示分行。翻页请求期间
 
 main 4b976ad，Actions #244 (51928900502) build 与 host-tests 均成功，产物 17903823895 已下载，ZIP 与 NRO 校验通过。部署时暂存文件回读成功，FTP 重命名旧版返回 553 Device or resource busy，正式安装文件回读仍为 v0.2.11。
 
+## v0.2.16 Gamer520 二级下载页资源
+
+依据 docs/superpowers/plans/2026-12-26-gamer520-secondary-resource.md 执行，已用真实网络请求与本地 C++ 链路验证：
+
+- 真实链路取证：18165.html 无正文 bdp-container，侧边栏 href="https://www.gamer520.com/go?post_id=18165" class="go-downblank"（原解析器因同源过滤与 aside 排除丢弃）；/go 返回 136B 脚本 window.location='https://520.gamers520.com/437.html'；该页 entry-content 下 bdp-container 含夸克/百度/迅雷卡片，二维码为 api.qrserver.com URL（&#038; 实体）。
+- site.cpp 新增 findSecondaryDownloadUrl / resolveSecondaryDownloadUrl（仅接受 gamer520.com/go?post_id=数字 引号内链接、520.gamers520.com/数字.html 严格格式）；解析二级页时保持原 listing（pageUrl 仍为 gamer520.com 以通过 supportsSiteDetail，图片为绝对 URL 不受影响）。
+- main.cpp fetchDetail：当主页面 links 与 resourceImages 均为空且来源为 gamer520 时串联 goUrl（256KB 限制）→ target（4MB 限制），合并 links（≤16）与 resourceImages（≤8，排除封面），再复用 resolveEmbeddedResources 离线提取内嵌夸克/百度链接；记录"二级页 HTTP ... 链接+X 图+Y"于诊断。
+- http.cpp bundledCaFileForUrl 加入 https://520.gamers520.com/ → BundledRootGamer520（该域证书链 issuer 为 YR1，已实测）；run_trust_probe.py 增加 520.gamers520.com 探针。
+- tests/search_test.cpp 增至 96 checks（新增 /go 入口匹配、域名拒绝、window.location 解析与拒绝、合成 bdp-container + &#038; 实体内嵌夸克链接提取），本机全部通过。
+- 版本号同步 0.2.16。
+
 ## v0.2.15 详情页滚动条贴右
 
 - main.cpp 详情滚动条 x：contentRight-8 → 1272（8px 宽，右缘 1280）。其余沿用 v0.2.14（跨源收藏 favorites.json + 详情页收藏胶囊 1078..1200 触摸区）。
