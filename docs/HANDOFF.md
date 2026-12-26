@@ -921,6 +921,13 @@ v0.2.27 同名网盘副本确认下载时，本地同名文件保留，重新下
 
 Actions #269 (52005352615) 编译与主机测试通过，已部署 v0.2.27 并回读校验。旧版设备下载历史为空，实际点击入队待验收。
 
+## v0.2.29 修复 Switch 大文件下载失败
+
+- 真机日志（v0.2.27 生成）：夸克下载怪物猎人崛起 NSZ（6.4–12.6GB）全部 failed；download-diagnostic.log = 「transfer HTTP 0 | curl 2」、download-speed.log = 「Mode: single fallback / Ranges: 0」、Written 126262 字节。curl 2 = CURLE_FAILED_INIT，旧逻辑 range 阶段 SD 写失败（ioFailed）后 fallback 被 !writer.ioFailed 跳过，code 保持 2。
+- 根因：downloadRanges 的并发 lane 各自 lseek 到不同偏移（beyond EOF）写入，Switch SD exFAT/FAT32 不支持稀疏文件，write 越界需要填 0，大文件必然失败。
+- 修复：core/source/download.cpp 的 downloadRanges 在 #ifdef NTREAM_SWITCH 下直接 return false（并 (void) 参数），fallback 单线程顺序下载；#else 保留原 range 逻辑供 host 测试。v0.2.28 已把 fallback 改为 close+open(O_TRUNC) 重开，本版让 Switch 不再先空转一次注定失败的 range 探测。
+- 版本号同步 0.2.29。
+
 ## v0.2.28
 
 v0.2.28 分段下载定位或写入失败时，清空本次临时文件并回退顺序单连接。下载日志区分分段和最终传输的 SD 错误码。

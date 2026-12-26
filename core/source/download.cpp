@@ -240,6 +240,15 @@ struct RangeSpeeds {
 };
 
 bool downloadRanges(CURL* base, const std::string& session, Writer& writer, std::uint64_t bytes, RangeSpeeds& speeds) {
+#ifdef NTREAM_SWITCH
+    // Switch SD filesystems (exFAT/FAT32) do not support sparse files, so the
+    // concurrent range writer that seeks beyond EOF to fill disjoint offsets
+    // forces huge zero-fills and fails (curl 2 / SD write error). Prefer the
+    // single sequential transfer, which writes contiguously and never seeks
+    // past the end of the file. Range logic stays available for host tests.
+    (void)base; (void)session; (void)writer; (void)bytes; (void)speeds;
+    return false;
+#else
     // Duplicate the configured HTTPS handle so both requests inherit its URL and TLS rules.
     using Easy = std::unique_ptr<CURL, decltype(&curl_easy_cleanup)>;
     Easy probeCurl(curl_easy_duphandle(base), &curl_easy_cleanup);
@@ -334,6 +343,7 @@ bool downloadRanges(CURL* base, const std::string& session, Writer& writer, std:
     if (attempt(bytes >= 8ULL * 1024 * 1024 ? 6 : 4)) return true;
     if (writer.ioFailed || writer.progress.cancel.load()) return false;
     return attempt(2);
+#endif
 }
 
 bool absent(const std::string& path) {
@@ -444,7 +454,7 @@ static DownloadResult transferFile(const std::string& url,const std::string& dir
         const auto host = std::string_view(url).substr(8, hostEnd - 8);
         const auto isQuark = host == "quark.cn" ||
             (host.size() > 9 && host.substr(host.size() - 9) == ".quark.cn");
-        option(CURLOPT_USERAGENT,session && isQuark ? kQuarkDriveUserAgent : "Ntream/0.2.28");
+        option(CURLOPT_USERAGENT,session && isQuark ? kQuarkDriveUserAgent : "Ntream/0.2.29");
         option(CURLOPT_HEADERFUNCTION,&recordResponse);
         option(CURLOPT_HEADERDATA,&writer);
         option(CURLOPT_WRITEFUNCTION,&receive);
@@ -502,7 +512,7 @@ static DownloadResult transferFile(const std::string& url,const std::string& dir
 #ifdef NTREAM_SWITCH
     if (session && !progress.cancel.load() && (error.empty() || tryRange)) {
         if (auto* log = std::fopen("sdmc:/switch/Ntream/download-speed.log", "w")) {
-            std::fprintf(log, "Ntream 0.2.28\nMode: %s\nCompleted: %d\nRanges: %d\n",
+            std::fprintf(log, "Ntream 0.2.29\nMode: %s\nCompleted: %d\nRanges: %d\n",
                 ranged ? (speeds.lanes == 6 ? "six ranges" : speeds.lanes == 4 ? "four ranges" : "two ranges") :
                     tryRange ? "single fallback" : "single",
                 error.empty() ? 1 : 0, speeds.lanes);
@@ -524,7 +534,7 @@ static DownloadResult transferFile(const std::string& url,const std::string& dir
 #ifdef NTREAM_SWITCH
             // Keep only the latest failed transfer. Never write request headers or URLs.
             if (auto* log = std::fopen("sdmc:/switch/Ntream/download-diagnostic.log", "w")) {
-                std::fprintf(log, "Ntream 0.2.28%s\nResponse statuses:", summary.c_str());
+                std::fprintf(log, "Ntream 0.2.29%s\nResponse statuses:", summary.c_str());
                 for (std::size_t i = 0; i < writer.responseCount; ++i)
                     std::fprintf(log, " %ld", writer.responses[i]);
                 std::fprintf(log, "\nExpected bytes: %llu\nWritten bytes: %llu\n",
