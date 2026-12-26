@@ -809,6 +809,12 @@ v0.2.12 翻页滚轮仅移动数字，组合键提示分行。翻页请求期间
 
 main 4b976ad，Actions #244 (51928900502) build 与 host-tests 均成功，产物 17903823895 已下载，ZIP 与 NRO 校验通过。部署时暂存文件回读成功，FTP 重命名旧版返回 553 Device or resource busy，正式安装文件回读仍为 v0.2.11。
 
+## v0.2.21 左摇杆切换诊断
+
+- 用户反馈按左摇杆不能循环切换侧栏。经静态审查 StickL 检测/switchSidebarTab/绘制门控均正确，无法定位，故加诊断日志实证：buttons.log（"w" 覆盖，记录最近非零按键帧的 buttons 值 + stickL/minus 标志）、switchtab.log（"a" 追加，记录每次 switchSidebarTab 的 from→to）。
+- 删除主触控链 else-if 中旧侧栏触摸残留（原 y132..320 分支直接 show/hide 但不更新 sidebarTab，是 v0.2.18 之前 sidebarNavTap 的遗留死代码）。
+- 版本号同步 0.2.21。
+
 ## v0.2.20 侧栏按键语义修正
 
 - 上版把「左摇杆=折叠」「- =搜索」搞反了，用户澄清：左摇杆（按下）=循环切换侧栏选项（游戏源/网盘/任务），「-」=折叠/展开侧栏。

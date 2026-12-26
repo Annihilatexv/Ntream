@@ -29,7 +29,7 @@
 
 namespace {
 using namespace ntream;
-constexpr const char* Version = "0.2.20";
+constexpr const char* Version = "0.2.21";
 std::string readFile(const std::string& path, std::size_t limit) {
     std::ifstream file(path, std::ios::binary);
     if (!file) throw std::runtime_error("Cannot open configuration/resource file");
@@ -326,7 +326,7 @@ int main() {
     if (!ui.initialize()) {
         ui.close();
         consoleInit(nullptr);
-        std::printf("Ntream v0.2.20: graphics/shared font initialization failed. Press + to exit.\n");
+        std::printf("Ntream v0.2.21: graphics/shared font initialization failed. Press + to exit.\n");
         padConfigureInput(1, HidNpadStyleSet_NpadStandard);
         PadState fallbackPad;
         padInitializeDefault(&fallbackPad);
@@ -870,6 +870,11 @@ int main() {
     // Used by both touch taps and the left-stick cycle, so both stay in sync
     // and the sidebar highlight always follows the visible page.
     auto switchSidebarTab=[&](int tab) {
+        // TEMP diagnostic: log every tab switch to verify L3 vs touch.
+        if (auto* log = std::fopen("sdmc:/switch/Ntream/switchtab.log", "a")) {
+            std::fprintf(log, "switchTab %d -> %d\n", sidebarTab, tab);
+            std::fclose(log);
+        }
         sidebarTab = tab;
         if (downloads.open()) downloads.dismissCloudMenu();
         if (tab == 0) {
@@ -944,6 +949,16 @@ int main() {
         }
         padUpdate(&pad);
         auto buttons = padGetButtonsDown(&pad);
+        // TEMP diagnostic: capture the last non-zero button frame to verify L3.
+        if (buttons) {
+            if (auto* log = std::fopen("sdmc:/switch/Ntream/buttons.log", "w")) {
+                std::fprintf(log, "buttons=%016llx stickL=%d minus=%d\n",
+                    (unsigned long long)buttons,
+                    (buttons & HidNpadButton_StickL) ? 1 : 0,
+                    (buttons & HidNpadButton_Minus) ? 1 : 0);
+                std::fclose(log);
+            }
+        }
         HidTouchScreenState touch{};
         const bool touching = hidGetTouchScreenStates(&touch, 1) > 0 && touch.count > 0;
         bool accountTapped=false;
@@ -1229,13 +1244,6 @@ int main() {
                     } else if (x<filterX || x>=filterX+filterW || y<filterY || y>=footer+44) { filterOpen=false; dirty=true; }
                 }
                 buttons=0;
-            } else if (x < ntream::theme::sidebarWidth && y >= 132 && y < 320) {
-                const int tab = (y-132)/56;
-                if (tab == 1) { downloads.show(false); dirty = true; }
-                else if (tab == 2) { downloads.show(true); dirty = true; }
-                else if (tab == 0 && (mode != BrowseMode::Latest || detail || favoritesOnly)) {
-                    mode = BrowseMode::Latest; favoritesOnly = false; page = 1; sourceFocus = false; requestReload();
-                }
             } else if (!detail && x >= ntream::theme::contentX && x < ntream::theme::contentRight && y >= 16 && y < 56) {
                 // Top row touch: source pills (cumulative widths), then
                 // 搜索 / 筛选 / 页码 right-anchored.
