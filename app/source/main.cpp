@@ -1,5 +1,6 @@
 #include <switch.h>
 #include "ui.hpp"
+#include "share_names.hpp"
 #include "theme.hpp"
 #include "settings.hpp"
 #include "download_ui.hpp"
@@ -27,7 +28,7 @@
 
 namespace {
 using namespace ntream;
-constexpr const char* Version = "0.2.8";
+constexpr const char* Version = "0.2.9";
 std::string readFile(const std::string& path, std::size_t limit) {
     std::ifstream file(path, std::ios::binary);
     if (!file) throw std::runtime_error("Cannot open configuration/resource file");
@@ -281,7 +282,7 @@ int main() {
     if (!ui.initialize()) {
         ui.close();
         consoleInit(nullptr);
-        std::printf("Ntream v0.2.8: graphics/shared font initialization failed. Press + to exit.\n");
+        std::printf("Ntream v0.2.9: graphics/shared font initialization failed. Press + to exit.\n");
         padConfigureInput(1, HidNpadStyleSet_NpadStandard);
         PadState fallbackPad;
         padInitializeDefault(&fallbackPad);
@@ -515,11 +516,15 @@ int main() {
     std::size_t shareChoice=0, shareDirSelected=0;
     std::size_t previewDirectory=ntream::QuarkShareRoot, previewCursor=0;
     bool previewRequested=false, confirmShareSave=false;
-    bool previewNameScrolling=false;
-    std::size_t previewNameRow=ntream::QuarkShareRoot;
-    auto previewNameSince=Clock::now();
-    auto sharePathOpened=Clock::now();
-    auto lastShareScrollTick=Clock::now();
+    ntream::ShareNamePages previewNames,dirNames;
+    auto measureName=[&](const std::string& glyph,int size){return ui.textWidth(glyph,size);};
+    auto drawName=[&](const ntream::ShareNameRow& row,int x,int width,std::uint32_t color){
+        int y=row.top+(row.height-4-int(row.lines.size())*(row.size+4))/2;
+        for(const auto& line:row.lines){
+            ui.text(x,y,line,row.size,color,width);
+            y+=row.size+4;
+        }
+    };
     ShareSaveMode confirmedShareMode=ShareSaveMode::SaveOnly;
     auto previewRows=[&]{
         std::vector<std::size_t> rows;
@@ -557,8 +562,7 @@ int main() {
         dirty=true;
     };
     auto resetPreview=[&] {
-        previewNameRow=ntream::QuarkShareRoot;previewNameScrolling=false;shareHint.clear();
-        sharePathOpened=Clock::now();
+        previewNames={};shareHint.clear();
         confirmShareSave=false;previewRequested=false;previewCursor=0;previewDirectory=ntream::QuarkShareRoot;
         shareJob.selected.clear();shareJob.preview={};
     };
@@ -566,9 +570,6 @@ int main() {
     std::vector<ntream::CloudEntry> shareDirPath, shareDirEntries;
     bool shareDirLoaded=false, shareDirHasNext=false;
     unsigned shareDirPage=1;
-    bool shareDirNameScrolling=false;
-    std::size_t shareDirNameSelected=0;
-    auto shareDirNameSince=Clock::now();
     // Unified touch gesture state for share dialog and cloud directory.
     constexpr int kTouchThreshold = 10;
     struct TouchGesture {
@@ -587,8 +588,6 @@ int main() {
         }
         void end(){active=false;dragged=false;accumY=0;}
     } shareTouch, cloudTouch;
-    constexpr std::size_t shareDirVisibleRows=5;
-    auto shareDirFirst=[&] { return shareDirSelected/shareDirVisibleRows*shareDirVisibleRows; };
     std::string shareDirStatus;
     struct LinkRowHit { int top, bottom; std::size_t shareIndex; };
     std::vector<LinkRowHit> linkRowHits;
@@ -617,7 +616,7 @@ int main() {
         dirJob.page=page;
         dirJob.result={};
         dirJob.cancel.store(false);dirJob.done.store(false);
-        shareDirLoaded=false;shareDirPage=page;
+        shareDirLoaded=false;shareDirPage=page;dirNames={};
         shareDirStatus="正在读取网盘目录…";
         if (R_FAILED(threadCreate(&dirJob.thread,shareDirWork,&dirJob,nullptr,256*1024,0x2c,-2))) {
             shareDirStatus="无法启动目录请求";return;
@@ -634,7 +633,7 @@ int main() {
         }
         shareActionOpen=false;shareDirOpen=true;
         shareDirEntries.clear();shareDirLoaded=false;shareDirHasNext=false;
-        shareDirSelected=0;shareDirNameSelected=0;shareDirNameSince=Clock::now();sharePathOpened=Clock::now();
+        shareDirSelected=0;dirNames={};
         shareDirPath.clear();
         requestShareDir(1);
     };
@@ -642,7 +641,6 @@ int main() {
         saveTarget.fid=shareDirPath.empty()?"0":shareDirPath.back().id;
         saveTarget.name="根目录";
         for(const auto& folder : shareDirPath) saveTarget.name+=" / "+folder.name;
-        sharePathOpened=Clock::now();
         saveTarget.remember=true;
         saveTargetFailed=!SaveTargetStore::store(saveTarget);
         shareDirOpen=false;shareActionOpen=true;
@@ -657,7 +655,7 @@ int main() {
     auto requestSharePreview=[&] {
         auto session=downloads.quarkSession();
         if(shareJob.active || shareChoice>=shareLinks.size() || session.empty())return;
-        previewRequested=true;shareJob.previewOnly=true;shareJob.preview={};shareJob.selected.clear();
+        previewRequested=true;shareJob.previewOnly=true;shareJob.preview={};shareJob.selected.clear();previewNames={};
         shareJob.url=shareLinks[shareChoice];shareJob.session=std::move(session);
         shareJob.accountEpoch=downloads.accountGeneration();
         shareJob.cancel.store(false);shareJob.done.store(false);
@@ -718,7 +716,6 @@ int main() {
         if (shareLinks.empty() || shareJob.active) return;
         shareChoice=std::min(index,shareLinks.size()-1);
         downloads.restoreQuarkSession();
-        sharePathOpened=Clock::now();
         // Go straight to the file picker; do not route through the
         // intermediate "夸克分享 N" list page.
         shareMenuOpen=false;shareActionOpen=true;shareDirOpen=false;
@@ -833,15 +830,6 @@ int main() {
             ntream::theme::applySidebarLayout(!ntream::theme::sidebarCollapsed);
             touchHeld=touching; dirty=true;
         }
-        // Scrolling filenames must advance on a timer even when no buttons are
-        // pressed. Throttled to ~12 fps for smooth motion without wasting GPU.
-        const auto scrollNow=Clock::now();
-        const bool scrollDue=std::chrono::duration_cast<std::chrono::milliseconds>(scrollNow-lastShareScrollTick).count()>=80;
-        if(scrollDue && (shareMenuOpen || shareActionOpen || shareDirOpen)) {
-            lastShareScrollTick=scrollNow;
-            if(shareActionOpen && !confirmShareSave) dirty=true;
-            if(shareDirOpen) dirty=true;
-        }
         if(shareActionOpen && !previewRequested && !shareJob.active) requestSharePreview();
         if (!downloads.open() && !detail && !filterOpen && !loginOpen &&
             (buttons & HidNpadButton_StickR)) {
@@ -921,11 +909,7 @@ int main() {
                             if (!rows.empty()) {
                                 const auto next=static_cast<std::size_t>(std::clamp(
                                     static_cast<int>(previewCursor)+step,0,static_cast<int>(rows.size())-1));
-                                if (next/5!=previewCursor/5) {
-                                    // Auto page turn on drag across the 5-row window.
-                                    if (next/5>previewCursor/5 && previewCursor/5*5+5<rows.size()) previewCursor=previewCursor/5*5+5;
-                                    else if (next/5<previewCursor/5 && previewCursor>=5) previewCursor-=5;
-                                } else previewCursor=next;
+                                previewCursor=next;
                                 dirty=true;
                             }
                         }
@@ -941,11 +925,10 @@ int main() {
                         if(y>=520 && y<570 && x>=426 && x<994)
                             buttons|=x<710?HidNpadButton_B:HidNpadButton_A;
                     } else if (shareDirOpen) {
-                        // Row geometry matches draw(): y=222 + i*47, height 43.
-                        if(x>=426 && x<994 && y>=222 && y<222+static_cast<int>(shareDirVisibleRows)*47) {
-                            const auto rel=static_cast<std::size_t>((y-222)/47);
-                            const auto row=shareDirFirst()+rel;
-                            if(row<shareDirEntries.size()){
+                        if(x>=426 && x<994 && y>=222 && y<470 && shareDirLoaded){
+                            const auto row=dirNames.hit(y);
+                            if(row<dirNames.end && row<shareDirEntries.size()){
+                                dirty=true;
                                 shareDirSelected=row;
                                 if(shareDirEntries[row].directory) {
                                     shareDirPath.push_back(shareDirEntries[row]);
@@ -957,10 +940,10 @@ int main() {
                     } else if (shareActionOpen) {
                         if (x>=872 && x<994 && y>=162 && y<212) openShareDir();
                         else if (y>=218 && y<268 && x>=820 && x<994) buttons|=HidNpadButton_Y;
-                        else if (x>=418 && x<1006 && y>=276 && y<276+5*44 && !shareJob.active) {
+                        else if (x>=418 && x<1006 && y>=276 && y<496 && !shareJob.active) {
                             const auto rows=previewRows();
-                            const auto row=previewCursor/5*5+static_cast<std::size_t>((y-276)/44);
-                            if(row<rows.size()) {
+                            const auto row=previewNames.hit(y);
+                            if(row<previewNames.end && row<rows.size()) {
                                 previewCursor=row;
                                 if(x<548)togglePreview(rows[row]);else {
                                     if(shareJob.preview.nodes[rows[row]].entry.directory) buttons|=HidNpadButton_A;
@@ -970,9 +953,8 @@ int main() {
                             }
                         } else if(x>=418 && x<1006 && y>=496 && y<520 && !shareJob.active) {
                             const auto rows=previewRows();
-                            if(x<710 && previewCursor>=5) previewCursor-=5;
-                            else if(x>=710 && previewCursor/5*5+5<rows.size())
-                                previewCursor=previewCursor/5*5+5;
+                            if(x<710) previewCursor=previewNames.previous;
+                            else if(previewNames.end<rows.size()) previewCursor=previewNames.end;
                             dirty=true;
                         } else if (x>=426 && x<994 && y>=520 && y<570)
                             buttons|=x<710?HidNpadButton_L:HidNpadButton_R;
@@ -1184,8 +1166,7 @@ int main() {
                 if(buttons & HidNpadButton_B) {
                     if(shareJob.active)shareJob.cancel.store(true);
                     if(previewDirectory!=ntream::QuarkShareRoot){
-                        previewDirectory=shareJob.preview.nodes[previewDirectory].parent;previewCursor=0;previewNameRow=ntream::QuarkShareRoot;
-                        sharePathOpened=Clock::now();
+                        previewDirectory=shareJob.preview.nodes[previewDirectory].parent;previewCursor=0;previewNames={};
                         dirty=true;
                     }else closeShareMenu();
                 } else if(buttons & HidNpadButton_ZR && shareLinks.size()>1) {
@@ -1210,7 +1191,7 @@ int main() {
                         if(buttons & HidNpadButton_X) togglePreview(row);
                         else if(buttons & HidNpadButton_A) {
                             if(shareJob.preview.nodes[row].entry.directory){
-                                previewDirectory=row;previewCursor=0;previewNameRow=ntream::QuarkShareRoot;dirty=true;
+                                previewDirectory=row;previewCursor=0;previewNames={};dirty=true;
                             }else togglePreview(row);
                         }
                     }
@@ -1418,7 +1399,7 @@ int main() {
             dirJob.active=false;
             if(!dirJob.cancel.load(std::memory_order_relaxed)){
                 if(dirJob.result.ok()){
-                    shareDirEntries=std::move(dirJob.result.entries);
+                    shareDirEntries=std::move(dirJob.result.entries);dirNames={};
                     shareDirHasNext=dirJob.result.hasNext;
                     shareDirLoaded=true;
                     if(shareDirSelected>=shareDirEntries.size())
@@ -1943,7 +1924,6 @@ int main() {
                 ui.text(378,510,"验证码不上传、不保存；B 关闭",18,muted,700);
             }
             if(shareMenuOpen || shareActionOpen || shareDirOpen) {
-                const auto panelElapsed=std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now()-sharePathOpened).count();
                 const auto card=ntream::theme::card,cardAlt=ntream::theme::cardElevated;
                 const auto lineColor=ntream::theme::separator;
                 // Shared icons and checkbox are drawn via SearchUi::fileIcon/checkBox.
@@ -1979,23 +1959,20 @@ int main() {
                     } else if(shareDirEntries.empty()){
                         ui.text(426,260,"当前目录为空，可直接选为保存目录",19,muted,570);
                     } else {
-                        for(std::size_t i=shareDirFirst();i<std::min(shareDirEntries.size(),shareDirFirst()+shareDirVisibleRows);++i){
-                            const int rowY=222+static_cast<int>(i-shareDirFirst())*47;
-                            const auto& e=shareDirEntries[i];
+                        dirNames.show(shareDirSelected,shareDirEntries.size(),222,470,540,17,47,
+                            [&](std::size_t i){
+                                const auto& e=shareDirEntries[i];
+                                return (e.directory?"[文件夹] ":"[文件] ")+e.name;
+                            },measureName);
+                        for(auto i=dirNames.first;i<dirNames.end;++i){
+                            const auto& item=dirNames.rows[i];
                             const bool selected=i==shareDirSelected;
                             if(selected){
-                                ui.rect(416,rowY,588,43,ntream::theme::focus);
-                                ui.rect(416,rowY,4,43,accent);
+                                ui.rect(416,item.top,588,item.height-4,ntream::theme::focus);
+                                ui.rect(416,item.top,4,item.height-4,accent);
                             }
-                            if(i>shareDirFirst())ui.rect(426,rowY-2,564,1,RGBA8_MAXALPHA(38,50,72));
-                            const std::string label=(e.directory?"[文件夹] ":"[文件] ")+e.name;
-                            if(selected){
-                                if(shareDirNameSelected!=i){shareDirNameSelected=i;shareDirNameSince=Clock::now();}
-                                const auto selElapsed=std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now()-shareDirNameSince).count();
-                                shareDirNameScrolling=ui.scrollingFilename(434,rowY+8,label,17,accent,540,selElapsed);
-                            }else{
-                                ui.filename(434,rowY+8,label,17,e.directory?white:muted,540);
-                            }
+                            if(i>dirNames.first)ui.rect(426,item.top-2,564,1,RGBA8_MAXALPHA(38,50,72));
+                            drawName(item,434,540,selected?accent:shareDirEntries[i].directory?white:muted);
                         }
                     }
                     ui.text(426,476,shareDirStatus,17,muted,570);
@@ -2033,21 +2010,24 @@ int main() {
 
                         // File list card with separators and accent bar on focus row
                         ui.roundRect(418,274,588,232,ntream::theme::radiusSmall,card);
-                        const auto first=previewCursor/5*5;
-                        for(std::size_t i=first;i<std::min(rows.size(),first+5);++i) {
+                        previewNames.show(previewCursor,rows.size(),276,496,320,18,44,
+                            [&](std::size_t i){return shareJob.preview.nodes[rows[i]].entry.name;},measureName);
+                        const auto first=previewNames.first;
+                        for(auto i=first;i<previewNames.end;++i) {
                             const auto row=rows[i];
                             const auto& entry=shareJob.preview.nodes[row].entry;
                             const auto mark=previewMark(row);
-                            const int y=276+static_cast<int>(i-first)*44;
+                            const auto& item=previewNames.rows[i];
+                            const int y=item.top, center=y+(item.height-4)/2;
                             if(i==previewCursor){
-                                ui.rect(420,y,584,40,ntream::theme::focus);
-                                ui.rect(420,y,4,40,accent);
+                                ui.rect(420,y,584,item.height-4,ntream::theme::focus);
+                                ui.rect(420,y,4,item.height-4,accent);
                             }
                             if(i>first)ui.rect(432,y-2,562,1,RGBA8_MAXALPHA(38,50,72));
-                            ui.checkBox(432,y+12,18,mark!=0,accent);
+                            ui.checkBox(432,center-9,18,mark!=0,accent);
                             const auto fmt=ntream::gamePackageFormat(entry.name);
                             const bool nro=!entry.directory && fmt==ntream::GamePackageFormat::Unsupported && ntream::isNroName(entry.name);
-                            ui.fileIcon(460,y+9,entry.directory?0:fmt!=ntream::GamePackageFormat::Unsupported?1:nro?2:3,i==previewCursor);
+                            ui.fileIcon(460,center-12,entry.directory?0:fmt!=ntream::GamePackageFormat::Unsupported?1:nro?2:3,i==previewCursor);
                             const char* kindLabel=entry.directory?"目录":
                                 fmt==ntream::GamePackageFormat::Nsp?"NSP":
                                 fmt==ntream::GamePackageFormat::Nsz?"NSZ":
@@ -2057,22 +2037,14 @@ int main() {
                             const auto tagColor=entry.directory?RGBA8_MAXALPHA(224,184,93):
                                 fmt!=ntream::GamePackageFormat::Unsupported?accent:
                                 nro?RGBA8_MAXALPHA(102,176,255):muted;
-                            ui.text(494,y+11,kindLabel,15,tagColor,52);
-                            const int nameWidth=entry.directory?378:262;
-                            if(i==previewCursor) {
-                                const auto now=Clock::now();
-                                if(previewNameRow!=row) {previewNameRow=row;previewNameSince=now;}
-                                const auto elapsedName=std::chrono::duration_cast<std::chrono::milliseconds>(now-previewNameSince).count();
-                                previewNameScrolling=ui.scrollingFilename(552,y+9,entry.name,18,white,nameWidth,elapsedName);
-                            } else {
-                                ui.filename(552,y+9,entry.name,18,white,nameWidth);
-                            }
-                            if(entry.directory) ui.icon(960,y+9,18,22,muted);
-                            else ui.text(826,y+11,ntream::formatDownloadBytes(entry.bytes),15,muted,120,true);
+                            ui.text(494,center-10,kindLabel,15,tagColor,52);
+                            drawName(item,552,320,white);
+                            if(entry.directory) ui.icon(960,center-12,18,22,muted);
+                            else ui.text(878,center-10,ntream::formatDownloadBytes(entry.bytes),15,muted,114,true);
                         }
                         if(rows.empty())ui.text(434,375,"目录为空",17,muted,550);
                         if(first>0){ui.icon(438,498,18,21,accent);ui.text(464,498,"上一页",15,accent,100);}
-                        if(first+5<rows.size()){ui.text(860,498,"下一页",15,accent,100);ui.icon(964,498,18,22,accent);}
+                        if(previewNames.end<rows.size()){ui.text(860,498,"下一页",15,accent,100);ui.icon(964,498,18,22,accent);}
                     }
                     const auto buttonColor=count && !shareJob.active?ntream::theme::focus:ntream::theme::cardElevated;
                     ui.rect(424,518,572,1,lineColor);
