@@ -83,7 +83,7 @@ $(TARGET).elf: $(BUILD)/cloud_auth.o $(BUILD)/qrcodegen.o $(BUILD)/cloud.o $(BUI
 	$(CXX) $(LDFLAGS) $^ -lcurl -lwebp $(FREETYPE_LIBS) -lzstd -lz -lm -lnx -o $@
 
 $(TARGET).nacp: Makefile
-	nacptool --create "Ntream" "Ntream contributors" "0.2.11" $@
+	nacptool --create "Ntream" "Ntream contributors" "0.2.12" $@
 
 $(TARGET).nro: $(TARGET).elf $(TARGET).nacp $(wildcard resources/*)
 	elf2nro $(TARGET).elf $@ --nacp=$(TARGET).nacp --romfsdir=resources

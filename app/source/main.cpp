@@ -28,7 +28,7 @@
 
 namespace {
 using namespace ntream;
-constexpr const char* Version = "0.2.11";
+constexpr const char* Version = "0.2.12";
 std::string readFile(const std::string& path, std::size_t limit) {
     std::ifstream file(path, std::ios::binary);
     if (!file) throw std::runtime_error("Cannot open configuration/resource file");
@@ -282,7 +282,7 @@ int main() {
     if (!ui.initialize()) {
         ui.close();
         consoleInit(nullptr);
-        std::printf("Ntream v0.2.11: graphics/shared font initialization failed. Press + to exit.\n");
+        std::printf("Ntream v0.2.12: graphics/shared font initialization failed. Press + to exit.\n");
         padConfigureInput(1, HidNpadStyleSet_NpadStandard);
         PadState fallbackPad;
         padInitializeDefault(&fallbackPad);
@@ -357,12 +357,14 @@ int main() {
     auto busy = [&] {
         return std::any_of(jobs.begin(), jobs.end(), [](const auto& job) { return !job->collected; });
     };
+    bool showingPreviousPage=false;
     auto recompute = [&] {
         std::string previousSource, previousUrl;
-        if (selected < games.size() && !games[selected].listings.empty()) {
+        if (!showingPreviousPage && selected < games.size() && !games[selected].listings.empty()) {
             previousSource = games[selected].listings.front().sourceId;
             previousUrl = games[selected].listings.front().pageUrl;
         }
+        showingPreviousPage=false;
         games = mode == BrowseMode::Search || !nativeBrowse() ? aggregateGames(loaded, mode, query) : siteGames(loaded);
         const auto previous = std::find_if(games.begin(), games.end(), [&](const auto& game) {
             return std::any_of(game.listings.begin(), game.listings.end(), [&](const auto& listing) {
@@ -382,14 +384,15 @@ int main() {
     auto cacheable = [](const std::string& url) { return !url.empty() && url.find("order=rand") == std::string::npos; };
     auto load = [&] {
         if (busy()) return;
-        loaded.clear(); jobs.clear(); games.clear(); selected = 0; detail = false; detailSource = 0;
+        loaded.clear(); jobs.clear(); if(!showingPreviousPage) games.clear(); selected = 0; detail = false; detailSource = 0;
         if (!configurationReady) {
+            showingPreviousPage=false; games.clear();
             message = "Invalid sources.json. Fix it and restart.";
             dirty = true;
             return;
         }
         message.clear();
-        if (!networkReady) { message = "Network initialization failed"; dirty = true; return; }
+        if (!networkReady) { showingPreviousPage=false; games.clear(); message = "Network initialization failed"; dirty = true; return; }
         const bool force = forceReload; forceReload = false;
         for (const auto& source : sourcesForMode(sources, mode, prefs)) {
             auto job = std::make_unique<Job>();
@@ -414,15 +417,17 @@ int main() {
             }
             jobs.push_back(std::move(job));
         }
-        recompute();
+        if(!showingPreviousPage || !loaded.empty() || !busy()) recompute();
+        dirty=true;
     };
     // At most one generation of workers runs at a time. A new selection is
     // shown immediately, but late results from the old selection are discarded.
-    auto requestReload = [&] {
+    auto requestReload = [&](bool turningPage=false) {
+        showingPreviousPage=turningPage && !games.empty();
         if (!busy()) { pendingLoad = false; load(); return; }
         pendingLoad = true;
         for (auto& job : jobs) if (!job->collected) job->cancel.store(true,std::memory_order_relaxed);
-        loaded.clear(); games.clear(); selected = 0; detail = false; detailSource = 0;
+        loaded.clear(); if(!showingPreviousPage) games.clear(); selected = 0; detail = false; detailSource = 0;
         message.clear(); dirty = true;
     };
     auto switchSource = [&](std::size_t index) {
@@ -875,7 +880,7 @@ int main() {
             pageJumpChoice=page; wheelOffset=0; pageJumpOpen=true; wheelConsumed=true; buttons=0; dirty=true;
         } else if(pageJumpOpen){
             auto selectPage=[&]{
-                if(page!=pageJumpChoice){page=pageJumpChoice;selected=0;sourceFocus=false;requestReload();}
+                if(page!=pageJumpChoice){page=pageJumpChoice;selected=0;sourceFocus=false;requestReload(true);}
                 pageJumpOpen=false;
             };
             if(buttons&HidNpadButton_B) pageJumpOpen=false;
@@ -1328,6 +1333,7 @@ int main() {
         }
         {
             bool reload = false;
+            bool turningPage=false;
             if (buttons & HidNpadButton_Y) {
                 forceReload = true;
                 // Refresh feed and retry failures, keep good thumbnails.
@@ -1338,9 +1344,9 @@ int main() {
                 reload = true;
             }
             if ((buttons & HidNpadButton_R) && !detail && !busy() && mode != BrowseMode::Search &&
-                page < (nativeBrowse() ? 10000U : 100U)) { ++page; selected=0; sourceFocus=false; reload = true; }
+                page < (nativeBrowse() ? 10000U : 100U)) { ++page; turningPage=true; selected=0; sourceFocus=false; reload = true; }
             if ((buttons & HidNpadButton_L) && !detail && !busy() && mode != BrowseMode::Search && page > 1) {
-                --page; selected=0; sourceFocus=false; reload = true;
+                --page; turningPage=true; selected=0; sourceFocus=false; reload = true;
             }
             if (buttons & HidNpadButton_Minus) {
                 SwkbdConfig keyboard;
@@ -1355,7 +1361,7 @@ int main() {
                     if (R_SUCCEEDED(result) && text[0]) { query = text; mode = BrowseMode::Search; page = 1; sourceFocus = false; reload = true; }
                 } else { message = "Keyboard unavailable in this mode"; dirty = true; }
             }
-            if (reload) requestReload();
+            if (reload) requestReload(turningPage && mode!=BrowseMode::Search);
         }
         {
             if (!detail && !games.empty()) {
@@ -1376,7 +1382,7 @@ int main() {
                 if ((buttons & HidNpadButton_R) && detailSource + 1 < count) { ++detailSource; dirty = true; }
                 if ((buttons & HidNpadButton_L) && detailSource > 0) { --detailSource; dirty = true; }
             }
-            if ((buttons & HidNpadButton_A) && !games.empty()) {
+            if ((buttons & HidNpadButton_A) && !showingPreviousPage && !games.empty()) {
                 if (!detail) { detail = true; detailSource = 0; resetDetail(); }
             }
         }
@@ -1613,7 +1619,7 @@ int main() {
             const int activeSidebar = 0;
             if (detail && !games.empty()) refreshShareLinks();
             // Button hints live in the sidebar, per mode and detail state.
-            const char* browseHints[] = {"L/R 翻页  L+R 选页","ZL/ZR  切源","X  筛选","Y  刷新","A  详情","B  返回"};
+            const char* browseHints[] = {"L/R  翻页","L+R  选页","ZL/ZR  切源","X  筛选","Y  刷新","A  详情","B  返回"};
             const char* searchHints[] = {"ZL/ZR  换页","X  返回最新","Y  刷新","A  详情"};
             const char* detailHintsShare[] = {"X  转存分享","←/→  截图","↑/↓  滚动","L/R  来源","Y  重试","B  返回"};
             const char* detailHintsPlain[] = {"←/→  截图","↑/↓  滚动","L/R  来源","Y  重试","B  返回"};
@@ -1622,7 +1628,7 @@ int main() {
             const char* const* hints = detail ? (detailPlain ? detailHintsPlain : detailHintsShare)
                 : mode == BrowseMode::Search ? searchHints : browseHints;
             ui.drawSidebar(activeSidebar, Version, hints,
-                detail ? (detailPlain ? 5 : 6) : (mode == BrowseMode::Search ? 4 : 6));
+                detail ? (detailPlain ? 5 : 6) : (mode == BrowseMode::Search ? 4 : 7));
             // Top area: sources at the very top, theme toggle at right, then filters + page.
             if (detail) {
                 const int left=ntream::theme::sidebarWidth;
@@ -1723,7 +1729,7 @@ int main() {
                     // Page indicator pill, tap to jump. M = furthest known page.
                     ui.roundRect(pageX, 16, pageW, 40, ntream::theme::radiusPill,
                         pageJumpOpen ? ntream::theme::focus : ntream::theme::card, 220);
-                    ui.text(pageX+12, 24, "第 " + std::to_string(page) + " 页", 17, mint, pageW-24);
+                    ui.text(pageX+12, 24, (showingPreviousPage?"加载 ":"第 ") + std::to_string(page) + " 页", 17, mint, pageW-24);
                 }
             }
             if (detail && !games.empty()) {
@@ -1889,11 +1895,13 @@ int main() {
                 constexpr int px=1010,pw=220;
                 ui.roundRect(px,wheelY,pw,220,16,ntream::theme::cardElevated);
                 ui.roundRect(px+8,wheelY+88,pw-16,44,12,ntream::theme::focus);
+                ui.text(px+30,wheelY+98,"第",20,white,28);
+                ui.text(px+pw-54,wheelY+98,"页",20,white,28);
                 ui.clipVertical(wheelY,wheelY+220);
                 for(int i=-2;i<=2;++i){
                     const int value=int(pageJumpChoice)+i;
                     if(value<1 || value>pageLimit) continue;
-                    const auto label="第 "+std::to_string(value)+" 页";
+                    const auto label=std::to_string(value);
                     const int size=i==0?24:18;
                     ui.text(px+(pw-ui.textWidth(label,size))/2,wheelY+(i+2)*44+wheelOffset+(44-size)/2-2,label,size,i==0?accent:muted,pw);
                 }
