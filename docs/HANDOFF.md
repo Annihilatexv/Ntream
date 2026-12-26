@@ -932,6 +932,8 @@ Actions #269 (52005352615) 编译与主机测试通过，已部署 v0.2.27 并�
 - 本地用 curl/posix stub 以 -std=c++17 -Wall -Wextra -Werror -fsyntax-only 校验通过（抓出并修复了 #4 字段错位）。
 - 版本号同步 0.2.31。
 
+构建与部署：提交 `edcd9ea`（预分配方案）+ `257d614`（Switch newlib 需显式 extern "C" 声明 ftruncate，libnx devoptab 实际实现了 ftruncate_r→fsFileSetSize），[Actions #263](https://github.com/Annihilatexv/Ntream/actions/runs/52022582018) `build` 与 `host-tests` 均 success（host-tests 覆盖预分配 range 六端点内容精确匹配 + .seg 零残留）。产物 `Ntream-v0.2.31`（ID `17941360738`），NRO 4,113,884 字节，SHA-256 `84b7e608f63cc24da252834747fca95db9a2d06337685ffb248be9e941737c3b`，内嵌 `Ntream/0.2.31`。已部署至 `192.168.1.171:5000`，上传/最终回读哈希一致；旧版备份 `Ntream-before-v0.2.31.nro`。待真机验收大文件并发下载：download-speed.log 应显示 Mode: six ranges 且 Completed: 1。
+
 ## v0.2.30 分片并发下载（完善下载器）
 
 - 用户要求不要逃避问题，要「既加速又能完成」的完善下载器。改为分片方案替代 v0.2.29 的直接禁用：
