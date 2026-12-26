@@ -820,6 +820,8 @@ main 4b976ad，Actions #244 (51928900502) build 与 host-tests 均成功，产�
 - tests/search_test.cpp 增至 96 checks（新增 /go 入口匹配、域名拒绝、window.location 解析与拒绝、合成 bdp-container + &#038; 实体内嵌夸克链接提取），本机全部通过。
 - 版本号同步 0.2.16。
 
+构建与部署：提交 `efda4d5`，[Actions #251](https://github.com/Annihilatexv/Ntream/actions/runs/51959258324) `build` 与 `host-tests` 均 success。产物 `Ntream-v0.2.16`（ID `17916007606`），ZIP SHA-256 `73cca1af5ab703aa64981e70b9d0a268fcfff43880ae3d218d5904ed05d1cb27`，NRO 4,093,404 字节，SHA-256 `938423a18c9192e8622f92e40f7ba20a475038775e6f0ada2fc312d30352cf52`，内嵌 `Ntream/0.2.16`。已部署至 `192.168.1.171:5000`，上传回读与最终回读哈希一致；旧版备份 `Ntream-before-v0.2.16.nro`。待真机打开 18165 详情页验收。
+
 ## v0.2.15 详情页滚动条贴右
 
 - main.cpp 详情滚动条 x：contentRight-8 → 1272（8px 宽，右缘 1280）。其余沿用 v0.2.14（跨源收藏 favorites.json + 详情页收藏胶囊 1078..1200 触摸区）。
