@@ -817,6 +817,8 @@ main 4b976ad，Actions #244 (51928900502) build 与 host-tests 均成功，产�
 - 端到端实测：使用真机 quark-session.dat cookie，直接提交顶层文件夹 fid+share_fid_token 到根目录，save 任务 poll status=2 成功完成。
 - 版本号同步 0.2.17。
 
+构建与部署：提交 `ed48fa2`，[Actions #253](https://github.com/Annihilatexv/Ntream/actions/runs/51970137704) `build` 与 `host-tests` 均 success。产物 `Ntream-v0.2.17`（ID `17920437821`），ZIP SHA-256 `e291630458621bc6ec537f22ed9f92e526325534d1c0ec33c5e3d205616d8833`，NRO 4,093,404 字节，SHA-256 `2bc7014d633a24c8d8e6221bf264fa1ea4364640bdb279445cefed001c0bdeae`，内嵌 `Ntream/0.2.17`。已部署至 `192.168.1.171:5000`，上传回读与最终回读哈希一致；旧版备份 `Ntream-before-v0.2.17.nro`。待真机复测转存。
+
 ## v0.2.16 Gamer520 二级下载页资源
 
 依据 docs/superpowers/plans/2026-12-26-gamer520-secondary-resource.md 执行，已用真实网络请求与本地 C++ 链路验证：
