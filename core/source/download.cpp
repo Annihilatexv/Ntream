@@ -66,6 +66,7 @@ struct Writer {
     std::size_t responseCount = 0;
     bool tooLarge = false, ioFailed = false, expectedKnown = false;
     bool writePaused = false;
+    int ioError = 0;
 };
 size_t recordResponse(char* data, size_t size, size_t count, void* opaque) {
     auto& writer = *static_cast<Writer*>(opaque);
@@ -95,7 +96,7 @@ size_t receive(char* data, size_t size, size_t count, void* opaque) {
         if (w.progress.cancel.load(std::memory_order_relaxed)) return 0;
         const auto n = write(w.fd,data+offset,bytes-offset);
         if (n<0 && errno==EINTR) continue;
-        if (n<=0) {w.ioFailed=true;return 0;}
+        if (n<=0) {w.ioFailed=true;w.ioError=n<0?errno:EIO;return 0;}
         offset+=static_cast<size_t>(n);
         w.written+=static_cast<std::uint64_t>(n);
         w.progress.received.store(w.written,std::memory_order_relaxed);
@@ -166,6 +167,7 @@ size_t rangeBody(char* data, size_t size, size_t count, void* opaque) {
         const auto offset = static_cast<off_t>(part.first + part.written);
         if (lseek(writer.fd, offset, SEEK_SET) != offset) {
             writer.ioFailed = true;
+            writer.ioError = errno;
             return 0;
         }
         std::size_t done = 0;
@@ -175,6 +177,7 @@ size_t rangeBody(char* data, size_t size, size_t count, void* opaque) {
             if (n < 0 && errno == EINTR) continue;
             if (n <= 0) {
                 writer.ioFailed = true;
+                writer.ioError = n<0?errno:EIO;
                 return 0;
             }
             done += static_cast<std::size_t>(n);
@@ -387,6 +390,7 @@ static DownloadResult transferFile(const std::string& url,const std::string& dir
     long redirects = 0;
     RangeSpeeds speeds;
     bool ranged = false;
+    int rangeIoError = 0;
     const bool tryRange = session && expected >= 1024 * 1024 &&
         expected <= static_cast<std::uint64_t>(std::numeric_limits<off_t>::max());
     if (curl) {
@@ -440,7 +444,7 @@ static DownloadResult transferFile(const std::string& url,const std::string& dir
         const auto host = std::string_view(url).substr(8, hostEnd - 8);
         const auto isQuark = host == "quark.cn" ||
             (host.size() > 9 && host.substr(host.size() - 9) == ".quark.cn");
-        option(CURLOPT_USERAGENT,session && isQuark ? kQuarkDriveUserAgent : "Ntream/0.2.27");
+        option(CURLOPT_USERAGENT,session && isQuark ? kQuarkDriveUserAgent : "Ntream/0.2.28");
         option(CURLOPT_HEADERFUNCTION,&recordResponse);
         option(CURLOPT_HEADERDATA,&writer);
         option(CURLOPT_WRITEFUNCTION,&receive);
@@ -455,10 +459,19 @@ static DownloadResult transferFile(const std::string& url,const std::string& dir
             // The common completion checks require a successful full file.
             code = CURLE_OK;
             status = 200;
-        } else if (!writer.ioFailed && !progress.cancel.load()) {
-            if (tryRange && lseek(fd, 0, SEEK_SET) != 0) {
-                writer.ioFailed = true;
-            } else {
+        } else if (!progress.cancel.load()) {
+            if(tryRange){
+                rangeIoError=writer.ioError;
+                // Restart from a clean file. SD filesystems may reject seeks beyond EOF.
+                if(close(fd)!=0){writer.ioFailed=true;writer.ioError=errno;fd=-1;}
+                else {
+                    fd=open(partial.c_str(),O_WRONLY|O_TRUNC);
+                    writer.fd=fd;
+                    writer.ioFailed=fd<0;
+                    writer.ioError=fd<0?errno:0;
+                }
+            }
+            if(!writer.ioFailed){
                 writer.written = 0;
                 progress.received.store(0);
                 code = setup == CURLE_OK ? performTransfer(curl, progress, writer.writePaused) : setup;
@@ -471,12 +484,12 @@ static DownloadResult transferFile(const std::string& url,const std::string& dir
         curl_easy_getinfo(curl,CURLINFO_REDIRECT_COUNT,&redirects);
         curl_easy_cleanup(curl);
     }
-    if (close(fd) != 0) writer.ioFailed = true;
+    if (fd>=0 && close(fd)!=0){writer.ioFailed=true;writer.ioError=errno;}
     std::string error;
     if (progress.cancel.load()) error = "Download cancelled";
     else if (writer.tooLarge) error = session?"Download exceeds expected file size":"File exceeds FAT32-compatible limit";
     else if (code == CURLE_FILESIZE_EXCEEDED) error = "File exceeds FAT32-compatible limit";
-    else if (writer.ioFailed) error = "SD write failed";
+    else if (writer.ioFailed) error = "SD write failed (error " + std::to_string(writer.ioError) + ")";
     else if (status != 0 && status != 200) error = "HTTP " + std::to_string(status);
     else if (code != CURLE_OK) error = curl_easy_strerror(code);
     else if (status != 200) error = "Unexpected HTTP response";
@@ -489,7 +502,7 @@ static DownloadResult transferFile(const std::string& url,const std::string& dir
 #ifdef NTREAM_SWITCH
     if (session && !progress.cancel.load() && (error.empty() || tryRange)) {
         if (auto* log = std::fopen("sdmc:/switch/Ntream/download-speed.log", "w")) {
-            std::fprintf(log, "Ntream 0.2.27\nMode: %s\nCompleted: %d\nRanges: %d\n",
+            std::fprintf(log, "Ntream 0.2.28\nMode: %s\nCompleted: %d\nRanges: %d\n",
                 ranged ? (speeds.lanes == 6 ? "six ranges" : speeds.lanes == 4 ? "four ranges" : "two ranges") :
                     tryRange ? "single fallback" : "single",
                 error.empty() ? 1 : 0, speeds.lanes);
@@ -506,11 +519,12 @@ static DownloadResult transferFile(const std::string& url,const std::string& dir
         if (session && !progress.cancel.load()) {
             const auto summary = " | transfer HTTP " + std::to_string(status) +
                 " | redirects " + std::to_string(redirects) +
-                " | curl " + std::to_string(static_cast<int>(code));
+                " | curl " + std::to_string(static_cast<int>(code)) +
+                " | range SD " + std::to_string(rangeIoError) + " | transfer SD " + std::to_string(writer.ioError);
 #ifdef NTREAM_SWITCH
             // Keep only the latest failed transfer. Never write request headers or URLs.
             if (auto* log = std::fopen("sdmc:/switch/Ntream/download-diagnostic.log", "w")) {
-                std::fprintf(log, "Ntream 0.2.27%s\nResponse statuses:", summary.c_str());
+                std::fprintf(log, "Ntream 0.2.28%s\nResponse statuses:", summary.c_str());
                 for (std::size_t i = 0; i < writer.responseCount; ++i)
                     std::fprintf(log, " %ld", writer.responses[i]);
                 std::fprintf(log, "\nExpected bytes: %llu\nWritten bytes: %llu\n",
