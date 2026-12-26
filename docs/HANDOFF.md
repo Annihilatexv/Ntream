@@ -791,3 +791,5 @@ v0.2.10 详情页贴顶横幅按标题行数增高，来源与资源数量合并
 ## v0.2.11
 
 v0.2.11 全屏预览隐藏主题按钮，封面优先加载当前页并预取下一屏，详情背景平滑缩放。点击页码或同时按 L+R 打开滚轮，上下选择、A 确认、B 返回。
+
+v0.2.11 已从 main ce4ab3c 的 Actions #243 (51924933898) 部署，build 和 host-tests 均成功。NRO 回读 SHA-256 cab6c38d6f041f43bdbeed576ffd78849dd54802ecad6e6c834b4f01fcf7a78c，原 v0.2.10 备份 Ntream-before-v0.2.11-51924933898.nro。Windows 计划任务 Ntream Deploy Successful Build 每五分钟检查新构建。真机 UI 待重新打开确认。
