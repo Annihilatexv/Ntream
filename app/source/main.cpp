@@ -29,7 +29,7 @@
 
 namespace {
 using namespace ntream;
-constexpr const char* Version = "0.2.16";
+constexpr const char* Version = "0.2.17";
 std::string readFile(const std::string& path, std::size_t limit) {
     std::ifstream file(path, std::ios::binary);
     if (!file) throw std::runtime_error("Cannot open configuration/resource file");
@@ -326,7 +326,7 @@ int main() {
     if (!ui.initialize()) {
         ui.close();
         consoleInit(nullptr);
-        std::printf("Ntream v0.2.16: graphics/shared font initialization failed. Press + to exit.\n");
+        std::printf("Ntream v0.2.17: graphics/shared font initialization failed. Press + to exit.\n");
         padConfigureInput(1, HidNpadStyleSet_NpadStandard);
         PadState fallbackPad;
         padInitializeDefault(&fallbackPad);
@@ -637,6 +637,21 @@ int main() {
             if(hasChildren)shareJob.selected[i]=any;
         }
         dirty=true;
+    };
+    auto enterPreviewFolder=[&](std::size_t row) {
+        if(row>=shareJob.preview.nodes.size() || !shareJob.preview.nodes[row].entry.directory) return;
+        if(!shareJob.preview.nodes[row].expanded) {
+            std::string loadError;
+            auto session=downloads.quarkSession();
+            const auto oldSize=shareJob.preview.nodes.size();
+            if(!ntream::loadQuarkShareFolder(shareJob.preview,row,session,loadError)) {
+                shareHint=loadError.empty()?"读取分享子目录失败":loadError;
+                dirty=true; return;
+            }
+            if(shareJob.preview.nodes.size()>oldSize)
+                shareJob.selected.insert(shareJob.selected.end(),shareJob.preview.nodes.size()-oldSize,true);
+        }
+        previewDirectory=row;previewCursor=0;previewNames={};shareHint.clear();dirty=true;
     };
     auto resetPreview=[&] {
         previewNames={};shareHint.clear();
@@ -1071,7 +1086,7 @@ int main() {
                             if(row<previewNames.end && row<rows.size()) {
                                 previewCursor=row;
                                 if(x<548)togglePreview(rows[row]);else {
-                                    if(shareJob.preview.nodes[rows[row]].entry.directory) buttons|=HidNpadButton_A;
+                                    if(shareJob.preview.nodes[rows[row]].entry.directory) enterPreviewFolder(rows[row]);
                                     else togglePreview(rows[row]);
                                 }
                                 dirty=true;
@@ -1283,7 +1298,7 @@ int main() {
                 if(buttons & HidNpadButton_B) {
                     if(shareJob.active)shareJob.cancel.store(true);
                     if(previewDirectory!=ntream::QuarkShareRoot){
-                        previewDirectory=shareJob.preview.nodes[previewDirectory].parent;previewCursor=0;previewNames={};
+                        previewDirectory=shareJob.preview.nodes[previewDirectory].parent;previewCursor=0;previewNames={};shareHint.clear();
                         dirty=true;
                     }else closeShareMenu();
                 } else if(buttons & HidNpadButton_ZR && shareLinks.size()>1) {
@@ -1307,9 +1322,8 @@ int main() {
                         const auto row=rows[previewCursor];
                         if(buttons & HidNpadButton_X) togglePreview(row);
                         else if(buttons & HidNpadButton_A) {
-                            if(shareJob.preview.nodes[row].entry.directory){
-                                previewDirectory=row;previewCursor=0;previewNames={};dirty=true;
-                            }else togglePreview(row);
+                            if(shareJob.preview.nodes[row].entry.directory) enterPreviewFolder(row);
+                            else togglePreview(row);
                         }
                     }
                 }
@@ -1497,7 +1511,7 @@ int main() {
             shareJob.active=false;
             if(shareJob.previewOnly) {
                 if(!shareJob.cancel.load() && shareJob.preview.error.empty())
-                    shareJob.selected.assign(shareJob.preview.nodes.size(),false);
+                    shareJob.selected.assign(shareJob.preview.nodes.size(),true);
             } else if(!shareJob.error.empty()) {
                 message="夸克转存失败："+shareJob.error;
                 shareJob.status.clear();

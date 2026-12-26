@@ -809,6 +809,14 @@ v0.2.12 翻页滚轮仅移动数字，组合键提示分行。翻页请求期间
 
 main 4b976ad，Actions #244 (51928900502) build 与 host-tests 均成功，产物 17903823895 已下载，ZIP 与 NRO 校验通过。部署时暂存文件回读成功，FTP 重命名旧版返回 553 Device or resource busy，正式安装文件回读仍为 v0.2.11。
 
+## v0.2.17 夸克分享转存修复
+
+- 根因定位（实测复现）：18165 二级页夸克分享顶层是 1 个文件夹，但其子目录含 273 个 DLC 文件；旧 previewQuarkShare 递归遍历全树，遇 tree.nodes.size()>=200 返回 false，报「分享目录读取失败或超过 200 项 / 8 层」。
+- 修复：QuarkShareNode 增加 expanded 字段；新增 loadQuarkShareFolder(tree, folderIndex, session, error, cancel) 只拉指定目录的直子项（分页读直子，上限 10 页，不做深层递归）；previewQuarkShare 只读根目录。saveSelectedQuarkShare 对 all[i] 直接提交 fid/share_fid_token，天然支持未展开文件夹整体转存。
+- main.cpp 新增 enterPreviewFolder(row) 统一处理触控与 A 键进入目录（未展开则同步拉取该层并把新增子项默认勾选为 true）；初始 selected 默认全 true。清理了临时 cookie 文件。
+- 端到端实测：使用真机 quark-session.dat cookie，直接提交顶层文件夹 fid+share_fid_token 到根目录，save 任务 poll status=2 成功完成。
+- 版本号同步 0.2.17。
+
 ## v0.2.16 Gamer520 二级下载页资源
 
 依据 docs/superpowers/plans/2026-12-26-gamer520-secondary-resource.md 执行，已用真实网络请求与本地 C++ 链路验证：

@@ -68,6 +68,7 @@ inline constexpr std::size_t QuarkShareRoot=static_cast<std::size_t>(-1);
 struct QuarkShareNode {
     QuarkShareEntry entry;
     std::size_t parent=QuarkShareRoot;
+    bool expanded=true; // directories start unexpanded so only listed levels are fetched
 };
 struct QuarkShareTree {
     std::string pwdId, token, error;
@@ -75,6 +76,10 @@ struct QuarkShareTree {
 };
 QuarkShareTree previewQuarkShare(const std::string& session,const std::string& url,
                                 const std::atomic<bool>* cancel);
+// Loads the direct children of a directory node (pdir_fid = its fid) into tree
+// without recursing, so large DLC shares never hit a global node cap.
+bool loadQuarkShareFolder(QuarkShareTree& tree, std::size_t folderIndex,
+                          const std::string& session, std::string& error, const std::atomic<bool>* cancel = nullptr);
 QuarkSaveResult saveSelectedQuarkShare(const std::string& session,const QuarkShareTree& tree,
     const std::vector<bool>& selected,const std::string& destination,const std::atomic<bool>* cancel);
 std::vector<CloudEntry> collectQuarkDownloads(const std::string& session,const std::string& parent,

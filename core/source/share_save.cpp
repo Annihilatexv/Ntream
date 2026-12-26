@@ -508,6 +508,41 @@ QuarkSaveResult saveQuarkShare(const std::string& session, const std::string& sh
     return out;
 }
 
+namespace {
+// Fetch only direct children of `sourceFid` ("0" for root) into a mutable tree.
+bool appendQuarkShareFolder(QuarkShareTree& tree, const std::string& sourceFid,
+                            std::size_t parentIndex, const std::string& session,
+                            const std::atomic<bool>* cancel, std::string& error) {
+    std::string body;
+    long http=0;
+    bool auth=false;
+    std::size_t count=0;
+    std::vector<QuarkShareNode> additions;
+    for(unsigned page=1;page<=10;++page) {
+        const auto endpoint=quarkShareDetailUrl(tree.pwdId,tree.token,page,sourceFid);
+        if(endpoint.empty() || !requestJson(session,endpoint,false,{},cancel,body,http,auth)) {
+            error="读取分享子目录失败 (HTTP "+std::to_string(http)+")"; return false;
+        }
+        auto listing=parseQuarkShareDetail(body);
+        if(!listing.ok()){ error=listing.error.empty()?"分享目录解析失败":listing.error; return false; }
+        count+=listing.entries.size();
+        for(auto& entry:listing.entries) {
+            const bool isDir=entry.directory;
+            QuarkShareNode node{std::move(entry),parentIndex,false};
+            if(!isDir) node.expanded=true;
+            additions.push_back(std::move(node));
+        }
+        if(listing.total ? count>=listing.total : listing.entries.size()<50) {
+            for(auto& n:additions) tree.nodes.push_back(std::move(n));
+            return true;
+        }
+        if(listing.entries.empty()){ error="分享目录列表不完整"; return false; }
+    }
+    error="分享目录分页超出支持范围";
+    return false;
+}
+} // namespace
+
 QuarkShareTree previewQuarkShare(const std::string& session,const std::string& url,
                                 const std::atomic<bool>* cancel) {
     QuarkShareTree tree;
@@ -523,31 +558,22 @@ QuarkShareTree previewQuarkShare(const std::string& session,const std::string& u
     }
     tree.token=parseQuarkShareToken(body,auth);
     if(tree.token.empty()){tree.error="分享已失效或提取码不正确";return tree;}
-    std::set<std::string> seen;
-    auto read=[&](auto&& self,const std::string& fid,std::size_t parent,unsigned depth)->bool {
-        if(depth>8 || (cancel && cancel->load())) return false;
-        std::size_t count=0;
-        for(unsigned page=1;page<=10;++page) {
-            const auto endpoint=quarkShareDetailUrl(tree.pwdId,tree.token,page,fid);
-            if(endpoint.empty() || !requestJson(session,endpoint,false,{},cancel,body,http,auth)) return false;
-            auto listing=parseQuarkShareDetail(body);
-            if(!listing.ok())return false;
-            count+=listing.entries.size();
-            for(auto& entry:listing.entries) {
-                if(tree.nodes.size()>=200 || !seen.insert(entry.fid).second)return false;
-                const auto index=tree.nodes.size();
-                const auto childId=entry.fid;
-                const bool directory=entry.directory;
-                tree.nodes.push_back({std::move(entry),parent});
-                if(directory && !self(self,childId,index,depth+1))return false;
-            }
-            if(listing.total ? count>=listing.total : listing.entries.size()<50) return true;
-            if(listing.entries.empty()) return false;
-        }
-        return false;
-    };
-    if(!read(read,"0",QuarkShareRoot,0)) tree.error="分享目录读取失败或超过 200 项 / 8 层";
+    // Only list the root level; subfolders are fetched on demand. Large DLC
+    // folders (200+ entries) never blow a global tree cap and transferring a
+    // folder submits its own fid/share_fid_token directly.
+    std::string error;
+    if(!appendQuarkShareFolder(tree,"0",QuarkShareRoot,session,cancel,error)) tree.error=error;
     return tree;
+}
+
+bool loadQuarkShareFolder(QuarkShareTree& tree, std::size_t folderIndex,
+                          const std::string& session, std::string& error, const std::atomic<bool>* cancel) {
+    if(folderIndex>=tree.nodes.size() || tree.nodes[folderIndex].entry.directory==false) return false;
+    if(tree.nodes[folderIndex].expanded) return true;
+    if(!validQuarkSession(session) || !validToken(tree.token)) { error="夸克会话无效，请重新登录"; return false; }
+    if(!appendQuarkShareFolder(tree,tree.nodes[folderIndex].entry.fid,folderIndex,session,cancel,error)) return false;
+    tree.nodes[folderIndex].expanded=true;
+    return true;
 }
 
 QuarkSaveResult saveSelectedQuarkShare(const std::string& session,const QuarkShareTree& tree,
