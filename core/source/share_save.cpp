@@ -638,7 +638,9 @@ QuarkSaveResult saveSelectedQuarkShare(const std::string& session,const QuarkSha
             const auto existing=listQuarkFolder(session,target,page,cancel);
             if(!existing.ok()){out.error="无法检查目标目录，请重试";return false;}
             for(const auto& entry:existing.entries) if(names.count(entry.name)) {
-                out.error="目标已有同名文件或文件夹，请更改保存目录";
+                out.conflictName=entry.name;
+                out.conflictFolder=entry.directory?entry.id:target;
+                out.error="网盘中已有同名项目";
                 if(parent==QuarkShareRoot){
                     std::string lookupError;
                     auto candidates=collectQuarkDownloads(session,target,{entry.name},cancel,lookupError);
@@ -659,7 +661,8 @@ QuarkSaveResult saveSelectedQuarkShare(const std::string& session,const QuarkSha
                             }
                         }
                     }
-                    out.existingFiles=std::move(matches);
+                    out.existingNeedsReview=matches.empty() && !candidates.empty();
+                    out.existingFiles=matches.empty()?std::move(candidates):std::move(matches);
                 }
                 return false;
             }

@@ -304,6 +304,14 @@ public:
         if(!session.empty())request();
     }
     bool sessionCheckPending() const {return job && !connected && !job->login;}
+    bool openSavedFolder(const std::string& id,const std::string& name,std::uint64_t epoch) {
+        if(job || !connected || epoch!=generation || !ntream::validCloudId(id))return false;
+        path={{"0","根目录"}};
+        if(id!="0")path.push_back({id,name});
+        page=1;restoreSelected=0;selected=0;entries.clear();loaded=false;
+        request();
+        return true;
+    }
     void show() {
         if(opened)return;
         opened=true;

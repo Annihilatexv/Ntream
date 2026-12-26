@@ -30,6 +30,8 @@ std::string editQuarkFiles(const std::string& session,const std::string& operati
     const std::vector<std::string>& ids,const std::string& value,const std::atomic<bool>* cancel);
 struct QuarkSaveResult {
     std::vector<CloudEntry> existingFiles;
+    std::string conflictName, conflictFolder;
+    bool existingNeedsReview=false;
     std::string error;
     std::string taskId;
     std::string folderName, toPdirFid;
