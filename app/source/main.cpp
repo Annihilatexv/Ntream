@@ -27,7 +27,7 @@
 
 namespace {
 using namespace ntream;
-constexpr const char* Version = "0.2.6";
+constexpr const char* Version = "0.2.7";
 std::string readFile(const std::string& path, std::size_t limit) {
     std::ifstream file(path, std::ios::binary);
     if (!file) throw std::runtime_error("Cannot open configuration/resource file");
@@ -281,7 +281,7 @@ int main() {
     if (!ui.initialize()) {
         ui.close();
         consoleInit(nullptr);
-        std::printf("Ntream v0.2.6: graphics/shared font initialization failed. Press + to exit.\n");
+        std::printf("Ntream v0.2.7: graphics/shared font initialization failed. Press + to exit.\n");
         padConfigureInput(1, HidNpadStyleSet_NpadStandard);
         PadState fallbackPad;
         padInitializeDefault(&fallbackPad);
@@ -494,6 +494,9 @@ int main() {
     GameDetail detailData;
     bool detailLoading=false, detailStarted=false;
     std::size_t screenshotIndex=0;
+    constexpr int shotStep=364;
+    int shotOffset=0;
+    bool swiping=false;
     int detailScroll=0, detailMaxScroll=0, detailTouchX=0, detailTouchY=0;
     int galleryTop=0, accountButtonTop=-1000;
     bool detailGesture=false, detailDragged=false;
@@ -734,8 +737,9 @@ int main() {
     auto closeLogin=[&] { if(loginJob.active) loginJob.cancel.store(true);loginOpen=false;loginCode.clear();loginQr={};dirty=true; };
     auto moveShot=[&](int direction) {
         const auto n=detailData.screenshots.size();
-        if(n) {
+        if(n>1) {
             screenshotIndex=(screenshotIndex+(direction<0?n-1:1))%n;
+            if(!swiping && !screenshotViewer) shotOffset=direction*shotStep;
             dirty=true;
         }
     };
@@ -751,7 +755,7 @@ int main() {
         shareLinks.clear();linkRowHits.clear();
         resourceStarted=false;resourceLoading=false;
         detailKey.clear(); detailData={}; detailLoading=false; detailStarted=false;
-        screenshotIndex=0; detailScroll=0; detailMaxScroll=0; detailGesture=false;detailDragged=false;
+        screenshotIndex=0; detailScroll=0; detailMaxScroll=0; detailGesture=false;detailDragged=false; shotOffset=0; swiping=false;
         accountButtonTop=-1000;accountMessage.clear();dirty=true;
     };
     auto browseFilterY=[&] {
@@ -978,7 +982,7 @@ int main() {
                 else if(x>=610 && x<1060 && y>=380 && y<440) {loginFocus=1;buttons|=HidNpadButton_A;}
                 else if(x<350 || x>1130 || y<150 || y>580) buttons|=HidNpadButton_B;
             }
-        } else if (!themeIconTap && detail && !games.empty()) {
+        } else if (!themeIconTap && !screenshotViewer && detail && !games.empty()) {
             if(touching && !touchHeld) {
                 detailTouchX=touch.touches[0].x; detailTouchY=touch.touches[0].y;
                 detailGesture=true;detailDragged=false;
@@ -986,23 +990,33 @@ int main() {
             } else if(touching && detailGesture) {
                 const int x=touch.touches[0].x, y=touch.touches[0].y;
                 const int dx=x-detailTouchX,dy=y-detailTouchY;
-                if(detailTouchY>=galleryTop && detailTouchY<galleryTop+184 && std::abs(dx)>10 && std::abs(dx)>std::abs(dy)*2) {
-                    moveShot(dx<0?1:-1);detailTouchX=x;detailTouchY=y;detailDragged=true;
+                if(swiping || (!detailDragged && detailTouchY>=galleryTop && detailTouchY<galleryTop+232 &&
+                    std::abs(dx)>8 && std::abs(dx)>std::abs(dy))) {
+                    swiping=detailDragged=true;
+                    detailTouchX=x;
+                    if(detailData.screenshots.size()>1) {
+                        shotOffset+=dx;
+                        while(shotOffset>=shotStep/2){moveShot(-1);shotOffset-=shotStep;}
+                        while(shotOffset< -shotStep/2){moveShot(1);shotOffset+=shotStep;}
+                        dirty=true;
+                    }
                 } else if(std::abs(dy)>10) {
                     moveScroll(-dy);detailTouchX=x;detailTouchY=y;detailDragged=true;
                 }
             } else if(!touching && touchHeld && detailGesture) {
-                if(!shareMenuOpen && !shareActionOpen && !shareDirOpen &&
+                swiping=false;
+                if(!detailDragged && detailTouchY>=116 && detailTouchY>=galleryTop && detailTouchY<galleryTop+232 && !detailData.screenshots.empty()){
+                    const int delta=detailTouchX-(ntream::theme::contentX+ntream::theme::contentW/2);
+                    if(std::abs(delta)>shotStep/2) moveShot(delta<0?-1:1);
+                    else {screenshotViewer=true;shotOffset=0;dirty=true;}
+                } else if(!shareMenuOpen && !shareActionOpen && !shareDirOpen &&
                    !detailDragged && detailTouchY>=116 && detailTouchY<712 &&
-                   detailTouchX>=ntream::theme::contentX && detailTouchX<ntream::theme::contentRight) {
+                   detailTouchX>=ntream::theme::contentX+340 && detailTouchX<ntream::theme::contentRight) {
                     bool hitLink=false;
                     for(const auto& row:linkRowHits)
                         if(detailTouchY>=row.top && detailTouchY<row.bottom) {openShareMenu(row.shareIndex);hitLink=true;break;}
                     if(!hitLink && detailTouchY>=accountButtonTop && detailTouchY<accountButtonTop+44)
                         buttons|=HidNpadButton_A;
-                } else if(!detailDragged && detailTouchY>=galleryTop && detailTouchY<galleryTop+184) {
-                    if(detailTouchX<ntream::theme::contentX+80) moveShot(-1);
-                    else if(detailTouchX>ntream::theme::contentRight-80) moveShot(1);
                 }
                 detailGesture=false;
             }
@@ -1217,7 +1231,7 @@ int main() {
                 if(buttons & HidNpadButton_Y) {detailCache.erase(detailKey);resetDetail();}
                 if(buttons & HidNpadButton_A) {
                     const bool galleryVisible=!detailData.screenshots.empty() &&
-                        galleryTop+184 > 116 && galleryTop < 712;
+                        galleryTop+232 > 116 && galleryTop < 712;
                     if(galleryVisible){screenshotViewer=true;dirty=true;}
                     else {
                     const auto url=siteAccountPage(games[selected].listings[detailSource]);
@@ -1508,8 +1522,8 @@ int main() {
         if (detail) {
             want(wantedCover);
             const auto n=detailData.screenshots.size();
-            for(std::size_t i=0;i<std::min<std::size_t>(3,n);++i) want(detailData.screenshots[(screenshotIndex+i)%n]);
-            if(n>3) want(detailData.screenshots[(screenshotIndex+3)%n]);
+            for(int k:{0,-1,1,-2,2}) if(n) want(detailData.screenshots[(screenshotIndex+2*n+k)%n]);
+
         }
         else if (!games.empty()) {
             // Selected card first; all visible cards ahead of next-screen prefetch.
@@ -1521,6 +1535,13 @@ int main() {
             if (visibleReady)
                 for (auto i = firstCard + kBrowsePageSize; i < std::min(firstCard + 2*kBrowsePageSize, games.size()); ++i)
                     want(bestCover(games[i]));
+        }
+        // Keep only the visible screenshots and their immediate neighbours in HD.
+        for(auto it=cache.begin();it!=cache.end();) {
+            if(it->second.screenshot && std::find(wanted.begin(),wanted.end(),it->first)==wanted.end()){
+                lastUsed.erase(it->first);
+                it=cache.erase(it);
+            } else ++it;
         }
         for (auto& job : coverJobs) {
             if (job.active && std::find(wanted.begin(), wanted.end(), job.cover.url) == wanted.end())
@@ -1534,6 +1555,7 @@ int main() {
             auto& job = *it;
             job.cover = {};
             job.cover.url = url;
+            job.cover.screenshot=detail && url!=wantedCover;
             job.directory = &coverDirectory;
             job.done.store(false);
             job.cancel.store(false);
@@ -1666,13 +1688,11 @@ int main() {
                 int quickRows=static_cast<int>(std::min<std::size_t>(detailData.links.size(),maxQuick));
                 if(diagnostic) quickRows=std::max(1,std::min(3,static_cast<int>(diagnosticLines.size())));
                 const int coverH = 160; // horizontal cover well
-                const int heroH = std::max(212, 2*heroPad + coverH + (accountAvailable?44:0));
-                const int galPanelH = 184, galleryBlockTotal = 36 + galPanelH + 20;
-                const int resTitleH = 36;
-                const int resRowsH = quickRows>0 ? (quickRows*rowH+(quickRows-1)*rowGap) : rowH;
-                const int resCardH = 14 + resRowsH + (accountAvailable?44:0);
-                const int introH = static_cast<int>(intro.size())*29 + 20;
-                const int totalH = heroH + 16 + galleryBlockTotal + 36 + resTitleH + resCardH + 16 + 36 + introH + 16;
+                const int galPanelH=232;
+                const int rowsH=diagnostic?quickRows*24:quickRows*(rowH+rowGap);
+                const int heroH=std::max(196, 2*heroPad+64+rowsH+(accountAvailable?48:0));
+                const int introH=static_cast<int>(intro.size())*29+20;
+                const int totalH=heroH+16+36+galPanelH+20+36+introH+16;
                 detailMaxScroll = std::max(0, totalH - (bottom - top));
                 detailScroll = std::clamp(detailScroll, 0, detailMaxScroll);
                 int y = top - detailScroll;
@@ -1694,13 +1714,37 @@ int main() {
                 drawImage(x+heroPad, y+(heroH-ch)/2, cw, ch, wantedCover, true);
                 const int rx = x + heroPad + cw + 20, rw = w - (rx - x) - heroPad;
                 ui.icon(rx, y+heroPad+6, 24, 0, accent);
-                ui.filename(rx+32, y+heroPad+8, listing.sourceName, 20, accent, rw-40);
+                ui.filename(rx+32, y+heroPad+8, listing.sourceName+(game.version.empty()?std::string{}:"  ·  "+game.version), 20, accent, rw/2-40);
                 const auto quickStatus = detailLoading ? "正在获取完整详情…" :
                     detailData.error.empty() ? (detailData.links.empty() ?
                         (resourceLoading ? "正在识别资源二维码…" : (detailData.resourceStatus.empty() ? "暂无可用资源" : detailData.resourceStatus)) :
                         "已识别 "+std::to_string(detailData.links.size())+" 条资源") : detailData.error;
-                ui.filename(rx, y+heroPad+44, quickStatus, 16, muted, rw);
-                if(!game.version.empty()) ui.text(rx, y+heroPad+72, "版本  "+game.version, 15, textSecondary, rw);
+                ui.filename(rx+rw/2,y+heroPad+8,"游戏资源",19,white,rw/2);
+                ui.filename(rx,y+heroPad+36,quickStatus,16,muted,rw);
+                int ry=y+heroPad+64;
+                if(diagnostic) {
+                    for(std::size_t i=0; i<diagnosticLines.size() && i<3; ++i){ ui.text(rx, ry+6+static_cast<int>(i)*24, diagnosticLines[i], 15, muted, rw); }
+                } else if(!detailData.links.empty()) {
+                } else {
+                    for(std::size_t i=0; i<detailData.links.size() && i<maxQuick; ++i) {
+                        const auto& link=detailData.links[i];
+                        const bool transferable = listing.sourceId=="gamer520" &&
+                            !quarkShareLink(link.url).empty() && !parseQuarkShareUrl(link.url).pwdId.empty();
+                        ui.roundRect(rx, ry, rw, rowH, ntream::theme::radiusSmall, ntream::theme::cardElevated);
+                        ui.text(rx+14, ry+7, link.label, 16, white, rw-120);
+                        ui.filename(rx+14, ry+31, link.url, 14, muted, rw-120);
+                        const int px = x + w - heroPad - 96, pw = 84, py = ry + (rowH-32)/2;
+                        ui.roundRect(px, py, pw, 32, ntream::theme::radiusPill,
+                            transferable ? ntream::theme::accent : ntream::theme::card, 42);
+                        ui.text(px, py+7, transferable?"转存":"详情", 16, transferable?mint:muted, pw);
+                        if(transferable) {
+                            const auto found=std::find(shareLinks.begin(), shareLinks.end(), link.url);
+                            if(found!=shareLinks.end())
+                                linkRowHits.push_back({ry, ry+rowH, static_cast<std::size_t>(found-shareLinks.begin())});
+                        }
+                        ry += rowH + rowGap;
+                    }
+                }
                 if(accountAvailable){
                     const int ay = y + heroH - heroPad - 40;
                     accountButtonTop = ay;
@@ -1716,69 +1760,29 @@ int main() {
                 galleryTop = py;
                 ui.roundRect(x, py, w, galPanelH, ntream::theme::radiusCard, panel);
                 if(n){
-                    const int laneW=56, viewL=x+laneW, viewR=x+w-laneW;
-                    const int viewW=viewR-viewL, thumbH=142, thumbGap=10;
-                    const int thumbW=viewW-24; // one full card + peek of next
-                    const int ty=py+(galPanelH-thumbH)/2;
-                    const int step=thumbW+thumbGap;
-                    const int offset=static_cast<int>(screenshotIndex)*step;
-                    ui.clipHorizontal(viewL, viewR);
-                    for(std::size_t i=0; i<n; ++i){
-                        const int xx = viewL + 12 + static_cast<int>(i)*step - offset;
-                        if(xx+thumbW < viewL || xx > viewR) continue;
-                        drawImage(xx, ty, thumbW, thumbH, detailData.screenshots[i]);
+                    const int viewL=x+56, viewR=x+w-56;
+                    const int thumbW=352, thumbH=198, ty=py+17;
+                    ui.clipHorizontal(viewL,viewR);
+                    for(int k=-2;k<=2;++k){
+                        if(n==1 && k!=0) continue;
+                        const int xx=x+(w-thumbW)/2+k*shotStep+shotOffset;
+                        if(xx+thumbW<=viewL || xx>=viewR) continue;
+                        const auto i=(screenshotIndex+2*n+k)%n;
+                        drawImage(xx,ty,thumbW,thumbH,detailData.screenshots[i],true);
                     }
-                    ui.resetClip();
+                    ui.clipHorizontal(0,1280);
                     // Arrow strips: small vertical pill with a triangle glyph.
                     ui.roundRect(x+12, ty+thumbH/2-22, 32, 44, ntream::theme::radiusPill, ntream::theme::cardElevated);
                     ui.triangleLeft(x+21, ty+thumbH/2-7, 14, accent);
                     ui.roundRect(x+w-44, ty+thumbH/2-22, 32, 44, ntream::theme::radiusPill, ntream::theme::cardElevated);
                     ui.triangleRight(x+w-35, ty+thumbH/2-7, 14, accent);
-                    ui.text(x+w-104, py+8, std::to_string(screenshotIndex+1)+" / "+std::to_string(n), 15, accent, 92);
+                    ui.text(x+w-104, y+8, std::to_string(screenshotIndex+1)+" / "+std::to_string(n), 15, accent, 92);
                 } else {
                     ui.text(x+24, py+galPanelH/2-11,
                         detailLoading?"正在获取游戏截图…":"来源未提供可识别的截图", 21, muted, w-48);
                 }
 
-                // RESOURCES SECTION: title above its own card (like 游戏截图 / 游戏介绍).
-                y = py + galPanelH + 20;
-                ui.text(x+12, y+4, "游戏资源", 22, white, 500);
-                y += 36;
-                ui.roundRect(x, y, w, resCardH, ntream::theme::radiusCard, panel);
-                int ry = y + 14;
-                if(diagnostic){
-                    for(std::size_t i=0; i<diagnosticLines.size() && i<3; ++i){ ui.text(rx, ry+6+static_cast<int>(i)*24, diagnosticLines[i], 15, muted, rw); }
-                } else if(detailData.links.empty()){
-                    ui.text(x+16, ry+18, detailLoading?"正在获取公开资源…":resourceLoading?"正在本地识别二维码…":"本次响应没有资源候选，Y 重试", 16, muted, w-32);
-                } else {
-                    for(std::size_t i=0; i<detailData.links.size() && i<maxQuick; ++i) {
-                        const auto& link=detailData.links[i];
-                        const bool transferable = listing.sourceId=="gamer520" &&
-                            !quarkShareLink(link.url).empty() && !parseQuarkShareUrl(link.url).pwdId.empty();
-                        ui.roundRect(x+heroPad, ry, w-2*heroPad, rowH, ntream::theme::radiusSmall, ntream::theme::cardElevated);
-                        ui.text(x+heroPad+14, ry+7, link.label, 16, white, w-2*heroPad-120);
-                        ui.filename(x+heroPad+14, ry+31, link.url, 14, muted, w-2*heroPad-120);
-                        const int px = x + w - heroPad - 96, pw = 84, py = ry + (rowH-32)/2;
-                        ui.roundRect(px, py, pw, 32, ntream::theme::radiusPill,
-                            transferable ? ntream::theme::accent : ntream::theme::card, 42);
-                        ui.text(px, py+7, transferable?"转存":"详情", 16, transferable?mint:muted, pw);
-                        if(transferable) {
-                            const auto found=std::find(shareLinks.begin(), shareLinks.end(), link.url);
-                            if(found!=shareLinks.end())
-                                linkRowHits.push_back({ry, ry+rowH, static_cast<std::size_t>(found-shareLinks.begin())});
-                        }
-                        ry += rowH + rowGap;
-                    }
-                }
-                if(accountAvailable){
-                    const int ay = y + resCardH - heroPad - 40;
-                    accountButtonTop = ay;
-                    ui.roundRect(x+heroPad, ay, w-2*heroPad, 40, ntream::theme::radiusPill, ntream::theme::focus);
-                    ui.text(x+heroPad+14, ay+9, "A  微信验证码登录", 17, accent, w-2*heroPad-28);
-                }
-
-                // INTRO CARD.
-                y += resCardH + 16;
+                y=py+galPanelH+20;
                 ui.text(x+12, y+2, "游戏介绍", 22, white, 600);
                 y += 36;
                 ui.roundRect(x, y, w, introH, ntream::theme::radiusCard, panel);
@@ -2061,9 +2065,7 @@ int main() {
                 auto it=cache.find(shot);
                 if(it!=cache.end() && !it->second.pixels.empty()){
                     const auto& c=it->second;
-                    const int scale=std::max(1,std::min((1240)/c.width,(640)/c.height));
-                    const int dw=c.width*scale, dh=c.height*scale;
-                    ui.coverImageScaled((1280-dw)/2,(720-dh)/2,dw,dh,c);
+                    ui.coverContained(0,0,1280,720,0,c);
                 }else ui.text(400,330,"加载图片中…",22,white,480);
                 ui.text(40,40,detailData.screenshots.empty()?"":
                     std::to_string(screenshotIndex+1)+" / "+std::to_string(detailData.screenshots.size()),22,white,300);
@@ -2081,6 +2083,10 @@ int main() {
             }
             ui.end();
             dirty = false;
+            if(!swiping && shotOffset){
+                shotOffset=shotOffset*3/4;
+                dirty=true;
+            }
         }
         svcSleepThread(16000000);
     }
@@ -2117,3 +2123,4 @@ int main() {
     if (R_SUCCEEDED(sockets)) socketExit();
     return 0;
 }
+

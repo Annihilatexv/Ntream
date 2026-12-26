@@ -6,6 +6,7 @@
 struct Cover {
     std::string url, error;
     std::vector<std::uint32_t> pixels;
+    bool screenshot = false;
     int width = 0, height = 0;
 };
 // Bounded disk cache stores decoded thumbnails, never original image bodies.

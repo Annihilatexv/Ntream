@@ -105,7 +105,7 @@ bool decodeCover(Cover& cover, const std::string& body) {
     if (w<=0 || h<=0 || w>8192 || h>8192 || static_cast<long long>(w)*h>8000000) {
         cover.error = "图片尺寸超限"; return false;
     }
-    const double scale=std::min({1.0,double(CoverWidth)/w,double(CoverHeight)/h});
+    const double scale=std::min({1.0,double(cover.screenshot?1280:CoverWidth)/w,double(cover.screenshot?720:CoverHeight)/h});
     const int tw=std::max(1,int(w*scale)), th=std::max(1,int(h*scale));
     std::vector<std::uint32_t> pixels(static_cast<std::size_t>(tw)*th);
     if (webp) {
@@ -212,7 +212,7 @@ void logCoverAttempt(const std::string& url, const std::string& stage, const ntr
 }
 }
 void fetchCover(Cover& cover, const std::string& directory, const std::atomic<bool>* cancel) {
-    if (cancelled(cancel) || readCoverCache(directory, cover)) return;
+    if (cancelled(cancel) || (!cover.screenshot && readCoverCache(directory, cover))) return;
     // 1. Normal request using the Switch system trust store.
     auto response = ntream::httpsGet(cover.url, {}, 8*1024*1024, true, cancel);
     logCoverAttempt(cover.url, "direct", response);
@@ -226,7 +226,7 @@ void fetchCover(Cover& cover, const std::string& directory, const std::atomic<bo
     // 3. Nintendo image CDNs are frequently unreachable directly from certain
     //    networks. Fetch a resized public copy through images.weserv.nl.
     if (!cancelled(cancel) && !response.ok() && isNintendoCdn(cover.url)) {
-        const std::string mirror = "https://images.weserv.nl/?url=" + urlEncode(cover.url) + "&w=560";
+        const std::string mirror = "https://images.weserv.nl/?url=" + urlEncode(cover.url) + (cover.screenshot?"&w=1280":"&w=560");
         auto mirrored = ntream::httpsGet(mirror, {}, 8*1024*1024, true, cancel);
         logCoverAttempt(cover.url, "weserv-direct", mirrored);
         if (!mirrored.ok() && !cancelled(cancel)) {
@@ -245,5 +245,5 @@ void fetchCover(Cover& cover, const std::string& directory, const std::atomic<bo
             return;
         }
     }
-    if (!cancelled(cancel)) writeCoverCache(directory,cover);
+    if (!cover.screenshot && !cancelled(cancel)) writeCoverCache(directory,cover);
 }
