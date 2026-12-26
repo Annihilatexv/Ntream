@@ -29,7 +29,7 @@
 
 namespace {
 using namespace ntream;
-constexpr const char* Version = "0.2.25";
+constexpr const char* Version = "0.2.26";
 std::string readFile(const std::string& path, std::size_t limit) {
     std::ifstream file(path, std::ios::binary);
     if (!file) throw std::runtime_error("Cannot open configuration/resource file");
@@ -326,7 +326,7 @@ int main() {
     if (!ui.initialize()) {
         ui.close();
         consoleInit(nullptr);
-        std::printf("Ntream v0.2.25: graphics/shared font initialization failed. Press + to exit.\n");
+        std::printf("Ntream v0.2.26: graphics/shared font initialization failed. Press + to exit.\n");
         padConfigureInput(1, HidNpadStyleSet_NpadStandard);
         PadState fallbackPad;
         padInitializeDefault(&fallbackPad);
@@ -663,7 +663,7 @@ int main() {
                 dirty=true; return;
             }
             if(shareJob.preview.nodes.size()>oldSize)
-                shareJob.selected.insert(shareJob.selected.end(),shareJob.preview.nodes.size()-oldSize,true);
+                shareJob.selected.insert(shareJob.selected.end(),shareJob.preview.nodes.size()-oldSize,shareJob.selected[row]);
         }
         previewDirectory=row;previewCursor=0;previewNames={};shareHint.clear();dirty=true;
     };
@@ -1322,11 +1322,6 @@ int main() {
                             shareActionOpen=false;downloads.showQueuedDownloads(shareHint);
                         }
                         shareJob.result.existingFiles.clear();shareJob.result.conflictName.clear();dirty=true;
-                    }else if(!shareJob.result.conflictName.empty()){
-                        if(downloads.showSavedFolder(shareJob.result.conflictFolder,shareJob.result.conflictName,shareJob.accountEpoch))
-                            shareActionOpen=false;
-                        else shareHint="暂时无法打开网盘目录，请检查登录状态后重试";
-                        shareJob.result.conflictName.clear();dirty=true;
                     }else startShareSave(confirmedShareMode);}
             } else if (shareDirOpen) {
                 if (buttons & HidNpadButton_B) {
@@ -1551,10 +1546,10 @@ int main() {
             shareJob.active=false;
             if(shareJob.previewOnly) {
                 if(!shareJob.cancel.load() && shareJob.preview.error.empty())
-                    shareJob.selected.assign(shareJob.preview.nodes.size(),true);
+                    shareJob.selected.assign(shareJob.preview.nodes.size(),false);
             } else if(!shareJob.error.empty()) {
                 shareHint=shareJob.error;
-                if(shareActionOpen && !shareJob.result.conflictName.empty()) confirmShareSave=true;
+                if(shareActionOpen && !shareJob.result.existingFiles.empty()) confirmShareSave=true;
                 message="夸克转存失败："+shareJob.error;
                 shareJob.status.clear();
             } else if(!shareJob.downloadFiles.empty()) {
@@ -2140,16 +2135,15 @@ int main() {
                     const auto picked=[&]{std::size_t n=0;for(std::size_t i=0;i<shareJob.selected.size();++i)
                         if(shareJob.selected[i] && i<shareJob.preview.nodes.size() && !shareJob.preview.nodes[i].entry.directory)++n;return n;}();
                     const bool existing=!shareJob.result.conflictName.empty();
-                    const bool downloadable=!shareJob.result.existingFiles.empty();
                     ui.text(426,124,existing?"网盘中已有同名内容":"确认保存",28,white,570);
-                    ui.text(426,185,existing?(downloadable?(shareJob.result.existingNeedsReview?"发现同名副本，确认后下载该副本":"下载已匹配的网盘副本？"):"打开网盘目录，选择已有文件下载"):confirmedShareMode==ShareSaveMode::SaveOnly?"保存所选项":"保存并下载所选项",22,accent,570);
+                    ui.text(426,185,existing?"发现同名项目，直接下载网盘副本？":confirmedShareMode==ShareSaveMode::SaveOnly?"保存所选项":"保存并下载所选项",22,accent,570);
                     if(existing)ui.filename(426,243,shareJob.result.conflictName,20,white,570);
                     else ui.text(426,243,"已选 "+std::to_string(picked)+" 项",20,white,570);
                     ui.filename(426,291,"保存到  "+saveTarget.name,20,white,570);
                     ui.roundRect(426,520,274,50,ntream::theme::radiusSmall,ntream::theme::cardElevated);
                     ui.roundRect(720,520,274,50,ntream::theme::radiusSmall,ntream::theme::focus);
                     ui.text(442,533,"B  返回选择",19,muted,250);
-                    ui.text(735,533,existing?(downloadable?"A  下载网盘副本":"A  打开网盘目录"):"A  确认保存",19,accent,250);
+                    ui.text(735,533,existing?"A  直接下载":"A  确认保存",19,accent,250);
                 } else if(shareDirOpen){
                     // Header section
                     ui.roundRect(414,116,592,86,ntream::theme::radiusSmall,card);
@@ -2231,7 +2225,7 @@ int main() {
                                 ui.rect(420,y,4,item.height-4,accent);
                             }
                             if(i>first)ui.rect(432,y-2,562,1,RGBA8_MAXALPHA(38,50,72));
-                            ui.checkBox(432,center-9,18,mark!=0,accent);
+                            ui.shareCheckBox(432,center-10,mark,accent);
                             const auto fmt=ntream::gamePackageFormat(entry.name);
                             const bool nro=!entry.directory && fmt==ntream::GamePackageFormat::Unsupported && ntream::isNroName(entry.name);
                             ui.fileIcon(460,center-12,entry.directory?0:fmt!=ntream::GamePackageFormat::Unsupported?1:nro?2:3,i==previewCursor);

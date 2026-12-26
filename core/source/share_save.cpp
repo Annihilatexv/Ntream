@@ -639,30 +639,13 @@ QuarkSaveResult saveSelectedQuarkShare(const std::string& session,const QuarkSha
             if(!existing.ok()){out.error="无法检查目标目录，请重试";return false;}
             for(const auto& entry:existing.entries) if(names.count(entry.name)) {
                 out.conflictName=entry.name;
-                out.conflictFolder=entry.directory?entry.id:target;
                 out.error="网盘中已有同名项目";
-                if(parent==QuarkShareRoot){
+                if(!entry.directory){
+                    out.existingFiles.push_back(entry);
+                }else{
                     std::string lookupError;
-                    auto candidates=collectQuarkDownloads(session,target,{entry.name},cancel,lookupError);
-                    std::vector<std::string> paths(tree.nodes.size());
-                    for(std::size_t n=0;n<tree.nodes.size();++n){
-                        const auto& node=tree.nodes[n];
-                        paths[n]=(node.parent==QuarkShareRoot?"":paths[node.parent]+"/")+node.entry.name;
-                    }
-                    std::vector<CloudEntry> matches;
-                    for(auto& file:candidates){
-                        const auto path=(file.relativeDirectory.empty()?"":file.relativeDirectory+"/")+file.name;
-                        for(std::size_t n=0;n<paths.size();++n){
-                            if(!selected[n]) continue;
-                            const auto& node=tree.nodes[n];
-                            if((!node.entry.directory && paths[n]==path && (node.entry.bytes==0 || node.entry.bytes==file.bytes)) ||
-                               (node.entry.directory && !node.expanded && path.rfind(paths[n]+"/",0)==0)){
-                                matches.push_back(file);break;
-                            }
-                        }
-                    }
-                    out.existingNeedsReview=matches.empty() && !candidates.empty();
-                    out.existingFiles=matches.empty()?std::move(candidates):std::move(matches);
+                    out.existingFiles=collectQuarkDownloads(session,target,{entry.name},cancel,lookupError);
+                    if(out.existingFiles.empty())out.error="同名文件夹无法加入下载："+lookupError;
                 }
                 return false;
             }

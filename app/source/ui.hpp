@@ -45,6 +45,7 @@ public:
     // kind: 0 directory, 1 game package, 2 NRO homebrew, 3 generic file.
     void fileIcon(int x, int y, int kind, bool focused = false);
     // Check box: unchecked draws nothing; checked draws a filled box with a check.
+    void shareCheckBox(int x, int y, int mark, std::uint32_t accent);
     void checkBox(int x, int y, int size, bool checked, std::uint32_t accent);
     void triangleDown(int x, int y, int size, std::uint32_t color);
     void triangleLeft(int x, int y, int size, std::uint32_t color);

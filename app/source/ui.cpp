@@ -276,6 +276,16 @@ void SearchUi::fileIcon(int x, int y, int kind, bool focused) {
     icon(x, y, 24, kind==0?2:kind==1?14:kind==2?13:12, kind==0?ntream::theme::gold:ntream::theme::textSecondary);
 }
 
+void SearchUi::shareCheckBox(int x, int y, int mark, std::uint32_t accent) {
+    if(mark==2){
+        checkBox(x,y,20,true,accent);
+        return;
+    }
+    roundRect(x,y,20,20,6,mark==1?accent:ntream::theme::textSecondary);
+    roundRect(x+2,y+2,16,16,4,ntream::theme::card);
+    if(mark==1)roundRect(x+5,y+9,10,2,1,accent);
+}
+
 void SearchUi::checkBox(int x, int y, int size, bool checked, std::uint32_t accent) {
     if(!checked)return;
     roundRect(x,y,size,size,5,accent);
