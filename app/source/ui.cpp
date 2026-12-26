@@ -97,9 +97,9 @@ void SearchUi::shadowRect(int x, int y, int width, int height, int radius) {
 }
 void SearchUi::blurredCover(int x, int y, int width, int height, const Cover& cover) {
     if (!pixels || cover.pixels.empty() || cover.width<=0 || cover.height<=0) return;
-    const int bw=160, bh=90; // downsampled blur buffer, upscaled to fill
-    const std::string key=cover.url+":"+std::to_string(cover.width)+"x"+std::to_string(cover.height);
-    if (blurCacheKey != key || blurCache.size() != static_cast<std::size_t>(bw)*bh) {
+    const int bw=280, bh=158; // downsampled blur buffer, upscaled to fill
+    const std::string key=cover.url+":"+std::to_string(cover.width)+"x"+std::to_string(cover.height)+"/"+std::to_string(width)+"x"+std::to_string(height);
+    if (blurCacheKey != key || blurCache.size() != static_cast<std::size_t>(width)*height) {
         std::vector<std::uint32_t> small(static_cast<std::size_t>(bw)*bh);
         for (int by=0;by<bh;++by) for(int bx=0;bx<bw;++bx) {
             const int sx=std::min(cover.width-1,bx*cover.width/bw);
@@ -125,16 +125,31 @@ void SearchUi::blurredCover(int x, int y, int width, int height, const Cover& co
             }
             small[by*bw+bx]=(cr/n)|((cg/n)<<8)|((cb/n)<<16)|0xff000000u;
         }
-        blurCache=std::move(small);blurCacheKey=key;
-    }
-    for (int row = std::max(clipTop, y); row < std::min(clipBottom, y + height); ++row) {
-        const int sy=(row-y)*bh/height;
-        auto* line = pixels + row*stride;
-        for (int col = std::max(clipLeft, x); col < std::min(clipRight, x + width); ++col) {
-            const int sx=(col-x)*bw/width;
-            line[col]=blurCache[sy*bw+sx];
+        blurCache.resize(static_cast<std::size_t>(width)*height);
+        for(int row=y;row<y+height;++row){
+            const int fy=(row-y)*(bh-1)*256/std::max(1,height-1);
+            const int sy=fy>>8, wy=fy&255;
+            auto* line=blurCache.data()+(row-y)*width;
+            for (int col = x; col < x+width; ++col) {
+                const int fx=(col-x)*(bw-1)*256/std::max(1,width-1);
+                const int sx=fx>>8, wx=fx&255, nx=std::min(bw-1,sx+1), ny=std::min(bh-1,sy+1);
+                const auto a=small[sy*bw+sx], b=small[sy*bw+nx];
+                const auto c=small[ny*bw+sx], d=small[ny*bw+nx];
+                unsigned color=0xff000000u;
+                for(int shift:{0,8,16}){
+                    const unsigned upper=((a>>shift)&255)*(256-wx)+((b>>shift)&255)*wx;
+                    const unsigned lower=((c>>shift)&255)*(256-wx)+((d>>shift)&255)*wx;
+                    color|=((upper*(256-wy)+lower*wy)>>16)<<shift;
+                }
+                line[col-x]=color;
+            }
         }
+        blurCacheKey=key;
     }
+    const int left=std::max(x,clipLeft),right=std::min(x+width,clipRight);
+    if(left>=right) return;
+    for(int row=std::max(y,clipTop);row<std::min(y+height,clipBottom);++row)
+        std::copy_n(blurCache.data()+(row-y)*width+left-x,right-left,pixels+row*stride+left);
 }
 void SearchUi::text(int x, int y, const std::string& value, int size, std::uint32_t color, int maxWidth, bool alignRight) {
     layoutText(x,y,value,size,color,maxWidth,alignRight,false,0);

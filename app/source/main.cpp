@@ -28,7 +28,7 @@
 
 namespace {
 using namespace ntream;
-constexpr const char* Version = "0.2.10";
+constexpr const char* Version = "0.2.11";
 std::string readFile(const std::string& path, std::size_t limit) {
     std::ifstream file(path, std::ios::binary);
     if (!file) throw std::runtime_error("Cannot open configuration/resource file");
@@ -282,7 +282,7 @@ int main() {
     if (!ui.initialize()) {
         ui.close();
         consoleInit(nullptr);
-        std::printf("Ntream v0.2.10: graphics/shared font initialization failed. Press + to exit.\n");
+        std::printf("Ntream v0.2.11: graphics/shared font initialization failed. Press + to exit.\n");
         padConfigureInput(1, HidNpadStyleSet_NpadStandard);
         PadState fallbackPad;
         padInitializeDefault(&fallbackPad);
@@ -320,8 +320,10 @@ int main() {
     BrowsePreferences prefs;
     theme::setMode(settings::load().mode);
     bool filterOpen = false;
-    bool pageJumpOpen = false;
-    std::size_t pageJumpChoice = 0, pageJumpTop = 1, pageJumpMax = 1;
+    bool pageJumpOpen=false, wheelTracking=false, wheelDragged=false;
+    int wheelStartY=0, wheelOffset=0;
+    std::size_t wheelStartPage=1;
+    std::size_t pageJumpChoice = 1;
     bool screenshotViewer = false;
     int viewerStart=-1, viewerDrag=0;
     std::size_t filterGroup = 0, filterChoice = 0;
@@ -480,7 +482,7 @@ int main() {
         const std::string* directory = nullptr;
         bool active = false;
     };
-    std::array<CoverJob, 3> coverJobs{};
+    std::array<CoverJob, 4> coverJobs{};
     auto coverWorker = [](void* context) {
         auto& job = *static_cast<CoverJob*>(context);
         try { fetchCover(job.cover, *job.directory, &job.cancel); }
@@ -825,7 +827,7 @@ int main() {
             ntream::theme::applySidebarLayout(!ntream::theme::sidebarCollapsed);
             dirty=true;
         }
-        if(newTouch && touchX<ntream::theme::sidebarWidth && touchY>=24 && touchY<78 && !downloads.open()) {
+        if(!screenshotViewer && !pageJumpOpen && newTouch && touchX<ntream::theme::sidebarWidth && touchY>=24 && touchY<78 && !downloads.open()) {
             ntream::theme::applySidebarLayout(!ntream::theme::sidebarCollapsed);
             touchHeld=touching; dirty=true;
         }
@@ -864,7 +866,45 @@ int main() {
             svcSleepThread(16000000);
             continue;
         }
-        const bool themeIconTap = newTouch && touchX>=1210 && touchX<1266 && touchY>=10 && touchY<78;
+        const int pageLimit=nativeBrowse()?10000:100;
+        const int wheelY=browseFilterY()+40;
+        const bool wheelChord=(padGetButtons(&pad)&(HidNpadButton_L|HidNpadButton_R))==(HidNpadButton_L|HidNpadButton_R) &&
+            (buttons&(HidNpadButton_L|HidNpadButton_R));
+        bool wheelConsumed=pageJumpOpen;
+        if(!pageJumpOpen && wheelChord && !detail && !filterOpen && !loginOpen && mode!=BrowseMode::Search){
+            pageJumpChoice=page; wheelOffset=0; pageJumpOpen=true; wheelConsumed=true; buttons=0; dirty=true;
+        } else if(pageJumpOpen){
+            auto selectPage=[&]{
+                if(page!=pageJumpChoice){page=pageJumpChoice;selected=0;sourceFocus=false;requestReload();}
+                pageJumpOpen=false;
+            };
+            if(buttons&HidNpadButton_B) pageJumpOpen=false;
+            else if(buttons&HidNpadButton_A) selectPage();
+            else if(buttons&HidNpadButton_Up) pageJumpChoice=std::max(1,int(pageJumpChoice)-1);
+            else if(buttons&HidNpadButton_Down) pageJumpChoice=std::min(pageLimit,int(pageJumpChoice)+1);
+            if(newTouch){
+                wheelTracking=touchX>=1010 && touchX<1230 && touchY>=wheelY && touchY<wheelY+220;
+                wheelStartY=touchY;wheelStartPage=pageJumpChoice;wheelDragged=false;
+                if(!wheelTracking) pageJumpOpen=false;
+            } else if(touching && wheelTracking){
+                const int delta=wheelStartY-int(touch.touches[0].y);
+                wheelDragged|=std::abs(delta)>6;
+                const int steps=(delta+(delta>=0?22:-22))/44;
+                const int target=int(wheelStartPage)+steps;
+                pageJumpChoice=std::clamp(target,1,pageLimit);
+                wheelOffset=target==int(pageJumpChoice)?steps*44-delta:0;
+            } else if(!touching && wheelTracking){
+                if(!wheelDragged){
+                    const int row=(wheelStartY-wheelY)/44-2;
+                    if(!row) selectPage();
+                    else pageJumpChoice=std::clamp(int(pageJumpChoice)+row,1,pageLimit);
+                }
+                wheelTracking=false;wheelOffset=0;
+            }
+            dirty|=buttons || touching || touchHeld;
+            buttons=0;
+        }
+        const bool themeIconTap = !wheelConsumed && !screenshotViewer && newTouch && touchX>=1210 && touchX<1266 && touchY>=10 && touchY<78;
         const bool viewingShot=screenshotViewer;
         if (screenshotViewer) {
             const auto n=detailData.screenshots.size();
@@ -1019,7 +1059,7 @@ int main() {
                 }
                 detailGesture=false;
             }
-        } else if (!themeIconTap && !viewingShot && touching && !touchHeld) {
+        } else if (!wheelConsumed && !themeIconTap && !viewingShot && touching && !touchHeld) {
             const int x = touch.touches[0].x, y = touch.touches[0].y;
             if (filterOpen) {
                 const auto filters=currentFilters();
@@ -1074,21 +1114,7 @@ int main() {
                     pageJumpOpen=false;
                     openFilter(0);
                 } else if (x >= pageX && x < pageX+pageW) {
-                    pageJumpMax = std::max<std::size_t>(pageJumpMax, page+5);
-                    pageJumpTop = page > 3 ? page-3 : 1;
-                    pageJumpOpen = !pageJumpOpen; dirty = true;
-                }
-            } else if (!detail && pageJumpOpen && x >= 1010 && x < 1232 && y >= browseFilterY()-8 && y < browseFilterY()+8+8*44+26) {
-                const int ry0 = browseFilterY()-8;
-                if (y < ry0+8) { if(pageJumpTop>1) pageJumpTop-=8; dirty=true; }             // header strip scrolls up
-                else if (y >= ry0+8+8*44) { if(pageJumpTop+8<=pageJumpMax) pageJumpTop+=8; dirty=true; } // footer scrolls down
-                else {
-                    const auto idx = static_cast<std::size_t>((y - ry0 - 8) / 44);
-                    const auto target = pageJumpTop + idx;
-                    if (target >= 1 && target <= pageJumpMax && target != page) {
-                        page = static_cast<unsigned>(target); selected=0; sourceFocus=false; requestReload();
-                    }
-                    pageJumpOpen = false; dirty = true;
+                    pageJumpChoice=page;pageJumpOpen=true;wheelTracking=false;wheelOffset=0;dirty=true;
                 }
             } else if (!detail && x >= browseGridX() && x < ntream::theme::contentRight && y >= browseGridTop() &&
                        y < browseGridTop()+kBrowseRows*browsePitchY()-kBrowseGap) {
@@ -1528,10 +1554,8 @@ int main() {
             want(bestCover(games[selected]));
             for (auto i = firstCard; i < std::min(firstCard + kBrowsePageSize, games.size()); ++i)
                 want(bestCover(games[i]));
-            const bool visibleReady = std::all_of(wanted.begin(), wanted.end(),
-                [&](const auto& url) { return cache.count(url) != 0; });
-            if (visibleReady)
-                for (auto i = firstCard + kBrowsePageSize; i < std::min(firstCard + 2*kBrowsePageSize, games.size()); ++i)
+            // Queue the next screen behind visible thumbnails so idle workers can prefetch.
+            for (auto i = firstCard + kBrowsePageSize; i < std::min(firstCard + 2*kBrowsePageSize, games.size()); ++i)
                     want(bestCover(games[i]));
         }
         // Keep only the visible screenshots and their immediate neighbours in HD.
@@ -1589,7 +1613,7 @@ int main() {
             const int activeSidebar = 0;
             if (detail && !games.empty()) refreshShareLinks();
             // Button hints live in the sidebar, per mode and detail state.
-            const char* browseHints[] = {"L/R  翻页","ZL/ZR  切源","X  筛选","Y  刷新","A  详情","B  返回"};
+            const char* browseHints[] = {"L/R 翻页  L+R 选页","ZL/ZR  切源","X  筛选","Y  刷新","A  详情","B  返回"};
             const char* searchHints[] = {"ZL/ZR  换页","X  返回最新","Y  刷新","A  详情"};
             const char* detailHintsShare[] = {"X  转存分享","←/→  截图","↑/↓  滚动","L/R  来源","Y  重试","B  返回"};
             const char* detailHintsPlain[] = {"←/→  截图","↑/↓  滚动","L/R  来源","Y  重试","B  返回"};
@@ -1697,10 +1721,9 @@ int main() {
                     ui.themedIcon(filterX2+10, 26, 20, filterActive ? white : mint);
                     ui.text(filterX2+34, 24, "筛选", 18, filterActive ? white : mint, 52);
                     // Page indicator pill, tap to jump. M = furthest known page.
-                    const auto totalPages = std::max<std::size_t>(page, pageJumpMax);
                     ui.roundRect(pageX, 16, pageW, 40, ntream::theme::radiusPill,
                         pageJumpOpen ? ntream::theme::focus : ntream::theme::card, 220);
-                    ui.text(pageX+12, 24, "第 " + std::to_string(page) + " 页 / " + std::to_string(totalPages), 17, mint, pageW-24);
+                    ui.text(pageX+12, 24, "第 " + std::to_string(page) + " 页", 17, mint, pageW-24);
                 }
             }
             if (detail && !games.empty()) {
@@ -1863,23 +1886,18 @@ int main() {
             }
             if (!detail) ui.text(ntream::theme::contentX+6, 650, preferenceSaveFailed ? "来源选择保存失败，请检查 SD 卡；本次选择仍有效" : message, 15, muted, 950);
             if (pageJumpOpen && !detail && mode != BrowseMode::Search) {
-                // Page jump popover: scrollable list of page numbers.
-                constexpr int rows=8;
-                const int px=1010, py=browseFilterY()-8, pw=220;
-                ui.blendRect(px+5,py+6,pw,rows*44+16,RGBA8_MAXALPHA(9,13,22),200);
-                ui.rect(px,py,pw,rows*44+16,ntream::theme::cardElevated);
-                ui.rect(px+2,py+2,pw-4,rows*44+12,ntream::theme::card);
-                for(int i=0;i<rows;++i){
-                    const auto p=pageJumpTop+static_cast<std::size_t>(i);
-                    const int ry=py+8+i*44;
-                    if(p>pageJumpMax) break;
-                    const bool current=p==page;
-                    if(p==pageJumpChoice && pageJumpChoice!=page) ui.rect(px+6,ry,pw-12,40,accent);
-                    ui.roundRect(px+8,ry+2,pw-16,36,ntream::theme::radiusSmall,current?ntream::theme::focus:ntream::theme::card);
-                    ui.text(px+24,ry+10,current?"第 "+std::to_string(p)+" 页（当前）":(p==pageJumpChoice&&p!=page?"第 "+std::to_string(p)+" 页":"第 "+std::to_string(p)+" 页"),19,current?mint:white,pw-40);
+                constexpr int px=1010,pw=220;
+                ui.roundRect(px,wheelY,pw,220,16,ntream::theme::cardElevated);
+                ui.roundRect(px+8,wheelY+88,pw-16,44,12,ntream::theme::focus);
+                ui.clipVertical(wheelY,wheelY+220);
+                for(int i=-2;i<=2;++i){
+                    const int value=int(pageJumpChoice)+i;
+                    if(value<1 || value>pageLimit) continue;
+                    const auto label="第 "+std::to_string(value)+" 页";
+                    const int size=i==0?24:18;
+                    ui.text(px+(pw-ui.textWidth(label,size))/2,wheelY+(i+2)*44+wheelOffset+(44-size)/2-2,label,size,i==0?accent:muted,pw);
                 }
-                if(pageJumpTop>1) ui.text(px+12,py+rows*44+18-8,"↑ 更多",15,muted,80);
-                if(pageJumpTop+rows<=pageJumpMax) ui.text(px+pw-80,py+rows*44+18-8,"更多 ↓",15,muted,80);
+                ui.resetClip();
             }
             if (filterOpen) {
                 const auto filters=currentFilters();
@@ -2106,8 +2124,8 @@ int main() {
                 }
                 ui.text(40,660,"←/→ 切换   A / B 返回",18,muted,600);
             }
-            // Theme toggle overlay: drawn last so popovers never cover it.
-            {
+            // Keep the fullscreen photograph free of app controls.
+            if(!screenshotViewer) {
                 ui.resetClip();
                 const bool dark = ntream::theme::current()==ntream::theme::Mode::Dark;
                 // Moon = cool pale blue, sun = warm yellow; capsule stays neutral
