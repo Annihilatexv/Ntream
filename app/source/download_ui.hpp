@@ -805,6 +805,11 @@ public:
         sortCompletedDownloads();
         taskSelected=0;
     }
+    int sidebarIndex() const { return !visible ? 0 : cloudPage ? 1 : 2; }
+    bool sidebarNavigationReady() const {
+        return !visible || !(cloud.modalOpen() || taskDetails || actionMenu || markedMenu ||
+                             confirmRemoval || confirmInstall || showInspection);
+    }
     bool open() const { return visible; }
     std::uint64_t accountGeneration() const { return cloud.accountGeneration(); }
     void restoreQuarkSession() { if(ready) cloud.restoreSessionForShare(); }

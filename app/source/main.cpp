@@ -29,7 +29,7 @@
 
 namespace {
 using namespace ntream;
-constexpr const char* Version = "0.2.21";
+constexpr const char* Version = "0.2.22";
 std::string readFile(const std::string& path, std::size_t limit) {
     std::ifstream file(path, std::ios::binary);
     if (!file) throw std::runtime_error("Cannot open configuration/resource file");
@@ -326,7 +326,7 @@ int main() {
     if (!ui.initialize()) {
         ui.close();
         consoleInit(nullptr);
-        std::printf("Ntream v0.2.21: graphics/shared font initialization failed. Press + to exit.\n");
+        std::printf("Ntream v0.2.22: graphics/shared font initialization failed. Press + to exit.\n");
         padConfigureInput(1, HidNpadStyleSet_NpadStandard);
         PadState fallbackPad;
         padInitializeDefault(&fallbackPad);
@@ -343,7 +343,7 @@ int main() {
     padInitializeDefault(&pad);
     hidInitializeTouchScreen();
     bool touchHeld = false;
-    int sidebarTab = 0; // 0=游戏源 1=我的网盘 2=下载任务 (left-stick cycles)
+    bool sidebarStickHeld=false;
     const Result sockets = socketInitializeDefault();
     const bool networkReady = R_SUCCEEDED(sockets) && initializeHttp();
     const bool romfsReady = R_SUCCEEDED(romfsInit());
@@ -783,12 +783,12 @@ int main() {
             return;
         }
         if(shareJob.accountEpoch!=downloads.accountGeneration() ||
-           !shareJob.preview.error.empty())return;
+           !shareJob.preview.error.empty()){shareHint="分享列表已失效，请重新打开";dirty=true;return;}
         if(std::none_of(shareJob.selected.begin(),shareJob.selected.end(),[](bool picked){return picked;})){
             shareHint="请先按 X 勾选要保存的文件";
             dirty=true;return;
         }
-        shareActionOpen=false;
+        shareHint.clear();
         shareJob.previewOnly=false;
         shareJob.url=shareLinks[shareChoice];
         shareJob.session=std::move(session);
@@ -802,12 +802,12 @@ int main() {
         bool started=R_SUCCEEDED(threadCreate(&shareJob.thread,shareSaveWork,&shareJob,nullptr,256*1024,0x2c,-2));
         if (started && R_FAILED(threadStart(&shareJob.thread))) {threadClose(&shareJob.thread);started=false;}
         if (started) shareJob.active=true;
-        else {shareJob.error="无法启动转存任务";shareJob.status.clear();}
+        else {shareHint="无法启动转存任务，请重试";shareJob.status.clear();}
         dirty=true;
     };
     auto confirmSaveOptions=[&](ShareSaveMode mode) {
         if(downloads.quarkSession().empty()) {startShareSave(mode);return;}
-        if(shareJob.active || !shareJob.preview.error.empty()) return;
+        if(shareJob.active || !shareJob.preview.error.empty()){shareHint=shareJob.active?"请等待当前请求完成":"请按 A 重新读取分享列表";dirty=true;return;}
         if(std::none_of(shareJob.selected.begin(),shareJob.selected.end(),[](bool picked){return picked;})){
             shareHint="请先按 X 勾选要保存的文件";
             dirty=true;return;
@@ -870,12 +870,6 @@ int main() {
     // Used by both touch taps and the left-stick cycle, so both stay in sync
     // and the sidebar highlight always follows the visible page.
     auto switchSidebarTab=[&](int tab) {
-        // TEMP diagnostic: log every tab switch to verify L3 vs touch.
-        if (auto* log = std::fopen("sdmc:/switch/Ntream/switchtab.log", "a")) {
-            std::fprintf(log, "switchTab %d -> %d\n", sidebarTab, tab);
-            std::fclose(log);
-        }
-        sidebarTab = tab;
         if (downloads.open()) downloads.dismissCloudMenu();
         if (tab == 0) {
             if (detail) resetDetail();
@@ -949,16 +943,6 @@ int main() {
         }
         padUpdate(&pad);
         auto buttons = padGetButtonsDown(&pad);
-        // TEMP diagnostic: capture the last non-zero button frame to verify L3.
-        if (buttons) {
-            if (auto* log = std::fopen("sdmc:/switch/Ntream/buttons.log", "w")) {
-                std::fprintf(log, "buttons=%016llx stickL=%d minus=%d\n",
-                    (unsigned long long)buttons,
-                    (buttons & HidNpadButton_StickL) ? 1 : 0,
-                    (buttons & HidNpadButton_Minus) ? 1 : 0);
-                std::fclose(log);
-            }
-        }
         HidTouchScreenState touch{};
         const bool touching = hidGetTouchScreenStates(&touch, 1) > 0 && touch.count > 0;
         bool accountTapped=false;
@@ -966,10 +950,16 @@ int main() {
         const int touchX=newTouch?touch.touches[0].x:0, touchY=newTouch?touch.touches[0].y:0;
         const bool downloadChanged=downloads.tick();
         if(downloadChanged && (shareMenuOpen || shareActionOpen || shareDirOpen)) dirty=true;
-        // Left stick (press) cycles the sidebar tab: 游戏源 → 网盘 → 任务 → …
-        if((buttons & HidNpadButton_StickL) && !screenshotViewer) {
-            buttons &= ~HidNpadButton_StickL;
-            switchSidebarTab((sidebarTab + 1) % 3);
+        const auto stick=padGetStickPos(&pad,0);
+        if(std::abs(stick.y)<9000) sidebarStickHeld=false;
+        const bool vertical=!sidebarStickHeld && std::abs(stick.y)>20000 && std::abs(stick.y)>std::abs(stick.x);
+        if(vertical) sidebarStickHeld=true;
+        const bool canNavigate=!detail && !filterOpen && !pageJumpOpen && !loginOpen &&
+            !shareActionOpen && !shareDirOpen && !shareMenuOpen && downloads.sidebarNavigationReady();
+        if(canNavigate && (vertical || (buttons & HidNpadButton_StickL))){
+            const int direction=vertical && stick.y>0?-1:1;
+            switchSidebarTab((downloads.sidebarIndex()+direction+3)%3);
+            buttons=0;
             touchHeld = touching;
             if(downloads.open()) { downloads.draw(ui, Version); svcSleepThread(16000000); continue; }
         }
@@ -1136,7 +1126,7 @@ int main() {
                         } else if (x>=430 && x<990 && y>=520 && y<570) chooseSaveDir();
                         else if (x<380 || x>1040 || y<86 || y>652) {shareDirOpen=false;shareActionOpen=true;dirty=true;}
                     } else if (shareActionOpen) {
-                        if (x>=872 && x<994 && y>=162 && y<212) openShareDir();
+                        if (shareJob.active) { dirty=true; } else if (x>=872 && x<994 && y>=162 && y<212) openShareDir();
                         else if (y>=218 && y<268 && x>=820 && x<994) buttons|=HidNpadButton_Y;
                         else if (x>=418 && x<1006 && y>=276 && y<496 && !shareJob.active) {
                             const auto rows=previewRows();
@@ -1353,7 +1343,7 @@ int main() {
                         previewDirectory=shareJob.preview.nodes[previewDirectory].parent;previewCursor=0;previewNames={};shareHint.clear();
                         dirty=true;
                     }else closeShareMenu();
-                } else if(buttons & HidNpadButton_ZR && shareLinks.size()>1) {
+                } else if(shareJob.active){ /* Wait for the worker before changing its selection. */ } else if(buttons & HidNpadButton_ZR && shareLinks.size()>1) {
                     shareChoice=(shareChoice+1)%shareLinks.size();
                     resetPreview();
                     dirty=true;
@@ -1552,6 +1542,7 @@ int main() {
                 if(!shareJob.cancel.load() && shareJob.preview.error.empty())
                     shareJob.selected.assign(shareJob.preview.nodes.size(),true);
             } else if(!shareJob.error.empty()) {
+                shareHint=shareJob.error;
                 message="夸克转存失败："+shareJob.error;
                 shareJob.status.clear();
             } else if(!shareJob.downloadFiles.empty()) {
@@ -1567,10 +1558,10 @@ int main() {
                     shareMenuOpen=false;shareActionOpen=false;
                 } else {
                     shareJob.status="文件已保存，下载入队失败："+queueMessage;
-                    message=shareJob.status;
+                    message=shareHint=shareJob.status;
                 }
                 shareJob.downloadFiles.clear();
-            } else if(!shareJob.status.empty()) message=shareJob.status;
+            } else if(!shareJob.status.empty()) message=shareHint=shareJob.status;
             dirty=true;
         }
         if(dirJob.active && dirJob.done.load(std::memory_order_acquire)) {
@@ -1764,7 +1755,7 @@ int main() {
                     ui.blendRect(ntream::theme::sidebarWidth,0,1280-ntream::theme::sidebarWidth,720,ntream::theme::backdrop,170);
                 }
             }
-            const int activeSidebar = sidebarTab;
+            const int activeSidebar = downloads.sidebarIndex();
             if (detail && !games.empty()) refreshShareLinks();
             // Button hints live in the sidebar, per mode and detail state.
             const char* browseHints[] = {"L/R  翻页","L+R  选页","ZL/ZR  切源","X  筛选","Y  刷新","A  详情","ZL+ZR  收藏","B  返回"};
@@ -2199,7 +2190,7 @@ int main() {
                     ui.text(710,232,"已选 "+std::to_string(count),16,muted,105);
                     ui.roundRect(820,224,174,38,ntream::theme::radiusSmall,ntream::theme::focus);
                     ui.text(835,231,"Y 全选 / 清空",17,accent,148);
-                    if(shareJob.active)ui.text(434,232,"正在读取分享列表…",19,muted,380);
+                    if(shareJob.active)ui.text(434,232,shareJob.previewOnly?"正在读取分享列表…":"正在转存，请稍候…",19,muted,380);
                     else if(!shareJob.preview.error.empty())ui.filename(434,232,shareJob.preview.error+" · A 重试",17,RGBA8_MAXALPHA(245,174,113),380);
                     else if(downloads.quarkSessionPending())ui.text(434,232,"正在验证夸克登录…",19,muted,380);
                     else if(session.empty())ui.text(434,232,"按 A 前往我的网盘登录",19,muted,380);
