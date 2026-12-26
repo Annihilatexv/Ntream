@@ -14,6 +14,11 @@
 #include <array>
 #include <vector>
 #include <memory>
+#ifdef NTREAM_SWITCH
+// newlib hides ftruncate behind _POSIX_C_SOURCE even though libnx's devoptab
+// implements ftruncate_r via fsFileSetSize. Declare it explicitly for Switch.
+extern "C" int ftruncate(int fd, off_t length);
+#endif
 
 namespace ntream {
 bool validDownloadName(const std::string& name) {
