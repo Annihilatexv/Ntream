@@ -3,6 +3,7 @@
 #include "share_names.hpp"
 #include "theme.hpp"
 #include "settings.hpp"
+#include "favorites.hpp"
 #include "download_ui.hpp"
 #include "save_target.hpp"
 #include <map>
@@ -28,7 +29,7 @@
 
 namespace {
 using namespace ntream;
-constexpr const char* Version = "0.2.12";
+constexpr const char* Version = "0.2.13";
 std::string readFile(const std::string& path, std::size_t limit) {
     std::ifstream file(path, std::ios::binary);
     if (!file) throw std::runtime_error("Cannot open configuration/resource file");
@@ -282,7 +283,7 @@ int main() {
     if (!ui.initialize()) {
         ui.close();
         consoleInit(nullptr);
-        std::printf("Ntream v0.2.12: graphics/shared font initialization failed. Press + to exit.\n");
+        std::printf("Ntream v0.2.13: graphics/shared font initialization failed. Press + to exit.\n");
         padConfigureInput(1, HidNpadStyleSet_NpadStandard);
         PadState fallbackPad;
         padInitializeDefault(&fallbackPad);
@@ -312,6 +313,8 @@ int main() {
     std::vector<SourceResult> loaded;
     std::vector<std::unique_ptr<Job>> jobs;
     std::vector<GameResult> games;
+    std::vector<std::string> favoriteUrls = ntream::favorites::load();
+    bool favoritesOnly = false;
     BrowseMode mode = BrowseMode::Latest;
     std::string query, message;
     std::size_t selected = 0, page = 1, detailSource = 0;
@@ -366,6 +369,11 @@ int main() {
         }
         showingPreviousPage=false;
         games = mode == BrowseMode::Search || !nativeBrowse() ? aggregateGames(loaded, mode, query) : siteGames(loaded);
+        if (favoritesOnly) {
+            std::vector<GameResult> filtered;
+            for (auto& g : games) if (ntream::favorites::has(favoriteUrls, g)) filtered.push_back(std::move(g));
+            games = std::move(filtered);
+        }
         const auto previous = std::find_if(games.begin(), games.end(), [&](const auto& game) {
             return std::any_of(game.listings.begin(), game.listings.end(), [&](const auto& listing) {
                 return listing.sourceId == previousSource && listing.pageUrl == previousUrl;
@@ -827,10 +835,15 @@ int main() {
         const int touchX=newTouch?touch.touches[0].x:0, touchY=newTouch?touch.touches[0].y:0;
         const bool downloadChanged=downloads.tick();
         if(downloadChanged && (shareMenuOpen || shareActionOpen || shareDirOpen)) dirty=true;
-        // Sidebar collapse: L-stick button or tap on the sidebar header toggles.
-        if((buttons & HidNpadButton_StickL) && !downloads.open() && !detail && !filterOpen) {
-            ntream::theme::applySidebarLayout(!ntream::theme::sidebarCollapsed);
-            dirty=true;
+        // Sidebar collapse: L-stick button or tap on sidebar header.
+        if((buttons & HidNpadButton_StickL) && !downloads.open() && !filterOpen) {
+            if(detail && !games.empty() && !(buttons & (HidNpadButton_L|HidNpadButton_R))) {
+                const bool added=ntream::favorites::toggle(favoriteUrls, games[selected]);
+                message=added ? "已更新收藏" : "收藏保存失败"; dirty=true;
+            } else {
+                ntream::theme::applySidebarLayout(!ntream::theme::sidebarCollapsed);
+                dirty=true;
+            }
         }
         if(!screenshotViewer && !pageJumpOpen && newTouch && touchX<ntream::theme::sidebarWidth && touchY>=24 && touchY<78 && !downloads.open()) {
             ntream::theme::applySidebarLayout(!ntream::theme::sidebarCollapsed);
@@ -1087,19 +1100,20 @@ int main() {
                     } else if (x<filterX || x>=filterX+filterW || y<filterY || y>=footer+44) { filterOpen=false; dirty=true; }
                 }
                 buttons=0;
-            } else if (x < ntream::theme::sidebarWidth && y >= 140 && y < 330) {
-                const int tab = (y-136)/64;
+            } else if (x < ntream::theme::sidebarWidth && y >= 132 && y < 320) {
+                const int tab = (y-132)/56;
                 if (tab == 1) { downloads.show(false); dirty = true; }
                 else if (tab == 2) { downloads.show(true); dirty = true; }
-                else if (tab == 0 && (mode != BrowseMode::Latest || detail)) {
-                    mode = BrowseMode::Latest; page = 1; sourceFocus = false; requestReload();
+                else if (tab == 0 && (mode != BrowseMode::Latest || detail || favoritesOnly)) {
+                    mode = BrowseMode::Latest; favoritesOnly = false; page = 1; sourceFocus = false; requestReload();
                 }
             } else if (!detail && x >= ntream::theme::contentX && x < ntream::theme::contentRight && y >= 16 && y < 56) {
                 // Top row touch: source pills (cumulative widths), then
                 // 搜索 / 筛选 / 页码 right-anchored.
                 const int activeW=196, compactW=92, pillGap=8;
-                const int searchW=96, toolGap=10, filterW=96, pageW=150;
+                const int searchW=96, toolGap=10, filterW=96, favW=96, pageW=150;
                 const int pageX=1206-pageW, searchX2=pageX-toolGap-searchW, filterX2=searchX2-toolGap-filterW;
+                const int favX2=filterX2-toolGap-favW;
                 const auto current = mode == BrowseMode::Search ? sources.size() : sourceIndex();
                 int px = ntream::theme::contentX;
                 std::size_t hit = sources.size();
@@ -1115,6 +1129,9 @@ int main() {
                 } else if (x >= searchX2 && x < searchX2+searchW) {
                     // Search pill.
                     buttons |= HidNpadButton_Minus;
+                } else if (x >= favX2 && x < favX2+favW) {
+                    favoritesOnly = !favoritesOnly; page = 1; selected = 0; detail = false;
+                    requestReload(); dirty = true;
                 } else if (x >= filterX2 && x < filterX2+filterW) {
                     pageJumpOpen=false;
                     openFilter(0);
@@ -1619,7 +1636,7 @@ int main() {
             const int activeSidebar = 0;
             if (detail && !games.empty()) refreshShareLinks();
             // Button hints live in the sidebar, per mode and detail state.
-            const char* browseHints[] = {"L/R  翻页","L+R  选页","ZL/ZR  切源","X  筛选","Y  刷新","A  详情","B  返回"};
+            const char* browseHints[] = {"L/R  翻页","L+R  选页","ZL/ZR  切源","X  筛选","Y  刷新","A  详情","L-  收藏","B  返回"};
             const char* searchHints[] = {"ZL/ZR  换页","X  返回最新","Y  刷新","A  详情"};
             const char* detailHintsShare[] = {"X  转存分享","←/→  截图","↑/↓  滚动","L/R  来源","Y  重试","B  返回"};
             const char* detailHintsPlain[] = {"←/→  截图","↑/↓  滚动","L/R  来源","Y  重试","B  返回"};
@@ -1628,7 +1645,7 @@ int main() {
             const char* const* hints = detail ? (detailPlain ? detailHintsPlain : detailHintsShare)
                 : mode == BrowseMode::Search ? searchHints : browseHints;
             ui.drawSidebar(activeSidebar, Version, hints,
-                detail ? (detailPlain ? 5 : 6) : (mode == BrowseMode::Search ? 4 : 7));
+                detail ? (detailPlain ? 5 : 6) : (mode == BrowseMode::Search ? 4 : 8));
             // Top area: sources at the very top, theme toggle at right, then filters + page.
             if (detail) {
                 const int left=ntream::theme::sidebarWidth;
@@ -1698,10 +1715,11 @@ int main() {
                 // Top row: source pills (selected expands, others compact), then
                 // 筛选 / 搜索 / 页码 right-anchored, all on one line.
                 const int activeW=196, compactW=92, pillGap=8;
-                const int searchW=96, toolGap=10, filterW=96, pageW=150;
+                const int searchW=96, toolGap=10, filterW=96, favW=96, pageW=150;
                 const int pageX=1206-pageW;                  // 页码 right edge, clear of theme capsule
                 const int searchX2=pageX-toolGap-searchW;    // 搜索 left of 页码
                 const int filterX2=searchX2-toolGap-filterW; // 筛选 left of 搜索
+                const int favX2=filterX2-toolGap-favW;       // 收藏 left of 筛选
                 const auto current = mode == BrowseMode::Search ? sources.size() : sourceIndex();
                 int px = ntream::theme::contentX;
                 for (std::size_t i = 0; i < sources.size(); ++i) {
@@ -1720,6 +1738,11 @@ int main() {
                 ui.themedIcon(searchX2+10, 26, 1, searchActive ? white : muted);
                 ui.text(searchX2+36, 24, "搜索", 18, searchActive ? white : muted, 52);
                 if (mode != BrowseMode::Search) {
+                    // 收藏 pill (before 筛选), toggles favorites-only list.
+                    ui.roundRect(favX2, 16, favW, 40, ntream::theme::radiusPill, favoritesOnly ?
+                        ntream::theme::focus : ntream::theme::card, 220);
+                    ui.themedIcon(favX2+10, 26, 15, favoritesOnly ? white : gold);
+                    ui.text(favX2+34, 24, "收藏", 18, favoritesOnly ? white : gold, 52);
                     // Single 筛选 pill opens the grouped filter popover.
                     const bool filterActive = filterOpen;
                     ui.roundRect(filterX2, 16, filterW, 40, ntream::theme::radiusPill, filterActive ?

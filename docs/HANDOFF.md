@@ -794,6 +794,13 @@ v0.2.11 全屏预览隐藏主题按钮，封面优先加载当前页并预取下
 
 v0.2.11 已从 main ce4ab3c 的 Actions #243 (51924933898) 部署，build 和 host-tests 均成功。NRO 回读 SHA-256 cab6c38d6f041f43bdbeed576ffd78849dd54802ecad6e6c834b4f01fcf7a78c，原 v0.2.10 备份 Ntream-before-v0.2.11-51924933898.nro。Windows 计划任务 Ntream Deploy Successful Build 每五分钟检查新构建。真机 UI 待重新打开确认。
 
+## v0.2.13 收藏、侧边栏与按键提示
+
+- 新增 app/source/favorites.hpp：以 pageUrl 行格式持久化到 favorites.txt（load/save/has/toggle，上限 500，不含凭据）。
+- main.cpp：favoriteUrls/favoritesOnly 状态；recompute 中 favoritesOnly 过滤 games；顶栏筛选前新增「收藏」胶囊（icon 15 star）与触控；详情页 L- 切换收藏（L 与 R 同时按下时保留切源）；侧边栏触控 y132..320 / tab=(y-132)/56 修复错位。
+- ui.cpp hintRow：L+R 与 L- 的 + / - 画在 L/R 方框外侧（pen+=14），browseHints 增补「L-  收藏」。
+- 版本号同步 0.2.13。
+
 ## v0.2.12
 
 v0.2.12 翻页滚轮仅移动数字，组合键提示分行。翻页请求期间保留上一页卡片，收到新列表后替换。
