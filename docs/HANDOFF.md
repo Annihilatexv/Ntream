@@ -921,6 +921,15 @@ v0.2.27 同名网盘副本确认下载时，本地同名文件保留，重新下
 
 Actions #269 (52005352615) 编译与主机测试通过，已部署 v0.2.27 并回读校验。旧版设备下载历史为空，实际点击入队待验收。
 
+## v0.2.30 分片并发下载（完善下载器）
+
+- 用户要求不要逃避问题，要「既加速又能完成」的完善下载器。改为分片方案替代 v0.2.29 的直接禁用：
+  - RangePart 增加 fd + partPath；rangeBody 去掉 lseek(writer.fd, first+written)，改为直接顺序 write(part.fd) 到自己的分片文件。
+  - downloadRanges 增加 partialBase 参数，attempt 每 lane 打开 partialBase+".seg"+i 的独立分片文件（O_WRONLY|O_CREAT|O_EXCL），下载完成后 close 所有分片 fd，新增 mergeSegmentFiles 按顺序 read 分片 + write 主 fd（lseek 到 0 顺序 append，绝不越界），最后 unlink 全部分片。
+  - 失败路径（分片创建失败/copyCookies 失败/curl_multi_init 失败/下载不完整/合并失败）均清理分片；attempt(6) 失败后再 attempt(2) 会重新创建分片（已清理故 O_EXCL 成功）。
+  - 主 fd 在 range 阶段不写（probe 不写、分片写分片文件），合并时才顺序写入；writer.written 只在下载回调累加，合并不重复计数，仍满足 expected 校验。
+- 版本号同步 0.2.30。
+
 ## v0.2.29 修复 Switch 大文件下载失败
 
 - 真机日志（v0.2.27 生成）：夸克下载怪物猎人崛起 NSZ（6.4–12.6GB）全部 failed；download-diagnostic.log = 「transfer HTTP 0 | curl 2」、download-speed.log = 「Mode: single fallback / Ranges: 0」、Written 126262 字节。curl 2 = CURLE_FAILED_INIT，旧逻辑 range 阶段 SD 写失败（ioFailed）后 fallback 被 !writer.ioFailed 跳过，code 保持 2。
