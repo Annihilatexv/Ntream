@@ -921,6 +921,17 @@ v0.2.27 同名网盘副本确认下载时，本地同名文件保留，重新下
 
 Actions #269 (52005352615) 编译与主机测试通过，已部署 v0.2.27 并回读校验。旧版设备下载历史为空，实际点击入队待验收。
 
+## v0.2.31 预分配并发下载器（完善下载器）
+
+- 完整审查 v0.2.30 分片方案后发现 4 个缺陷：①分片 + 合并期间磁盘需 2 倍空间（6~12GB 文件会 ENOSPC）；②attempt(6) 失败后 writer.ioFailed 可能已置位，attempt(2) 被错误阻止；③合并 6GB 是单线程顺序 IO 约 60~120s，进度条 100% 却卡住无反馈；④聚合初始化字段错位（fd 写入 bool 位置），CI -Werror 必炸。
+- 最终方案：downloadRanges 开头对 writer.fd 做 ftruncate(bytes) + fstat 校验 → preallocated。preallocated 模式下各 lane 的 part.fd = writer.fd，rangeBody 在每次 write 前 lseek 到 first+written（文件已是完整大小，seek 落在 EOF 内，不触发 exFAT 填 0）；curl multi 回调单线程串行，lseek→write 原子，无竞态。磁盘 1 倍、零合并。
+- preallocated 失败 → 退回独立 .seg 分片 + mergeSegmentFiles 顺序合并（空间 2 倍但能完成）→ 再失败退回 transferFile 的单线程 fallback。
+- 失败路径：attempt 结尾若 !merged 则 ftruncate(0) 截断空壳并 return false；分片模式 cleanupParts 关 fd + unlink。transferFile fallback 用 O_TRUNC 重开兜底。
+- 修正 RangePart 聚合初始化顺序为 {writer,first,last,total,probe,written,contentRange,etag,expectedEtag,writePaused,fd,partPath}。
+- tests/http_test.cpp 新增 6 条断言：range 六个端点下载后不残留 .ntream.part.seg0..5。
+- 本地用 curl/posix stub 以 -std=c++17 -Wall -Wextra -Werror -fsyntax-only 校验通过（抓出并修复了 #4 字段错位）。
+- 版本号同步 0.2.31。
+
 ## v0.2.30 分片并发下载（完善下载器）
 
 - 用户要求不要逃避问题，要「既加速又能完成」的完善下载器。改为分片方案替代 v0.2.29 的直接禁用：

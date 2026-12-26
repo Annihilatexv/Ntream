@@ -107,6 +107,9 @@ int main(int argc, char** argv) {
         std::ifstream file(dir+"/"+name,std::ios::binary);
         const std::string payload((std::istreambuf_iterator<char>(file)),{});
         check(payload == rangeFixture && !exists(name+".ntream.part"), "range payload and cleanup");
+        // Preallocated/segment range paths must never leave .seg scratch files behind.
+        for (int i = 0; i < 6; ++i)
+            check(!exists(name+".ntream.part.seg"+std::to_string(i)), "range segment cleanup");
     }
     const std::string stale = "old partial";
     for (const std::string name : {"stale.bin", "stale-failure.bin"}) {
