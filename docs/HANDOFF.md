@@ -809,6 +809,16 @@ v0.2.12 翻页滚轮仅移动数字，组合键提示分行。翻页请求期间
 
 main 4b976ad，Actions #244 (51928900502) build 与 host-tests 均成功，产物 17903823895 已下载，ZIP 与 NRO 校验通过。部署时暂存文件回读成功，FTP 重命名旧版返回 553 Device or resource busy，正式安装文件回读仍为 v0.2.11。
 
+## v0.2.19 侧栏交互整理
+
+- 退出图标：drawSidebar 退出行 icon(…,23,power) 改为 text "+"。
+- 侧栏折叠唯一入口 = HidNpadButton_StickL（L3 按下）；删除 Minus 折叠、触摸头部折叠(y24..78)、StickR 打开网盘、download_ui 里 L/R selectTab 与侧栏触摸热区。Minus 恢复 openSearchKeyboard（仅 browse/search，非 detail）。
+- 侧栏触控失灵根因：旧 sidebarNavTap 位于 downloads.open() 分支之后，网盘/任务页侧栏点击走 downloads.input 的 releasedTap+cloudTouch 状态机；跨页点击（A 页按下、B 页释放）会让 cloudTouch 未 begin 却把 (0,0) 当 tap 送进 input，多次切换后状态错乱。修复：侧栏 3 项导航移到主循环最前、按 newTouch 按下帧统一处理，downloads.open() 时先 dismissCloudMenu()，切完立即 draw+continue。
+- 页码胶囊 pageW 150→118（两处：搜索态 1221、浏览态 1824）。
+- 网盘多选后 A：cloud_ui input 两处 A 分支（job 中/末尾）加 !marked.empty()→openMenu(Menu::Batch)。cloud_ui 删除 Minus logout 残留与 touchTap 底部 Minus 映射。
+- 详情页 hints：去掉不存在的「L- 收藏」，改为「左摇杆 折叠」，条数 6/7→5/6。
+- 版本号同步 0.2.19。
+
 ## v0.2.18 侧边栏触控与「-」键折叠
 
 - 侧边栏点击失效的 3 处拦截：①详情页分支 detailTouchX<sidebarWidth 触发 B（位置在主侧栏分支之前）；②分享/确认弹层把弹窗外部侧栏点击当作关闭弹层；③download_ui.hpp 的侧栏热区 y136/200/264 与实际绘制 y132/188/244（56px 行距）错位。修复：main.cpp 在触控链最前面新增 sidebarNavTap（y132..300，按 56px 分行；弹层未打开、未登录弹窗、非全屏看图时生效，tab0/1/2 分别回列表/开网盘/开任务），删除详情分支的侧栏 B 拦截；download_ui.hpp 热区对齐 y132..188/188..244/244..300。

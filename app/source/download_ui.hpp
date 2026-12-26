@@ -815,6 +815,8 @@ public:
         return enqueueCloudImpl(files,epoch,message,autoInstall);
     }
     void show(bool tasksTab) { visible=true;expandedGame.clear();markedTasks.clear();cloudPage=!tasksTab;returnToCloud=false;taskDetails=false;actionMenu=false;markedMenu=false;confirmRemoval=false;confirmInstall=false;showInspection=false;notice.clear();if(cloudPage&&ready)cloud.show(); }
+    void hide() { visible=false; }
+    void dismissCloudMenu() { cloud.dismissMenu(); }
     // Always call, even while showing the game browser.
     bool tick() {
         bool changed=cloud.tick([&](const auto& files,auto epoch,auto& message,bool install){
@@ -973,20 +975,6 @@ public:
             cloud.input(buttons,touched,x,y,[&](const auto& files,auto epoch,auto& message,bool install){
                 return enqueueCloud(files,epoch,message,install);
             });return;
-        }
-        if (buttons & HidNpadButton_StickR) {visible=false;return;}
-        auto selectTab=[&](bool showCloud){
-            cloudPage=showCloud;returnToCloud=false;taskDetails=false;
-            if(cloudPage&&ready)cloud.show();
-        };
-        if(touched && x<ntream::theme::sidebarWidth){
-            // Sidebar nav, 3-tab layout drawn at y=132+i*56 (height 56).
-            if(y>=132 && y<188){visible=false;return;}
-            if(y>=188 && y<244){selectTab(true);return;}
-            if(y>=244 && y<300){selectTab(false);return;}
-        }
-        if(buttons & (HidNpadButton_L|HidNpadButton_R)){
-            selectTab(!cloudPage);return;
         }
         if(cloudPage){
             if(!cloud.input(buttons,touched,x,y,[&](const auto& files,auto epoch,auto& message,bool install){

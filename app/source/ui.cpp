@@ -462,7 +462,7 @@ void SearchUi::drawSidebar(int activeIndex, const std::string& version,
     }
     // Exit row.
     roundRect(pad, 720-52, w-2*pad, 44, ntream::theme::radiusCard, ntream::theme::card, 190);
-    icon(pad+10, 720-41, 22, 23, ntream::theme::textTertiary);
+    text(pad+14, 720-41, "+", 22, ntream::theme::textTertiary, 22);
     text(pad+40, 720-40, "退出", 16, ntream::theme::textTertiary, w-pad-40-8);
 }
 void SearchUi::themedIcon(int x, int y, int kind, std::uint32_t color) {

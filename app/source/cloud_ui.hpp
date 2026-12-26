@@ -489,13 +489,11 @@ public:
             else if(x<670)buttons|=HidNpadButton_Y;
             else if(x<845)buttons|=HidNpadButton_ZL;
             else if(x<1020)buttons|=HidNpadButton_ZR;
-            else buttons|=HidNpadButton_Minus;
         }
     }
     bool input(u64 buttons,bool touched,int x,int y,const Enqueue& enqueue) {
         if(menu!=Menu::None)return menuInput(buttons,touched,x,y,enqueue);
         if(touched)touchTap(x,y,buttons);
-        if(buttons&HidNpadButton_Minus){logout();return true;}
         if(buttons&HidNpadButton_B){
             if(job){job->cancel.store(true);notice="正在取消；按 X 可重新扫码";return true;}
             if(path.size()>1){goParent();return true;}
@@ -517,7 +515,8 @@ public:
             if((buttons&HidNpadButton_Up)&&selected>0)--selected;
             if((buttons&HidNpadButton_Down)&&selected+1<entries.size())++selected;
             if((buttons&HidNpadButton_A)&&loaded&&selected<entries.size()){
-                if(entries[selected].directory)enterFolderNow();else openMenu(Menu::File);
+                if(!marked.empty())openMenu(Menu::Batch);
+                else if(entries[selected].directory)enterFolderNow();else openMenu(Menu::File);
             }
             return true;
         }
@@ -526,7 +525,8 @@ public:
         if((buttons&HidNpadButton_Up)&&selected>0)--selected;
         if((buttons&HidNpadButton_Down)&&selected+1<entries.size())++selected;
         if((buttons&HidNpadButton_A)&&loaded&&selected<entries.size()){
-            if(entries[selected].directory)enterFolder();else openMenu(Menu::File);
+            if(!marked.empty())openMenu(Menu::Batch);
+            else if(entries[selected].directory)enterFolder();else openMenu(Menu::File);
         }
         return true;
     }

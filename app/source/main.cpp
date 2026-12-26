@@ -29,7 +29,7 @@
 
 namespace {
 using namespace ntream;
-constexpr const char* Version = "0.2.18";
+constexpr const char* Version = "0.2.19";
 std::string readFile(const std::string& path, std::size_t limit) {
     std::ifstream file(path, std::ios::binary);
     if (!file) throw std::runtime_error("Cannot open configuration/resource file");
@@ -326,7 +326,7 @@ int main() {
     if (!ui.initialize()) {
         ui.close();
         consoleInit(nullptr);
-        std::printf("Ntream v0.2.18: graphics/shared font initialization failed. Press + to exit.\n");
+        std::printf("Ntream v0.2.19: graphics/shared font initialization failed. Press + to exit.\n");
         padConfigureInput(1, HidNpadStyleSet_NpadStandard);
         PadState fallbackPad;
         padInitializeDefault(&fallbackPad);
@@ -925,25 +925,50 @@ int main() {
         const int touchX=newTouch?touch.touches[0].x:0, touchY=newTouch?touch.touches[0].y:0;
         const bool downloadChanged=downloads.tick();
         if(downloadChanged && (shareMenuOpen || shareActionOpen || shareDirOpen)) dirty=true;
-        // '-' key folds/unfolds the sidebar (also tappable via the sidebar header).
-        if((buttons & HidNpadButton_Minus) && !screenshotViewer) {
+        // Left stick (press) is the ONLY way to toggle the sidebar fold.
+        if((buttons & HidNpadButton_StickL) && !screenshotViewer) {
             ntream::theme::applySidebarLayout(!ntream::theme::sidebarCollapsed);
-            buttons &= ~HidNpadButton_Minus;
+            buttons &= ~HidNpadButton_StickL;
             dirty = true;
             if(downloads.open()) { downloads.draw(ui, Version); touchHeld=touching; svcSleepThread(16000000); continue; }
         }
-        if(!screenshotViewer && !pageJumpOpen && newTouch && touchX<ntream::theme::sidebarWidth && touchY>=24 && touchY<78 && !downloads.open()) {
-            ntream::theme::applySidebarLayout(!ntream::theme::sidebarCollapsed);
-            touchHeld=touching; dirty=true;
+        // '-' opens the search keyboard in browse/search modes (not on detail).
+        if((buttons & HidNpadButton_Minus) && !screenshotViewer && !downloads.open() && !detail) {
+            buttons &= ~HidNpadButton_Minus;
+            openSearchKeyboard();
+            dirty = true;
         }
         if(shareActionOpen && !previewRequested && !shareJob.active) requestSharePreview();
-        if (!downloads.open() && !detail && !filterOpen && !loginOpen &&
-            (buttons & HidNpadButton_StickR)) {
-            downloads.show(false);
-            touchHeld=touching;
-            downloads.draw(ui, Version);
-            svcSleepThread(16000000);
-            continue;
+        // Sidebar nav taps are handled here, before the downloads modal can
+        // swallow input, and on the press frame (not release). This keeps a
+        // cross-page tap (press on one page, release on another) from leaving
+        // a stale cloudTouch/touchHeld that delivers a bogus (0,0) tap and
+        // eventually makes the sidebar stop responding.
+        if (newTouch && !screenshotViewer && !loginOpen && !pageJumpOpen &&
+            !(shareMenuOpen || shareActionOpen || shareDirOpen) &&
+            touchX < ntream::theme::sidebarWidth && touchY >= 132 && touchY < 300) {
+            const int tab = (touchY - 132) / 56;
+            if (downloads.open()) downloads.dismissCloudMenu();
+            if (tab == 0) {
+                if (detail) resetDetail();
+                detail = false;
+                if (downloads.open()) downloads.hide();
+                if (mode != BrowseMode::Latest || favoritesOnly) {
+                    mode = BrowseMode::Latest; favoritesOnly = false; page = 1; sourceFocus = false;
+                    requestReload();
+                }
+            } else if (tab == 1) {
+                if (detail) resetDetail();
+                detail = false;
+                downloads.show(false);
+            } else {
+                if (detail) resetDetail();
+                detail = false;
+                downloads.show(true);
+            }
+            dirty = true;
+            touchHeld = touching;
+            if (downloads.open()) { downloads.draw(ui, Version); svcSleepThread(16000000); continue; }
         }
         if (downloads.open()) {
             if (buttons & HidNpadButton_Plus) break;
@@ -1037,19 +1062,7 @@ int main() {
             buttons=0;
         }
         if (themeIconTap) { toggleTheme(); dirty=true; }
-        const bool sidebarNavTap = newTouch && touchX < ntream::theme::sidebarWidth &&
-            touchY >= 132 && touchY < 300 && !screenshotViewer && !loginOpen;
-        if (sidebarNavTap && !(shareMenuOpen || shareActionOpen || shareDirOpen)) {
-            const int tab = (touchY - 132) / 56;
-            if (tab == 1) { if (detail) resetDetail(); detail = false; downloads.show(false); dirty = true; }
-            else if (tab == 2) { if (detail) resetDetail(); detail = false; downloads.show(true); dirty = true; }
-            else if (tab == 0 && (mode != BrowseMode::Latest || detail || favoritesOnly)) {
-                if (detail) resetDetail();
-                mode = BrowseMode::Latest; favoritesOnly = false; detail = false; page = 1; sourceFocus = false; requestReload();
-            }
-            touchHeld = touching;
-        }
-        else if (!themeIconTap && (shareMenuOpen || shareActionOpen || shareDirOpen)) {
+        if (!themeIconTap && (shareMenuOpen || shareActionOpen || shareDirOpen)) {
             // Continuous drag tracking: only a tap (no drag) triggers actions.
             if (touching && !touchHeld) {
                 const int x=touch.touches[0].x, y=touch.touches[0].y;
@@ -1218,7 +1231,7 @@ int main() {
                 // Top row touch: source pills (cumulative widths), then
                 // 搜索 / 筛选 / 页码 right-anchored.
                 const int activeW=196, compactW=92, pillGap=8;
-                const int searchW=96, toolGap=10, filterW=96, favW=96, pageW=150;
+                const int searchW=96, toolGap=10, filterW=96, favW=96, pageW=118;
                 const int pageX=1206-pageW, searchX2=pageX-toolGap-searchW, filterX2=searchX2-toolGap-filterW;
                 const int favX2=filterX2-toolGap-favW;
                 const auto current = mode == BrowseMode::Search ? sources.size() : sourceIndex();
@@ -1740,14 +1753,14 @@ int main() {
             const char* browseHints[] = {"L/R  翻页","L+R  选页","ZL/ZR  切源","X  筛选","Y  刷新","A  详情","ZL+ZR  收藏","B  返回"};
             const char* searchHints[] = {"ZL/ZR  换页","X  返回最新","Y  刷新","A  详情","ZL+ZR  收藏"};
             const char* favoriteHints[] = {"L/R  换页","A  详情","B  返回","ZL+ZR  收藏"};
-            const char* detailHintsShare[] = {"X  转存分享","←/→  截图","↑/↓  滚动","L/R  来源","L-  收藏","-  折叠侧栏","B  返回"};
-            const char* detailHintsPlain[] = {"←/→  截图","↑/↓  滚动","L/R  来源","L-  收藏","-  折叠侧栏","B  返回"};
+            const char* detailHintsShare[] = {"X  转存分享","←/→  截图","↑/↓  滚动","L/R  来源","左摇杆  折叠","B  返回"};
+            const char* detailHintsPlain[] = {"←/→  截图","↑/↓  滚动","L/R  来源","左摇杆  折叠","B  返回"};
             const bool detailPlain=detail && shareLinks.empty() &&
                 !(selected<games.size() && detailSource<games[selected].listings.size() && !siteAccountPage(games[selected].listings[detailSource]).empty());
             const char* const* hints = detail ? (detailPlain ? detailHintsPlain : detailHintsShare)
                 : favoritesOnly ? favoriteHints : mode == BrowseMode::Search ? searchHints : browseHints;
             ui.drawSidebar(activeSidebar, Version, hints,
-                detail ? (detailPlain ? 6 : 7) : (favoritesOnly ? 4 : mode == BrowseMode::Search ? 5 : 8));
+                detail ? (detailPlain ? 5 : 6) : (favoritesOnly ? 4 : mode == BrowseMode::Search ? 5 : 8));
             // Top area: sources at the very top, theme toggle at right, then filters + page.
             if (detail) {
                 const int left=ntream::theme::sidebarWidth;
@@ -1821,7 +1834,7 @@ int main() {
                 // Top row: source pills (selected expands, others compact), then
                 // 筛选 / 搜索 / 页码 right-anchored, all on one line.
                 const int activeW=196, compactW=92, pillGap=8;
-                const int searchW=96, toolGap=10, filterW=96, favW=96, pageW=150;
+                const int searchW=96, toolGap=10, filterW=96, favW=96, pageW=118;
                 const int pageX=1206-pageW;                  // 页码 right edge, clear of theme capsule
                 const int searchX2=pageX-toolGap-searchW;    // 搜索 left of 页码
                 const int filterX2=searchX2-toolGap-filterW; // 筛选 left of 搜索
