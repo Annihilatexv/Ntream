@@ -29,7 +29,7 @@
 
 namespace {
 using namespace ntream;
-constexpr const char* Version = "0.2.26";
+constexpr const char* Version = "0.2.27";
 std::string readFile(const std::string& path, std::size_t limit) {
     std::ifstream file(path, std::ios::binary);
     if (!file) throw std::runtime_error("Cannot open configuration/resource file");
@@ -326,7 +326,7 @@ int main() {
     if (!ui.initialize()) {
         ui.close();
         consoleInit(nullptr);
-        std::printf("Ntream v0.2.26: graphics/shared font initialization failed. Press + to exit.\n");
+        std::printf("Ntream v0.2.27: graphics/shared font initialization failed. Press + to exit.\n");
         padConfigureInput(1, HidNpadStyleSet_NpadStandard);
         PadState fallbackPad;
         padInitializeDefault(&fallbackPad);
@@ -1318,7 +1318,7 @@ int main() {
                 if(buttons & HidNpadButton_B) {confirmShareSave=false;shareJob.result.existingFiles.clear();shareJob.result.conflictName.clear();dirty=true;}
                 else if(buttons & HidNpadButton_A) {confirmShareSave=false;
                     if(!shareJob.result.existingFiles.empty()){
-                        if(downloads.enqueueCloud(shareJob.result.existingFiles,shareJob.accountEpoch,shareHint,false)){
+                        if(downloads.enqueueCloud(shareJob.result.existingFiles,shareJob.accountEpoch,shareHint,false,true)){
                             shareActionOpen=false;downloads.showQueuedDownloads(shareHint);
                         }
                         shareJob.result.existingFiles.clear();shareJob.result.conflictName.clear();dirty=true;
@@ -2136,7 +2136,7 @@ int main() {
                         if(shareJob.selected[i] && i<shareJob.preview.nodes.size() && !shareJob.preview.nodes[i].entry.directory)++n;return n;}();
                     const bool existing=!shareJob.result.conflictName.empty();
                     ui.text(426,124,existing?"网盘中已有同名内容":"确认保存",28,white,570);
-                    ui.text(426,185,existing?"发现同名项目，直接下载网盘副本？":confirmedShareMode==ShareSaveMode::SaveOnly?"保存所选项":"保存并下载所选项",22,accent,570);
+                    ui.text(426,185,existing?"直接下载网盘副本？本地同名文件会保留。":confirmedShareMode==ShareSaveMode::SaveOnly?"保存所选项":"保存并下载所选项",22,accent,570);
                     if(existing)ui.filename(426,243,shareJob.result.conflictName,20,white,570);
                     else ui.text(426,243,"已选 "+std::to_string(picked)+" 项",20,white,570);
                     ui.filename(426,291,"保存到  "+saveTarget.name,20,white,570);

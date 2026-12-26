@@ -390,28 +390,43 @@ class DownloadCenter {
         if(key.size()>64)key.resize(64);
         return key;
     }
-    bool enqueueCloudImpl(const std::vector<ntream::CloudEntry>& files,std::uint64_t epoch,std::string& message,bool autoInstall) {
+    bool enqueueCloudImpl(const std::vector<ntream::CloudEntry>& files,std::uint64_t epoch,std::string& message,bool autoInstall,bool downloadAgain=false) {
         if(!ready||files.empty()||epoch!=cloud.accountGeneration()){message="网盘未连接";return false;}
         std::set<std::string> names;
         for(const auto& t:tasks)if(t->state==State::Waiting||t->state==State::Running)names.insert(foldName(taskDirectory(t->relativeDirectory)+"/"+t->name));
         std::vector<ntream::CloudEntry> accepted;
         std::size_t skipped=0;
-        for(const auto& e:files){
+        for(auto e:files){
             if(e.directory||!validRelativeDirectory(e.relativeDirectory)||!ntream::validCloudId(e.id)||!ntream::validDownloadName(e.name)){
                 message="所选文件名不符合 SD 卡规则或不是文件";return false;
             }
             if(e.bytes>ntream::MaxDownloadBytes){message="所选文件超过单文件上限 64 GiB";return false;}
-            const auto key=foldName(taskDirectory(e.relativeDirectory)+"/"+e.name);
-            if(!names.insert(key).second){++skipped;continue;}
+            auto outputKey=[&]{return foldName(taskDirectory(e.relativeDirectory)+"/"+e.name);};
+            if(names.count(outputKey())){++skipped;continue;}
             struct stat st{};
-            if(stat((taskDirectory(e.relativeDirectory)+"/"+e.name).c_str(),&st)==0||errno!=ENOENT){
-                ++skipped;continue;
+            if(stat((taskDirectory(e.relativeDirectory)+"/"+e.name).c_str(),&st)==0){
+                if(!downloadAgain){++skipped;continue;}
+                const auto original=e.relativeDirectory;
+                bool available=false;
+                for(unsigned n=1;n<=32;++n){
+                    e.relativeDirectory="Redownload-"+std::to_string(n)+(original.empty()?"":"/"+original);
+                    if(!validRelativeDirectory(e.relativeDirectory))break;
+                    if(names.count(outputKey()))continue;
+                    if(stat((taskDirectory(e.relativeDirectory)+"/"+e.name).c_str(),&st)!=0){
+                        if(errno==ENOENT)available=true;
+                        break;
+                    }
+                }
+                if(!available){message="无法为重新下载分配保存路径";return false;}
+            }else if(errno!=ENOENT){
+                message="无法检查 SD 卡下载路径";return false;
             }
+            names.insert(outputKey());
             accepted.push_back(e);
         }
         if(accepted.empty()){
             message="所选文件均已存在或已在下载队列中（跳过 "+std::to_string(skipped)+" 项）";
-            notice=message;return true;
+            notice=message;return !downloadAgain;
         }
         if(accepted.size()>32-tasks.size()){message="任务上限 32，请先清理已结束任务";return false;}
         if(autoInstall){
@@ -443,8 +458,9 @@ class DownloadCenter {
             notice+="；下载完成后自动安装 "+std::to_string(accepted.size())+" 个"+
                 (allNro?" NRO":"游戏安装包");
         }
-        message=notice;
         saveHistory();
+        message=notice;
+        if(historyError)message+="；任务已入队，下载历史写入失败";
         return true;
     }
     bool deleteLocal(const std::string& path, bool missingOk) {
@@ -816,8 +832,8 @@ public:
     bool quarkSessionPending() const { return cloud.sessionCheckPending(); }
     std::string quarkSession() const { return cloud.connectedSession(); }
     bool cloudScrollDrag(int dy) { return cloudPage ? cloud.scrollDrag(dy) : false; }
-    bool enqueueCloud(const std::vector<ntream::CloudEntry>& files,std::uint64_t epoch,std::string& message,bool autoInstall){
-        return enqueueCloudImpl(files,epoch,message,autoInstall);
+    bool enqueueCloud(const std::vector<ntream::CloudEntry>& files,std::uint64_t epoch,std::string& message,bool autoInstall,bool downloadAgain=false){
+        return enqueueCloudImpl(files,epoch,message,autoInstall,downloadAgain);
     }
     void show(bool tasksTab) { visible=true;expandedGame.clear();markedTasks.clear();cloudPage=!tasksTab;returnToCloud=false;taskDetails=false;actionMenu=false;markedMenu=false;confirmRemoval=false;confirmInstall=false;showInspection=false;notice.clear();if(cloudPage&&ready)cloud.show(); }
     void showQueuedDownloads(const std::string& message) { show(true); notice=message; }
