@@ -809,6 +809,14 @@ v0.2.12 翻页滚轮仅移动数字，组合键提示分行。翻页请求期间
 
 main 4b976ad，Actions #244 (51928900502) build 与 host-tests 均成功，产物 17903823895 已下载，ZIP 与 NRO 校验通过。部署时暂存文件回读成功，FTP 重命名旧版返回 553 Device or resource busy，正式安装文件回读仍为 v0.2.11。
 
+## v0.2.20 侧栏按键语义修正
+
+- 上版把「左摇杆=折叠」「- =搜索」搞反了，用户澄清：左摇杆（按下）=循环切换侧栏选项（游戏源/网盘/任务），「-」=折叠/展开侧栏。
+- 新增持久变量 sidebarTab（0/1/2）+ switchSidebarTab lambda（resetDetail 之后定义），触摸点击与左摇杆循环共用；drawSidebar 的 activeIndex 从硬编码 0 改为 sidebarTab，侧栏高亮跟随当前页。
+- 主循环：StickL → switchSidebarTab((sidebarTab+1)%3)；Minus → applySidebarLayout(!collapsed)（全局，除截图查看器）。
+- detail hints 恢复「- 折叠侧栏」。
+- 版本号同步 0.2.20。
+
 ## v0.2.19 侧栏交互整理
 
 - 退出图标：drawSidebar 退出行 icon(…,23,power) 改为 text "+"。

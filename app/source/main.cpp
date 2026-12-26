@@ -29,7 +29,7 @@
 
 namespace {
 using namespace ntream;
-constexpr const char* Version = "0.2.19";
+constexpr const char* Version = "0.2.20";
 std::string readFile(const std::string& path, std::size_t limit) {
     std::ifstream file(path, std::ios::binary);
     if (!file) throw std::runtime_error("Cannot open configuration/resource file");
@@ -326,7 +326,7 @@ int main() {
     if (!ui.initialize()) {
         ui.close();
         consoleInit(nullptr);
-        std::printf("Ntream v0.2.19: graphics/shared font initialization failed. Press + to exit.\n");
+        std::printf("Ntream v0.2.20: graphics/shared font initialization failed. Press + to exit.\n");
         padConfigureInput(1, HidNpadStyleSet_NpadStandard);
         PadState fallbackPad;
         padInitializeDefault(&fallbackPad);
@@ -343,6 +343,7 @@ int main() {
     padInitializeDefault(&pad);
     hidInitializeTouchScreen();
     bool touchHeld = false;
+    int sidebarTab = 0; // 0=游戏源 1=我的网盘 2=下载任务 (left-stick cycles)
     const Result sockets = socketInitializeDefault();
     const bool networkReady = R_SUCCEEDED(sockets) && initializeHttp();
     const bool romfsReady = R_SUCCEEDED(romfsInit());
@@ -865,6 +866,31 @@ int main() {
         screenshotIndex=0; detailScroll=0; detailMaxScroll=0; detailGesture=false;detailDragged=false; shotOffset=0; swiping=false;
         accountButtonTop=-1000;accountMessage.clear();dirty=true;
     };
+    // Switch to one of the three sidebar tabs (0=游戏源 1=网盘 2=任务).
+    // Used by both touch taps and the left-stick cycle, so both stay in sync
+    // and the sidebar highlight always follows the visible page.
+    auto switchSidebarTab=[&](int tab) {
+        sidebarTab = tab;
+        if (downloads.open()) downloads.dismissCloudMenu();
+        if (tab == 0) {
+            if (detail) resetDetail();
+            detail = false;
+            if (downloads.open()) downloads.hide();
+            if (mode != BrowseMode::Latest || favoritesOnly) {
+                mode = BrowseMode::Latest; favoritesOnly = false; page = 1; sourceFocus = false;
+                requestReload();
+            }
+        } else if (tab == 1) {
+            if (detail) resetDetail();
+            detail = false;
+            downloads.show(false);
+        } else {
+            if (detail) resetDetail();
+            detail = false;
+            downloads.show(true);
+        }
+        dirty = true;
+    };
     auto browseFilterY=[&] {
         const int rows=std::max(1,static_cast<int>((sources.size()+3)/4));
         return 16+rows*48+8;
@@ -925,18 +951,19 @@ int main() {
         const int touchX=newTouch?touch.touches[0].x:0, touchY=newTouch?touch.touches[0].y:0;
         const bool downloadChanged=downloads.tick();
         if(downloadChanged && (shareMenuOpen || shareActionOpen || shareDirOpen)) dirty=true;
-        // Left stick (press) is the ONLY way to toggle the sidebar fold.
+        // Left stick (press) cycles the sidebar tab: 游戏源 → 网盘 → 任务 → …
         if((buttons & HidNpadButton_StickL) && !screenshotViewer) {
-            ntream::theme::applySidebarLayout(!ntream::theme::sidebarCollapsed);
             buttons &= ~HidNpadButton_StickL;
+            switchSidebarTab((sidebarTab + 1) % 3);
+            touchHeld = touching;
+            if(downloads.open()) { downloads.draw(ui, Version); svcSleepThread(16000000); continue; }
+        }
+        // '-' folds/unfolds the sidebar.
+        if((buttons & HidNpadButton_Minus) && !screenshotViewer) {
+            buttons &= ~HidNpadButton_Minus;
+            ntream::theme::applySidebarLayout(!ntream::theme::sidebarCollapsed);
             dirty = true;
             if(downloads.open()) { downloads.draw(ui, Version); touchHeld=touching; svcSleepThread(16000000); continue; }
-        }
-        // '-' opens the search keyboard in browse/search modes (not on detail).
-        if((buttons & HidNpadButton_Minus) && !screenshotViewer && !downloads.open() && !detail) {
-            buttons &= ~HidNpadButton_Minus;
-            openSearchKeyboard();
-            dirty = true;
         }
         if(shareActionOpen && !previewRequested && !shareJob.active) requestSharePreview();
         // Sidebar nav taps are handled here, before the downloads modal can
@@ -948,25 +975,7 @@ int main() {
             !(shareMenuOpen || shareActionOpen || shareDirOpen) &&
             touchX < ntream::theme::sidebarWidth && touchY >= 132 && touchY < 300) {
             const int tab = (touchY - 132) / 56;
-            if (downloads.open()) downloads.dismissCloudMenu();
-            if (tab == 0) {
-                if (detail) resetDetail();
-                detail = false;
-                if (downloads.open()) downloads.hide();
-                if (mode != BrowseMode::Latest || favoritesOnly) {
-                    mode = BrowseMode::Latest; favoritesOnly = false; page = 1; sourceFocus = false;
-                    requestReload();
-                }
-            } else if (tab == 1) {
-                if (detail) resetDetail();
-                detail = false;
-                downloads.show(false);
-            } else {
-                if (detail) resetDetail();
-                detail = false;
-                downloads.show(true);
-            }
-            dirty = true;
+            switchSidebarTab(tab);
             touchHeld = touching;
             if (downloads.open()) { downloads.draw(ui, Version); svcSleepThread(16000000); continue; }
         }
@@ -1747,14 +1756,14 @@ int main() {
                     ui.blendRect(ntream::theme::sidebarWidth,0,1280-ntream::theme::sidebarWidth,720,ntream::theme::backdrop,170);
                 }
             }
-            const int activeSidebar = 0;
+            const int activeSidebar = sidebarTab;
             if (detail && !games.empty()) refreshShareLinks();
             // Button hints live in the sidebar, per mode and detail state.
             const char* browseHints[] = {"L/R  翻页","L+R  选页","ZL/ZR  切源","X  筛选","Y  刷新","A  详情","ZL+ZR  收藏","B  返回"};
             const char* searchHints[] = {"ZL/ZR  换页","X  返回最新","Y  刷新","A  详情","ZL+ZR  收藏"};
             const char* favoriteHints[] = {"L/R  换页","A  详情","B  返回","ZL+ZR  收藏"};
-            const char* detailHintsShare[] = {"X  转存分享","←/→  截图","↑/↓  滚动","L/R  来源","左摇杆  折叠","B  返回"};
-            const char* detailHintsPlain[] = {"←/→  截图","↑/↓  滚动","L/R  来源","左摇杆  折叠","B  返回"};
+            const char* detailHintsShare[] = {"X  转存分享","←/→  截图","↑/↓  滚动","L/R  来源","-  折叠侧栏","B  返回"};
+            const char* detailHintsPlain[] = {"←/→  截图","↑/↓  滚动","L/R  来源","-  折叠侧栏","B  返回"};
             const bool detailPlain=detail && shareLinks.empty() &&
                 !(selected<games.size() && detailSource<games[selected].listings.size() && !siteAccountPage(games[selected].listings[detailSource]).empty());
             const char* const* hints = detail ? (detailPlain ? detailHintsPlain : detailHintsShare)
