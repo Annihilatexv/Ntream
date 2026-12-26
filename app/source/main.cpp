@@ -27,7 +27,7 @@
 
 namespace {
 using namespace ntream;
-constexpr const char* Version = "0.2.7";
+constexpr const char* Version = "0.2.8";
 std::string readFile(const std::string& path, std::size_t limit) {
     std::ifstream file(path, std::ios::binary);
     if (!file) throw std::runtime_error("Cannot open configuration/resource file");
@@ -281,7 +281,7 @@ int main() {
     if (!ui.initialize()) {
         ui.close();
         consoleInit(nullptr);
-        std::printf("Ntream v0.2.7: graphics/shared font initialization failed. Press + to exit.\n");
+        std::printf("Ntream v0.2.8: graphics/shared font initialization failed. Press + to exit.\n");
         padConfigureInput(1, HidNpadStyleSet_NpadStandard);
         PadState fallbackPad;
         padInitializeDefault(&fallbackPad);
@@ -747,7 +747,12 @@ int main() {
     auto moveScroll=[&](int amount) {
         detailScroll=std::clamp(detailScroll+amount,0,detailMaxScroll);dirty=true;
     };
+    std::string cachedTitle;
+    int cachedTitleWidth=0, titleSize=30;
+    std::vector<std::string> titleRows;
+    auto titleSince=Clock::now();
     auto resetDetail=[&] {
+        titleSince=Clock::now();
         if(detailJob.active) detailJob.cancel.store(true,std::memory_order_relaxed);
         if(resourceJob.active) resourceJob.cancel.store(true,std::memory_order_relaxed);
         if(shareJob.active) shareJob.cancel.store(true,std::memory_order_relaxed);
@@ -1583,6 +1588,7 @@ int main() {
             }
         }
         if (dirty) {
+            bool titleScrolling=false;
             ui.begin();
             const std::uint32_t white = ntream::theme::textPrimary;
             const std::uint32_t muted = ntream::theme::textSecondary;
@@ -1615,22 +1621,53 @@ int main() {
             ui.drawSidebar(activeSidebar, Version, hints,
                 detail ? (detailPlain ? 5 : 6) : (mode == BrowseMode::Search ? 4 : 6));
             // Top area: sources at the very top, theme toggle at right, then filters + page.
-            const std::string detailSubtitle=detail && selected<games.size() &&
-                detailSource<games[selected].listings.size() ?
-                games[selected].listings[detailSource].sourceName+
-                (games[selected].version.empty()?"":("  ·  "+games[selected].version))+
-                (games[selected].updated.empty()?"":("  ·  "+games[selected].updated)) : std::string{};
             if (detail) {
-                ui.blendRect(ntream::theme::sidebarWidth,16,1280-ntream::theme::sidebarWidth,92,ntream::theme::panelAlpha,215);
-                ui.rect(ntream::theme::sidebarWidth,108,1280-ntream::theme::sidebarWidth,1,ntream::theme::separator);
-                // Single top bar line: game title with source info right after it.
+                const int left=ntream::theme::sidebarWidth;
+                ui.blendRect(left,0,1280-left,108,ntream::theme::panelAlpha,215);
+                ui.rect(left,108,1280-left,1,ntream::theme::separator);
                 const auto title=selected<games.size()?games[selected].title:std::string("游戏详情");
-                const int titleX=ntream::theme::contentX+6;
-                ui.filename(titleX, 34, title, 30, white, 620);
-                if(!detailSubtitle.empty()) {
-                    const int subX = titleX + std::min(620, ui.textWidth(title, 30)) + 18;
-                    ui.filename(subX, 44, detailSubtitle, 19, textSecondary, ntream::theme::contentRight-16-subX);
+                const int titleX=ntream::theme::contentX+12;
+                const int titleWidth=1196-titleX; // Leave room for the theme switch.
+                if(title!=cachedTitle || cachedTitleWidth!=titleWidth || titleRows.empty()){
+                    cachedTitle=title;
+                    cachedTitleWidth=titleWidth;
+                    titleSince=Clock::now();
+                    // Wrap on UTF-8 boundaries. Shrink only if two lines cannot fit.
+                    for(titleSize=30;titleSize>=20;titleSize-=2){
+                        titleRows.assign(1,"");
+                        int width=0;
+                        for(std::size_t pos=0;pos<title.size();){
+                            auto end=pos+1;
+                            while(end<title.size() && (title[end]&0xc0)==0x80) ++end;
+                            const auto glyph=title.substr(pos,end-pos);
+                            const int advance=ui.textWidth(glyph,titleSize);
+                            if(width+advance>titleWidth-4 && titleRows.size()<2){
+                                titleRows.emplace_back();
+                                width=0;
+                            }
+                            titleRows.back()+=glyph;
+                            width+=advance;
+                            pos=end;
+                        }
+                        if(width<=titleWidth-4 || titleSize==20) break;
+                    }
                 }
+                std::string meta;
+                if(selected<games.size()){
+                    meta=games[selected].version;
+                    if(!games[selected].updated.empty()){
+                        if(!meta.empty()) meta+="  ·  ";
+                        meta+=games[selected].updated;
+                    }
+                }
+                const int lineH=titleSize+6;
+                int ty=(108-lineH*static_cast<int>(titleRows.size())-(meta.empty()?0:24))/2;
+                const auto elapsed=std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now()-titleSince).count();
+                for(const auto& row:titleRows){
+                    titleScrolling|=ui.scrollingFilename(titleX,ty,row,titleSize,white,titleWidth,elapsed);
+                    ty+=lineH;
+                }
+                if(!meta.empty()) ui.text(titleX,ty,meta,17,textSecondary,titleWidth);
             } else if (mode == BrowseMode::Search) {
                 // Search results share the browse layout; show the active query
                 // and per-source status inside the filter row instead of a
@@ -1702,8 +1739,8 @@ int main() {
                 if(diagnostic) quickRows=std::max(1,std::min(3,static_cast<int>(diagnosticLines.size())));
                 const int coverH = 160; // horizontal cover well
                 const int galPanelH=232;
-                const int rowsH=diagnostic?quickRows*24:quickRows*(rowH+rowGap);
-                const int heroH=std::max(196, 2*heroPad+64+rowsH+(accountAvailable?48:0));
+                const int rowsH=diagnostic?quickRows*24:quickRows?quickRows*(rowH+rowGap)-rowGap:28;
+                const int heroH=std::max(196, 2*heroPad+rowsH+(accountAvailable?48:0));
                 const int introH=static_cast<int>(intro.size())*29+20;
                 const int totalH=heroH+16+36+galPanelH+20+36+introH+16;
                 detailMaxScroll = std::max(0, totalH - (bottom - top));
@@ -1726,16 +1763,13 @@ int main() {
                 const int cw = 300, ch = std::min(coverH, heroH - 2*heroPad);
                 drawImage(x+heroPad, y+(heroH-ch)/2, cw, ch, wantedCover, true);
                 const int rx = x + heroPad + cw + 20, rw = w - (rx - x) - heroPad;
-                ui.icon(rx, y+heroPad+6, 24, 0, accent);
-                ui.filename(rx+32, y+heroPad+8, listing.sourceName+(game.version.empty()?std::string{}:"  ·  "+game.version), 20, accent, rw/2-40);
-                const auto quickStatus = detailLoading ? "正在获取完整详情…" :
-                    detailData.error.empty() ? (detailData.links.empty() ?
-                        (resourceLoading ? "正在识别资源二维码…" : (detailData.resourceStatus.empty() ? "暂无可用资源" : detailData.resourceStatus)) :
-                        "已识别 "+std::to_string(detailData.links.size())+" 条资源") : detailData.error;
-                ui.filename(rx+rw/2,y+heroPad+8,"游戏资源",19,white,rw/2);
-                ui.filename(rx,y+heroPad+36,quickStatus,16,muted,rw);
-                int ry=y+heroPad+64;
-                if(diagnostic) {
+                const int available=heroH-(accountAvailable?48:0);
+                int ry=y+(available-rowsH)/2;
+                if(!diagnostic && detailData.links.empty()){
+                    const auto status=detailLoading?"正在加载…":resourceLoading?"正在识别二维码…":
+                        !detailData.error.empty()?detailData.error:"暂无可用资源";
+                    ui.filename(rx,ry,status,16,muted,rw);
+                } else if(diagnostic) {
                     for(std::size_t i=0; i<diagnosticLines.size() && i<3; ++i){ ui.text(rx, ry+6+static_cast<int>(i)*24, diagnosticLines[i], 15, muted, rw); }
                 } else {
                     for(std::size_t i=0; i<detailData.links.size() && i<maxQuick; ++i) {
@@ -2098,7 +2132,7 @@ int main() {
                 ui.themedIcon(1227, 27, dark?4:5, iconColor);
             }
             ui.end();
-            dirty = false;
+            dirty = titleScrolling && !screenshotViewer;
             if(!swiping && shotOffset){
                 shotOffset=shotOffset*3/4;
                 dirty=true;
