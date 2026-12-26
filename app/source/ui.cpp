@@ -389,6 +389,7 @@ int SearchUi::hintRow(int x, int y, const std::string& hint) {
         else if(match("L+R ")){ drawCap("L",22,22); text(pen,y+9,"+",15,capText,12); pen+=14; drawCap("R",22,22); drewCap=true; }
         // L- : draw L cap with '-' outside the box.
         else if(match("L- ")){ drawCap("L",22,22); text(pen,y+9,"-",15,capText,12); pen+=14; drewCap=true; }
+        else if(match("ZL+ZR ")){ drawCap("ZL",26,22); text(pen,y+9,"+",15,capText,12); pen+=14; drawCap("ZR",26,22); drewCap=true; }
         else if(match("ZL/ZR ")){ drawCap("ZL",26,22); drawCap("ZR",26,22); drewCap=true; }
         else if(match("←/→ ")){ drawCap("←",22,22); drawCap("→",22,22); drewCap=true; }
         else if(match("↑/↓ ")){ drawCap("↑",22,22); drawCap("↓",22,22); drewCap=true; }
