@@ -896,3 +896,7 @@ main da39c8a，Actions #263 (51994948122) build 与 host-tests 成功。已部�
 v0.2.23 目标目录同名时可确认下载已有副本。网盘多选支持删除、逐项重命名和选择目录移动，按 B 返回。 接口字段参考 OpenList drivers/quark_uc/driver.go。
 
 main 0ceb9eb，Actions #265 (51999374276) build 与 host-tests 成功，已部署并回读验证 NRO SHA-256 ea2fe438bbf0dde3e7be97832bc710cb8f1a5f56c80a0d97f0972a8221fca2b6。未使用真实账户执行文件修改，待真机验收。
+
+## v0.2.24
+
+v0.2.24 网盘方向键滚动跟随选中行，部分转存冲突时可下载已匹配副本，下载管理保留入队提示。

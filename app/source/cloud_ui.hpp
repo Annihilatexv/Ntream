@@ -220,7 +220,7 @@ class CloudBrowser {
                 if(forceRefresh||age<120000){
                     freshCache=true;
                     entries=it->second.page.entries;hasNext=it->second.page.hasNext;loaded=true;connected=true;
-                    selected=entries.empty()?0:std::min(restoreSelected,entries.size()-1);restoreSelected=0;
+                    selected=entries.empty()?0:std::min(restoreSelected,entries.size()-1);restoreSelected=0;revealSelection();
                     if(freshCache){
                         notice="目录已就绪（缓存，Y 强制刷新）";
                         schedulePrefetches(path.back().id,entries,page,hasNext);
@@ -339,7 +339,7 @@ public:
                 if(job->login)session.swap(job->session);
                 putCache(job->id,job->page,result);
                 entries=std::move(result.entries);hasNext=result.hasNext;connected=true;loaded=true;
-                selected=entries.empty()?0:std::min(restoreSelected,entries.size()-1);restoreSelected=0;
+                selected=entries.empty()?0:std::min(restoreSelected,entries.size()-1);restoreSelected=0;revealSelection();
                 notice=silentLoading?"远程目录已同步":(page==ntream::CloudMaxPage?"已到本版分页上限":"远程目录已读取");
                 silentLoading=false;
                 if(job->login&&!saveSession(session))notice="登录成功，但会话未能保存；本次仍可使用";
@@ -494,6 +494,13 @@ public:
     // Touch gesture support: drag moves the selection / turns pages; only a tap
     // (no drag) triggers open / mark / menu actions.
     static constexpr int RowPitch=66;
+    void revealSelection(){
+        const int top=static_cast<int>(selected)*RowPitch;
+        const int bottom=top+RowPitch;
+        if(top<scrollY)scrollY=top;
+        if(bottom>scrollY+7*RowPitch)scrollY=bottom-7*RowPitch;
+        scrollY=std::clamp(scrollY,0,maxScrollY());
+    }
     int scrollY=0; // continuous scroll offset for web-like dragging
     int maxScrollY() const { return std::max(0, static_cast<int>(entries.size())*RowPitch - 7*RowPitch); }
     // Web-like drag: scroll the directory continuously; crossing the window
@@ -562,8 +569,8 @@ public:
                 if(!invalid)openMenu(Menu::EditConfirm);
                 else editReport="请选择其他目标目录";
             }else if((buttons&HidNpadButton_A)&&selected<entries.size()&&entries[selected].directory)enterFolder();
-            else if((buttons&HidNpadButton_Up)&&selected)--selected;
-            else if((buttons&HidNpadButton_Down)&&selected+1<entries.size())++selected;
+            else if((buttons&HidNpadButton_Up)&&selected){--selected;revealSelection();}
+            else if((buttons&HidNpadButton_Down)&&selected+1<entries.size()){++selected;revealSelection();}
             else if((buttons&HidNpadButton_ZL)&&page>1){--page;request();}
             else if((buttons&HidNpadButton_ZR)&&hasNext){++page;request();}
             return true;
@@ -587,8 +594,8 @@ public:
             restoreSelected=selected;start(false,true);return true;
         }
         if(job){
-            if((buttons&HidNpadButton_Up)&&selected>0)--selected;
-            if((buttons&HidNpadButton_Down)&&selected+1<entries.size())++selected;
+            if((buttons&HidNpadButton_Up)&&selected>0){--selected;revealSelection();}
+            if((buttons&HidNpadButton_Down)&&selected+1<entries.size()){++selected;revealSelection();}
             if((buttons&HidNpadButton_A)&&loaded&&selected<entries.size()){
                 if(!marked.empty())openMenu(Menu::Batch);
                 else if(entries[selected].directory)enterFolderNow();else openMenu(Menu::File);
@@ -597,8 +604,8 @@ public:
         }
         if((buttons&HidNpadButton_ZL)&&page>1){--page;request();return true;}
         if((buttons&HidNpadButton_ZR)&&hasNext){++page;request();return true;}
-        if((buttons&HidNpadButton_Up)&&selected>0)--selected;
-        if((buttons&HidNpadButton_Down)&&selected+1<entries.size())++selected;
+        if((buttons&HidNpadButton_Up)&&selected>0){--selected;revealSelection();}
+        if((buttons&HidNpadButton_Down)&&selected+1<entries.size()){++selected;revealSelection();}
         if((buttons&HidNpadButton_A)&&loaded&&selected<entries.size()){
             if(!marked.empty())openMenu(Menu::Batch);
             else if(entries[selected].directory)enterFolder();else openMenu(Menu::File);

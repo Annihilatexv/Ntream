@@ -29,7 +29,7 @@
 
 namespace {
 using namespace ntream;
-constexpr const char* Version = "0.2.23";
+constexpr const char* Version = "0.2.24";
 std::string readFile(const std::string& path, std::size_t limit) {
     std::ifstream file(path, std::ios::binary);
     if (!file) throw std::runtime_error("Cannot open configuration/resource file");
@@ -326,7 +326,7 @@ int main() {
     if (!ui.initialize()) {
         ui.close();
         consoleInit(nullptr);
-        std::printf("Ntream v0.2.23: graphics/shared font initialization failed. Press + to exit.\n");
+        std::printf("Ntream v0.2.24: graphics/shared font initialization failed. Press + to exit.\n");
         padConfigureInput(1, HidNpadStyleSet_NpadStandard);
         PadState fallbackPad;
         padInitializeDefault(&fallbackPad);
@@ -1319,7 +1319,7 @@ int main() {
                 else if(buttons & HidNpadButton_A) {confirmShareSave=false;
                     if(!shareJob.result.existingFiles.empty()){
                         if(downloads.enqueueCloud(shareJob.result.existingFiles,shareJob.accountEpoch,shareHint,false)){
-                            shareActionOpen=false;downloads.show(true);
+                            shareActionOpen=false;downloads.showQueuedDownloads(shareHint);
                         }
                         shareJob.result.existingFiles.clear();dirty=true;
                     }else startShareSave(confirmedShareMode);}
@@ -1560,7 +1560,7 @@ int main() {
                             return ntream::isNroName(e.name) || ntream::isGamePackageName(e.name);
                         });
                 if(downloads.enqueueCloud(shareJob.downloadFiles,shareJob.accountEpoch,queueMessage,wantInstall)) {
-                    downloads.show(true);
+                    downloads.showQueuedDownloads(queueMessage);
                     message=queueMessage;
                     shareMenuOpen=false;shareActionOpen=false;
                 } else {
@@ -2136,8 +2136,8 @@ int main() {
                         if(shareJob.selected[i] && i<shareJob.preview.nodes.size() && !shareJob.preview.nodes[i].entry.directory)++n;return n;}();
                     const bool existing=!shareJob.result.existingFiles.empty();
                     ui.text(426,124,existing?"网盘中已有同名内容":"确认保存",28,white,570);
-                    ui.text(426,185,existing?"直接下载保存目录中的副本？":confirmedShareMode==ShareSaveMode::SaveOnly?"保存所选项":"保存并下载所选项",22,accent,570);
-                    ui.text(426,243,"已选 "+std::to_string(picked)+" 项",20,white,570);
+                    ui.text(426,185,existing?"下载已匹配的网盘副本？其他所选项不加入队列。":confirmedShareMode==ShareSaveMode::SaveOnly?"保存所选项":"保存并下载所选项",22,accent,570);
+                    ui.text(426,243,"已选 "+std::to_string(existing?shareJob.result.existingFiles.size():picked)+" 项",20,white,570);
                     ui.filename(426,291,"保存到  "+saveTarget.name,20,white,570);
                     ui.roundRect(426,520,274,50,ntream::theme::radiusSmall,ntream::theme::cardElevated);
                     ui.roundRect(720,520,274,50,ntream::theme::radiusSmall,ntream::theme::focus);

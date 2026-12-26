@@ -820,6 +820,7 @@ public:
         return enqueueCloudImpl(files,epoch,message,autoInstall);
     }
     void show(bool tasksTab) { visible=true;expandedGame.clear();markedTasks.clear();cloudPage=!tasksTab;returnToCloud=false;taskDetails=false;actionMenu=false;markedMenu=false;confirmRemoval=false;confirmInstall=false;showInspection=false;notice.clear();if(cloudPage&&ready)cloud.show(); }
+    void showQueuedDownloads(const std::string& message) { show(true); notice=message; }
     void hide() { visible=false; }
     void dismissCloudMenu() { cloud.dismissMenu(); }
     // Always call, even while showing the game browser.

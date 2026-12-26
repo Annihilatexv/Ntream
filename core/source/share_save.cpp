@@ -641,29 +641,25 @@ QuarkSaveResult saveSelectedQuarkShare(const std::string& session,const QuarkSha
                 out.error="目标已有同名文件或文件夹，请更改保存目录";
                 if(parent==QuarkShareRoot){
                     std::string lookupError;
-                    auto candidates=collectQuarkDownloads(session,target,{names.begin(),names.end()},cancel,lookupError);
+                    auto candidates=collectQuarkDownloads(session,target,{entry.name},cancel,lookupError);
                     std::vector<std::string> paths(tree.nodes.size());
                     for(std::size_t n=0;n<tree.nodes.size();++n){
                         const auto& node=tree.nodes[n];
                         paths[n]=(node.parent==QuarkShareRoot?"":paths[node.parent]+"/")+node.entry.name;
                     }
                     std::vector<CloudEntry> matches;
-                    std::set<std::size_t> found;
                     for(auto& file:candidates){
                         const auto path=(file.relativeDirectory.empty()?"":file.relativeDirectory+"/")+file.name;
                         for(std::size_t n=0;n<paths.size();++n){
                             if(!selected[n]) continue;
                             const auto& node=tree.nodes[n];
-                            if((!node.entry.directory && paths[n]==path && node.entry.bytes==file.bytes) ||
+                            if((!node.entry.directory && paths[n]==path && (node.entry.bytes==0 || node.entry.bytes==file.bytes)) ||
                                (node.entry.directory && !node.expanded && path.rfind(paths[n]+"/",0)==0)){
-                                matches.push_back(file);found.insert(n);break;
+                                matches.push_back(file);break;
                             }
                         }
                     }
-                    bool complete=!matches.empty();
-                    for(std::size_t n=0;n<paths.size();++n)
-                        if(selected[n] && (!tree.nodes[n].entry.directory || !tree.nodes[n].expanded) && !found.count(n))complete=false;
-                    if(complete)out.existingFiles=std::move(matches);
+                    out.existingFiles=std::move(matches);
                 }
                 return false;
             }
