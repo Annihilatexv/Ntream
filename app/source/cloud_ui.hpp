@@ -291,7 +291,7 @@ class CloudBrowser {
         return std::to_string(n)+" B";
     }
 public:
-    bool modalOpen() const {return menu!=Menu::None;}
+    bool modalOpen() const {return menu!=Menu::None || choosingDestination || (job && !job->operation.empty());}
     bool nameAnimationActive() const {return menu==Menu::Details && detailNameScrolling;}
     void dismissMenu(){closeMenu();}
     std::uint64_t accountGeneration() const { return generation; }
@@ -378,7 +378,7 @@ public:
         return chosen;
     }
     std::vector<std::string> menuLabels() const {
-        if(menu==Menu::Batch)return {"下载所选文件","下载并批量安装","移动所选项","重命名所选项","删除所选项","清除选择"};
+        if(menu==Menu::Batch)return {"下载所选文件","下载并批量安装","移动所选项","重命名所选项","删除所选项","清除选择","退出登录"};
         if(menu==Menu::File&&selected<entries.size()){
             if(entries[selected].directory){
                 std::vector<std::string> out={"查看属性","下载文件夹","下载文件夹并批量安装",
@@ -432,8 +432,8 @@ public:
         if(labels.empty()){closeMenu();return true;}
         if(touched){
             if(x<470||x>=1080||y<132||y>=606){closeMenu();return true;}
-            if(y>=248&&y<248+static_cast<int>(labels.size())*50){
-                menuIndex=static_cast<std::size_t>((y-248)/50);buttons|=HidNpadButton_A;
+            if(y>=248&&y<248+static_cast<int>(labels.size())*44){
+                menuIndex=static_cast<std::size_t>((y-248)/44);buttons|=HidNpadButton_A;
             }
         }
         if((buttons&HidNpadButton_Up)&&menuIndex>0)--menuIndex;
@@ -548,6 +548,7 @@ public:
         }
     }
     bool input(u64 buttons,bool touched,int x,int y,const Enqueue& enqueue) {
+        if(job && !job->operation.empty())return true;
         if(menu!=Menu::None)return menuInput(buttons,touched,x,y,enqueue);
         if(choosingDestination){
             if(touched && y>=116 && y<165 && x>=985)buttons|=HidNpadButton_Y;
@@ -645,8 +646,8 @@ public:
         }else{
             const auto labels=menuLabels();
             for(std::size_t i=0;i<labels.size();++i){
-                const int y=248+static_cast<int>(i)*50;
-                ui.roundRect(490,y,570,46,ntream::theme::radiusSmall,i==menuIndex?focus:ntream::theme::cardElevated);
+                const int y=248+static_cast<int>(i)*44;
+                ui.roundRect(490,y,570,42,ntream::theme::radiusSmall,i==menuIndex?focus:ntream::theme::cardElevated);
                 ui.text(510,y+12,labels[i],22,i==menuIndex?accent:white,530);
             }
         }
