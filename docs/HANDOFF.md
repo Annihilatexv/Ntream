@@ -815,6 +815,8 @@ main 4b976ad，Actions #244 (51928900502) build 与 host-tests 均成功，产�
 - 删除主触控链 else-if 中旧侧栏触摸残留（原 y132..320 分支直接 show/hide 但不更新 sidebarTab，是 v0.2.18 之前 sidebarNavTap 的遗留死代码）。
 - 版本号同步 0.2.21。
 
+构建与部署：提交 `4132b50`，[Actions #258](https://github.com/Annihilatexv/Ntream/actions/runs/51990867540) `build` 与 `host-tests` 均 success。产物 `Ntream-v0.2.21`（ID `17929155114`），NRO 4,093,404 字节，SHA-256 `e55bf41f6a832399a64155f59bafe905c42f2ee997b1921db2328ba3ae62978e`，内嵌 `Ntream/0.2.21`。部署时 Switch 锁屏离线（connect ETIMEDOUT/ping 100% 丢包），待解锁后部署。诊断说明：用户按左摇杆后，从 SD:/switch/Ntream/ 取回 buttons.log 与 switchtab.log 即可判断 L3 是否被检测到。
+
 ## v0.2.20 侧栏按键语义修正
 
 - 上版把「左摇杆=折叠」「- =搜索」搞反了，用户澄清：左摇杆（按下）=循环切换侧栏选项（游戏源/网盘/任务），「-」=折叠/展开侧栏。
