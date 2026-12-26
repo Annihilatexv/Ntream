@@ -322,6 +322,7 @@ int main() {
     bool pageJumpOpen = false;
     std::size_t pageJumpChoice = 0, pageJumpTop = 1, pageJumpMax = 1;
     bool screenshotViewer = false;
+    int viewerStart=-1, viewerDrag=0;
     std::size_t filterGroup = 0, filterChoice = 0;
     try { prefs = parseBrowsePreferences(readFile(BrowseConfig, 4096)); }
     catch (const std::exception&) {
@@ -813,6 +814,7 @@ int main() {
         auto buttons = padGetButtonsDown(&pad);
         HidTouchScreenState touch{};
         const bool touching = hidGetTouchScreenStates(&touch, 1) > 0 && touch.count > 0;
+        bool accountTapped=false;
         const bool newTouch=touching && !touchHeld;
         const int touchX=newTouch?touch.touches[0].x:0, touchY=newTouch?touch.touches[0].y:0;
         const bool downloadChanged=downloads.tick();
@@ -871,13 +873,25 @@ int main() {
             continue;
         }
         const bool themeIconTap = newTouch && touchX>=1210 && touchX<1266 && touchY>=10 && touchY<78;
+        const bool viewingShot=screenshotViewer;
         if (screenshotViewer) {
             const auto n=detailData.screenshots.size();
             if(buttons & (HidNpadButton_A|HidNpadButton_B)) {screenshotViewer=false;dirty=true;}
             else if((buttons & HidNpadButton_Left) && n) {moveShot(-1);dirty=true;}
             else if((buttons & HidNpadButton_Right) && n) {moveShot(1);dirty=true;}
-            else if(newTouch && (touchX<300 || touchX>980)) {if(n)moveShot(touchX<300?-1:1);dirty=true;}
-            else if(newTouch) {screenshotViewer=false;dirty=true;}
+            else if(newTouch) {viewerStart=touchX;viewerDrag=0;}
+            else if(touching && viewerStart>=0) {
+                viewerDrag=int(touch.touches[0].x)-viewerStart;
+                dirty=true;
+            } else if(!touching && touchHeld && viewerStart>=0) {
+                if(std::abs(viewerDrag)>70) moveShot(viewerDrag<0?1:-1);
+                else if(std::abs(viewerDrag)<12){
+                    if(viewerStart<300 || viewerStart>980) moveShot(viewerStart<300?-1:1);
+                    else screenshotViewer=false;
+                }
+                viewerStart=-1;viewerDrag=0;dirty=true;
+            }
+            if(!screenshotViewer){viewerStart=-1;viewerDrag=0;}
             buttons=0;
         }
         if (themeIconTap) { toggleTheme(); dirty=true; }
@@ -982,7 +996,7 @@ int main() {
                 else if(x>=610 && x<1060 && y>=380 && y<440) {loginFocus=1;buttons|=HidNpadButton_A;}
                 else if(x<350 || x>1130 || y<150 || y>580) buttons|=HidNpadButton_B;
             }
-        } else if (!themeIconTap && !screenshotViewer && detail && !games.empty()) {
+        } else if (!themeIconTap && !viewingShot && detail && !games.empty()) {
             if(touching && !touchHeld) {
                 detailTouchX=touch.touches[0].x; detailTouchY=touch.touches[0].y;
                 detailGesture=true;detailDragged=false;
@@ -1015,12 +1029,11 @@ int main() {
                     bool hitLink=false;
                     for(const auto& row:linkRowHits)
                         if(detailTouchY>=row.top && detailTouchY<row.bottom) {openShareMenu(row.shareIndex);hitLink=true;break;}
-                    if(!hitLink && detailTouchY>=accountButtonTop && detailTouchY<accountButtonTop+44)
-                        buttons|=HidNpadButton_A;
+                    if(!hitLink && detailTouchY>=accountButtonTop && detailTouchY<accountButtonTop+40) {accountTapped=true;buttons|=HidNpadButton_A;}
                 }
                 detailGesture=false;
             }
-        } else if (!themeIconTap && touching && !touchHeld) {
+        } else if (!themeIconTap && !viewingShot && touching && !touchHeld) {
             const int x = touch.touches[0].x, y = touch.touches[0].y;
             if (filterOpen) {
                 const auto filters=currentFilters();
@@ -1232,7 +1245,7 @@ int main() {
                 if(buttons & HidNpadButton_A) {
                     const bool galleryVisible=!detailData.screenshots.empty() &&
                         galleryTop+232 > 116 && galleryTop < 712;
-                    if(galleryVisible){screenshotViewer=true;dirty=true;}
+                    if(galleryVisible && !accountTapped){screenshotViewer=true;dirty=true;}
                     else {
                     const auto url=siteAccountPage(games[selected].listings[detailSource]);
                     if(!url.empty()) {
@@ -1724,7 +1737,6 @@ int main() {
                 int ry=y+heroPad+64;
                 if(diagnostic) {
                     for(std::size_t i=0; i<diagnosticLines.size() && i<3; ++i){ ui.text(rx, ry+6+static_cast<int>(i)*24, diagnosticLines[i], 15, muted, rw); }
-                } else if(!detailData.links.empty()) {
                 } else {
                     for(std::size_t i=0; i<detailData.links.size() && i<maxQuick; ++i) {
                         const auto& link=detailData.links[i];
@@ -2059,14 +2071,18 @@ int main() {
             }
             if(screenshotViewer && !games.empty()) {
                 // Drawn in the same framebuffer pass as the page to avoid double present flicker.
-                const auto& shot=detailData.screenshots.empty()?std::string{}:
-                    detailData.screenshots[screenshotIndex%detailData.screenshots.size()];
                 ui.blendRect(0,0,1280,720,RGBA8_MAXALPHA(8,10,16),240);
-                auto it=cache.find(shot);
-                if(it!=cache.end() && !it->second.pixels.empty()){
-                    const auto& c=it->second;
-                    ui.coverContained(0,0,1280,720,0,c);
-                }else ui.text(400,330,"加载图片中…",22,white,480);
+                const auto count=detailData.screenshots.size();
+                const int drag=count>1?viewerDrag:0;
+                for(int k=-1;k<=1 && count;++k){
+                    const int left=drag+k*1280;
+                    if(left<=-1280 || left>=1280) continue;
+                    const auto& shot=detailData.screenshots[(screenshotIndex+count+k)%count];
+                    const auto it=cache.find(shot);
+                    if(it!=cache.end() && !it->second.pixels.empty())
+                        ui.coverContained(left,0,1280,720,0,it->second);
+                    else ui.text(left+400,330,it==cache.end()?"加载图片中…":it->second.error,22,white,480);
+                }
                 ui.text(40,40,detailData.screenshots.empty()?"":
                     std::to_string(screenshotIndex+1)+" / "+std::to_string(detailData.screenshots.size()),22,white,300);
                 ui.text(40,660,"←/→ 切换   A / B 返回",18,muted,600);
@@ -2123,4 +2139,3 @@ int main() {
     if (R_SUCCEEDED(sockets)) socketExit();
     return 0;
 }
-

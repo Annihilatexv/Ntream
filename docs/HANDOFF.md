@@ -771,3 +771,7 @@ v0.0.73 将所有分享文件名行（非光标行用面板打开时刻 `sharePa
 - 版本号同步 0.0.93。
 
 构建与部署：提交 `1beb03fa1a41ad1e0da4ca094d8967e6053b2138`，[Actions #167](https://github.com/Annihilatexv/Ntream/actions/runs/51737307924) `build` 与 `host-tests` 均 success。产物 `Ntream-v0.0.93`（ID `17830185674`），ZIP SHA-256 `aa93cb2b816a6c476f5b7a2ef13f99438a0ed8455ae49ff9fc81c2b56697b302`，NRO 4,036,060 字节，SHA-256 `8a5c3fa02bf713a9ca268ff35e364cd629ba8f01a2e5ad2e04ab954b617975ae`，内嵌 `Ntream/0.0.93`。已部署至 `192.168.1.171:5000` 的 `SD:/switch/Ntream/Ntream.nro`，回读与 CI NRO 逐字节一致；旧版备份为 `Ntream-before-v0.0.93.nro`，并保留滚动回滚文件 `Ntream-v0.0.92-rollback-cbded5d780687479c34bc2b2043b4152f2033048e1f51c39933d3903d40c648a.nro`。真机界面交互仍待重启后验收。
+
+## v0.2.7 封面右侧整合游戏资源，截图支持循环拖动、点按全屏和等比显示。截图单独解码至最高 1280×720，实际清晰度取决于来源。
+
+截图不读写封面缩略图缓存，预取前后各两张。待 CI 和真机验证。
