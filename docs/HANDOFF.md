@@ -814,6 +814,8 @@ main 4b976ad，Actions #244 (51928900502) build 与 host-tests 均成功，产�
 - main.cpp 详情滚动条 x：contentRight-8 → 1272（8px 宽，右缘 1280）。其余沿用 v0.2.14（跨源收藏 favorites.json + 详情页收藏胶囊 1078..1200 触摸区）。
 - 版本号同步 0.2.15。
 
+构建与部署：提交 `670bd5e`，[Actions #249](https://github.com/Annihilatexv/Ntream/actions/runs/51939058601) `build` 与 `host-tests` 均 success。产物 `Ntream-v0.2.15`（ID `17908447054`），ZIP SHA-256 `8d271619de829ce907eb91f47a2603ce432f61a09160845de265513ab63c8cc0`，NRO 4,089,308 字节，SHA-256 `14e5543072e5a681042a602ef6c142b837d9c3e22ddaa5cf930bcf6b720351a1`，内嵌 `Ntream/0.2.15`。已部署至 `192.168.1.171:5000`，上传回读与最终回读哈希一致；旧版备份 `Ntream-before-v0.2.15.nro`。待真机验收。
+
 ## v0.2.14 独立收藏列表
 
 - 收藏保存完整公开游戏卡片元数据（不保存登录凭据、分享链接或详情资源）。浏览页顶栏筛选前的收藏按钮及 ZL+ZR 打开独立跨来源收藏列表，L/R 本地换页，B 返回；详情页可点收藏按钮或按左摇杆收藏/取消。
