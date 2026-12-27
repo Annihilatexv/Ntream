@@ -1104,3 +1104,4 @@ CI #302 (52156731875, 314fc34) build 与 host-tests 均通过（外站 HTTP/2 �
 ## v0.2.48
 
 v0.2.47 真机日志 switched to single connection, lanes=3 SD=17。组目录第 8 号主临时文件为本次创建，同号 seg0、seg1 为旧文件，独占创建失败。新版本分段重名时独占申请其他文件名，不覆盖或清理旧文件。新增模拟无法预分配且分段重名的 HTTPS 测试，验证合并结果与文件归属。待真机复测。
+CI #303 (52157639737, c486e75) build 与 host-tests 通过（外站 HTTP/2 错误后重跑），重名分段测试、合并内容和旧文件保留检查通过。已部署 Switch，回读 SHA256 C937FC53DC2D04E768F1BD5292E9FB7B48F883AD6CE3E898924FF9ADD5B99BBF。速度待真机验证。
