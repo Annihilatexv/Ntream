@@ -891,7 +891,7 @@ public:
             t->state=t->result.ok()?State::Complete:
                 t->result.error=="Download cancelled"?State::Cancelled:State::Failed;
             if (t->cancelRequested && t->result.ok() &&
-                deleteLocal(taskDirectory(t->relativeDirectory)+"/"+t.name, true))
+                deleteLocal(taskDirectory(t->relativeDirectory)+"/"+t->name, true))
                 t->state=State::Cancelled;
             if (t->cancelRequested && t->state==State::Cancelled) {
                 t->progress.received.store(0);
