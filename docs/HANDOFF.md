@@ -1041,3 +1041,8 @@ Actions #290 (52099617195) build 和 host-tests 通过，v0.2.39 已部署并回
 - 新增 `download-fallback.log`：当一轮多路尝试失败时记录 lanes/added/result/running 与每 lane 的 complete/code/status/retries，用于一次性定位 4 路是否还会失败及原因。
 - 关于“两任务速度一样”：采样逻辑每个 worker 独立（EMA），非显示 bug；速度一致是共享带宽被平分的信号（WiFi 或夸克 CDN 对同一 IP 限速），需真机对照实验确认（暂停一个任务看单任务速度是否翻倍）。
 - 版本号同步 0.2.42。
+
+## v0.2.42 部署
+
+- CI run `52132758353`（提交 `3077541`）`build` 与 `host-tests` 均 success。产物 `Ntream-v0.2.42`（ID `17985228654`），NRO 4,130,268 字节，SHA-256 `5371eefd83549f1530b9636c5ee66d884cedeade14a69212b29494239f43713f`，内嵌 `Ntream/0.2.42`。
+- 已部署至 `192.168.1.171:5000`，上传/最终回读哈希一致；旧版备份 `Ntream-before-v0.2.42.nro`。待真机复测：`download-live.log` 应显示 `4 lanes`，若仍回退则 `download-fallback.log` 会给出失败原因。
