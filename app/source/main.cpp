@@ -29,7 +29,7 @@
 
 namespace {
 using namespace ntream;
-constexpr const char* Version = "0.2.31";
+constexpr const char* Version = "0.2.32";
 std::string readFile(const std::string& path, std::size_t limit) {
     std::ifstream file(path, std::ios::binary);
     if (!file) throw std::runtime_error("Cannot open configuration/resource file");
@@ -326,7 +326,7 @@ int main() {
     if (!ui.initialize()) {
         ui.close();
         consoleInit(nullptr);
-        std::printf("Ntream v0.2.31: graphics/shared font initialization failed. Press + to exit.\n");
+        std::printf("Ntream v0.2.32: graphics/shared font initialization failed. Press + to exit.\n");
         padConfigureInput(1, HidNpadStyleSet_NpadStandard);
         PadState fallbackPad;
         padInitializeDefault(&fallbackPad);
@@ -430,6 +430,7 @@ int main() {
     };
     using Clock = std::chrono::steady_clock;
     struct CachedPage { SourceResult result; Clock::time_point saved; };
+    Clock::time_point lastSidebarRatePaint{};
     std::map<std::string,CachedPage> pageCache;
     bool forceReload = false;
     auto cacheable = [](const std::string& url) { return !url.empty() && url.find("order=rand") == std::string::npos; };
@@ -950,6 +951,15 @@ int main() {
         const int touchX=newTouch?touch.touches[0].x:0, touchY=newTouch?touch.touches[0].y:0;
         const bool downloadChanged=downloads.tick();
         if(downloadChanged && (shareMenuOpen || shareActionOpen || shareDirOpen)) dirty=true;
+        // Keep the sidebar speed widget live while transfers run (even on the
+        // browse page, which otherwise only repaints on input).
+        {
+            const auto sum = downloads.progressSummary();
+            const auto now = Clock::now();
+            if (sum.active && now - lastSidebarRatePaint >= std::chrono::milliseconds(500)) {
+                lastSidebarRatePaint = now; dirty = true;
+            }
+        }
         const auto stick=padGetStickPos(&pad,0);
         if(std::abs(stick.y)<9000) sidebarStickHeld=false;
         const bool vertical=!sidebarStickHeld && std::abs(stick.y)>20000 && std::abs(stick.y)>std::abs(stick.x);
@@ -1774,8 +1784,13 @@ int main() {
                 !(selected<games.size() && detailSource<games[selected].listings.size() && !siteAccountPage(games[selected].listings[detailSource]).empty());
             const char* const* hints = detail ? (detailPlain ? detailHintsPlain : detailHintsShare)
                 : favoritesOnly ? favoriteHints : mode == BrowseMode::Search ? searchHints : browseHints;
-            ui.drawSidebar(activeSidebar, Version, hints,
-                detail ? (detailPlain ? 5 : 6) : (favoritesOnly ? 4 : mode == BrowseMode::Search ? 5 : 8));
+            {
+                SearchUi::SidebarProgress sp;
+                const auto sum = downloads.progressSummary();
+                sp.show = true; sp.active = sum.active; sp.waiting = sum.waiting; sp.bytesPerSecond = sum.bytesPerSecond;
+                ui.drawSidebar(activeSidebar, Version, hints,
+                    detail ? (detailPlain ? 5 : 6) : (favoritesOnly ? 4 : mode == BrowseMode::Search ? 5 : 8), &sp);
+            }
             // Top area: sources at the very top, theme toggle at right, then filters + page.
             if (detail) {
                 const int left=ntream::theme::sidebarWidth;

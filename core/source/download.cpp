@@ -72,7 +72,11 @@ struct Writer {
     bool tooLarge = false, ioFailed = false, expectedKnown = false;
     bool writePaused = false;
     int ioError = 0;
+    std::string pending;
+    std::uint64_t flushed = 0;
+    static constexpr std::size_t kFlushAt = 256 * 1024;
 };
+static size_t flushChunk(Writer& w);
 size_t recordResponse(char* data, size_t size, size_t count, void* opaque) {
     auto& writer = *static_cast<Writer*>(opaque);
     const auto bytes = size * count;
@@ -96,17 +100,30 @@ size_t receive(char* data, size_t size, size_t count, void* opaque) {
     if (size && count > std::numeric_limits<size_t>::max()/size) return 0;
     const auto bytes = size*count;
     if (bytes > w.limit-w.written) { w.tooLarge = true; return 0; }
-    size_t offset=0;
-    while (offset<bytes) {
+    // Coalesce small chunks to cut FS IPC on Switch (see rangeBody).
+    w.pending.append(data,bytes);
+    if (w.pending.size() < Writer::kFlushAt) return bytes;
+    return flushChunk(w) ? bytes : 0;
+}
+// Write out one coalesced buffer. Used by the sequential writer and by the
+// final flush so both paths count bytes identically.
+static size_t flushChunk(Writer& w) {
+    if (w.pending.empty()) return 0;
+    const char* src = w.pending.data();
+    const std::size_t total = w.pending.size();
+    std::size_t offset=0;
+    while (offset<total) {
         if (w.progress.cancel.load(std::memory_order_relaxed)) return 0;
-        const auto n = write(w.fd,data+offset,bytes-offset);
+        const auto n = write(w.fd,src+offset,total-offset);
         if (n<0 && errno==EINTR) continue;
         if (n<=0) {w.ioFailed=true;w.ioError=n<0?errno:EIO;return 0;}
-        offset+=static_cast<size_t>(n);
+        offset+=static_cast<std::size_t>(n);
         w.written+=static_cast<std::uint64_t>(n);
+        w.flushed+=static_cast<std::uint64_t>(n);
         w.progress.received.store(w.written,std::memory_order_relaxed);
     }
-    return bytes;
+    w.pending.clear();
+    return total;
 }
 int transferProgress(void* opaque, curl_off_t total, curl_off_t, curl_off_t, curl_off_t) {
     auto& w = *static_cast<Writer*>(opaque);
@@ -127,6 +144,12 @@ struct RangePart {
     bool writePaused = false;
     int fd = -1;
     std::string partPath = "";
+    // Write coalescing: curl hands over small (~16 KiB) chunks; on Switch each
+    // write() is an FS-service IPC. Buffer until ~256 KiB so the syscall count
+    // drops ~16x and the SD path stops being the throughput bottleneck.
+    std::string pending;
+    std::uint64_t flushed = 0; // bytes already written to fd for this lane
+    static constexpr std::size_t kFlushAt = 256 * 1024;
     std::string range() const {
         return std::to_string(first) + "-" + std::to_string(last);
     }
@@ -171,19 +194,30 @@ size_t rangeBody(char* data, size_t size, size_t count, void* opaque) {
         bytes > part.last - part.first + 1 - part.written) return 0;
     if (!part.probe && writer.progress.pause.load()) {part.writePaused = true;return CURL_WRITEFUNC_PAUSE;}
     if (!part.probe) {
+        // Coalesce small curl chunks. On Switch every write() is an FS IPC; a
+        // ~16 KiB chunk stream turns into 6-8x that many syscalls per second
+        // and starves the socket reader. Flush at 256 KiB or at lane end.
+        part.pending.append(data, bytes);
+        const bool last = part.written + bytes == part.last - part.first + 1;
+        if (part.pending.size() < RangePart::kFlushAt && !last) {
+            part.written += bytes;
+            return bytes;
+        }
+        const auto offset = static_cast<off_t>(part.first + part.flushed);
         // Preallocated mode: the main file is already extended to the full
         // size, so seeking into this lane's window stays inside EOF and never
         // triggers an exFAT/FAT32 zero-fill. Segment mode: plain append.
-        const auto offset = static_cast<off_t>(part.first + part.written);
         if (part.fd == writer.fd && lseek(part.fd, offset, SEEK_SET) != offset) {
             writer.ioFailed = true;
             writer.ioError = errno;
             return 0;
         }
+        const char* src = part.pending.data();
+        const std::size_t total = part.pending.size();
         std::size_t done = 0;
-        while (done < bytes) {
+        while (done < total) {
             if (writer.progress.cancel.load()) return 0;
-            const auto n = write(part.fd, data + done, bytes - done);
+            const auto n = write(part.fd, src + done, total - done);
             if (n < 0 && errno == EINTR) continue;
             if (n <= 0) {
                 writer.ioFailed = true;
@@ -191,9 +225,11 @@ size_t rangeBody(char* data, size_t size, size_t count, void* opaque) {
                 return 0;
             }
             done += static_cast<std::size_t>(n);
+            part.flushed += static_cast<std::uint64_t>(n);
             writer.written += static_cast<std::uint64_t>(n);
             writer.progress.received.store(writer.written, std::memory_order_relaxed);
         }
+        part.pending.clear();
     }
     part.written += bytes;
     return bytes;
@@ -244,10 +280,18 @@ CURLcode performTransfer(CURL* curl, DownloadProgress& progress, bool& writePaus
 }
 
 struct RangeSpeeds {
-    std::array<double, 6> parts{};
+    std::array<double, 8> parts{};
     double total = 0;
     int lanes = 0;
 };
+constexpr int kMaxLanes = 8;
+// Pick the lane count by file size: more lanes for bigger files, since each
+// lane costs a TLS handshake and a socket but the SD write path is shared.
+inline int lanesForBytes(std::uint64_t bytes) {
+    if (bytes >= 32ULL * 1024 * 1024) return 8;
+    if (bytes >= 8ULL * 1024 * 1024) return 6;
+    return 4;
+}
 
 // Merge downloaded segment files into the single target fd, in order. Each
 // segment is read sequentially and appended, so the target is written
@@ -292,7 +336,7 @@ bool downloadRanges(CURL* base, const std::string& session, Writer& writer, std:
         }
         return true;
     };
-    RangePart probe{writer, 0, 0, bytes, true, 0, false, {}, {}, false, -1, ""};
+    RangePart probe{writer, 0, 0, bytes, true, 0, false, {}, {}, false, -1, "", {}, 0};
     if (!copyCookies(probeCurl.get()) || !configureRange(probeCurl.get(), probe, "0-0") ||
         curl_easy_setopt(probeCurl.get(), CURLOPT_TIMEOUT, 20L) != CURLE_OK) return false;
     const auto probeResult = performTransfer(probeCurl.get(), writer.progress, probe.writePaused);
@@ -335,7 +379,7 @@ bool downloadRanges(CURL* base, const std::string& session, Writer& writer, std:
         for (int i = 0; i < lanes; ++i) {
             const auto first = bytes * i / lanes;
             const auto last = bytes * (i + 1) / lanes - 1;
-            parts.push_back({writer, first, last, bytes, false, 0, false, {}, probe.etag, false, -1, ""});
+            parts.push_back({writer, first, last, bytes, false, 0, false, {}, probe.etag, false, -1, "", {}, 0});
             auto& part = parts.back();
             if (preallocated) {
                 // Lane writes straight into its own window of the main file.
@@ -359,7 +403,7 @@ bool downloadRanges(CURL* base, const std::string& session, Writer& writer, std:
             ++added;
         }
         const auto started = std::chrono::steady_clock::now();
-        std::array<bool, 6> complete{};
+        std::array<bool, kMaxLanes> complete{};
         if (added == lanes) {
             int running = 0;
             CURLMcode result = CURLM_OK;
@@ -471,7 +515,7 @@ static DownloadResult transferFile(const std::string& url,const std::string& dir
         return {"Cannot create temporary file (SD error " + std::to_string(openError) + ")"};
     }
     if (fd < 0) return {"Too many temporary files for this download"};
-    Writer writer{fd,progress,session?expected:limit};
+    Writer writer{fd,progress,session?expected:limit,0,{},0,false,false,false,false,0,{},0};
     writer.expectedKnown=session!=nullptr;
     CURL* curl = curl_easy_init();
     CURLcode code = CURLE_FAILED_INIT;
@@ -533,7 +577,7 @@ static DownloadResult transferFile(const std::string& url,const std::string& dir
         const auto host = std::string_view(url).substr(8, hostEnd - 8);
         const auto isQuark = host == "quark.cn" ||
             (host.size() > 9 && host.substr(host.size() - 9) == ".quark.cn");
-        option(CURLOPT_USERAGENT,session && isQuark ? kQuarkDriveUserAgent : "Ntream/0.2.31");
+        option(CURLOPT_USERAGENT,session && isQuark ? kQuarkDriveUserAgent : "Ntream/0.2.32");
         option(CURLOPT_HEADERFUNCTION,&recordResponse);
         option(CURLOPT_HEADERDATA,&writer);
         option(CURLOPT_WRITEFUNCTION,&receive);
@@ -573,7 +617,10 @@ static DownloadResult transferFile(const std::string& url,const std::string& dir
         curl_easy_getinfo(curl,CURLINFO_REDIRECT_COUNT,&redirects);
         curl_easy_cleanup(curl);
     }
-    if (fd>=0 && close(fd)!=0){writer.ioFailed=true;writer.ioError=errno;}
+    if (fd>=0) {
+        if(!progress.cancel.load() && !writer.ioFailed && code==CURLE_OK) flushChunk(writer);
+        if (close(fd)!=0){writer.ioFailed=true;writer.ioError=errno;}
+    }
     std::string error;
     if (progress.cancel.load()) error = "Download cancelled";
     else if (writer.tooLarge) error = session?"Download exceeds expected file size":"File exceeds FAT32-compatible limit";
@@ -591,8 +638,8 @@ static DownloadResult transferFile(const std::string& url,const std::string& dir
 #ifdef NTREAM_SWITCH
     if (session && !progress.cancel.load() && (error.empty() || tryRange)) {
         if (auto* log = std::fopen("sdmc:/switch/Ntream/download-speed.log", "w")) {
-            std::fprintf(log, "Ntream 0.2.31\nMode: %s\nCompleted: %d\nRanges: %d\n",
-                ranged ? (speeds.lanes == 6 ? "six ranges" : speeds.lanes == 4 ? "four ranges" : "two ranges") :
+            std::fprintf(log, "Ntream 0.2.32\nMode: %s\nCompleted: %d\nRanges: %d\n",
+                ranged ? (speeds.lanes == 8 ? "eight ranges" : speeds.lanes == 6 ? "six ranges" : speeds.lanes == 4 ? "four ranges" : "two ranges") :
                     tryRange ? "single fallback" : "single",
                 error.empty() ? 1 : 0, speeds.lanes);
             for (int i = 0; i < speeds.lanes; ++i)
@@ -613,7 +660,7 @@ static DownloadResult transferFile(const std::string& url,const std::string& dir
 #ifdef NTREAM_SWITCH
             // Keep only the latest failed transfer. Never write request headers or URLs.
             if (auto* log = std::fopen("sdmc:/switch/Ntream/download-diagnostic.log", "w")) {
-                std::fprintf(log, "Ntream 0.2.31%s\nResponse statuses:", summary.c_str());
+                std::fprintf(log, "Ntream 0.2.32%s\nResponse statuses:", summary.c_str());
                 for (std::size_t i = 0; i < writer.responseCount; ++i)
                     std::fprintf(log, " %ld", writer.responses[i]);
                 std::fprintf(log, "\nExpected bytes: %llu\nWritten bytes: %llu\n",

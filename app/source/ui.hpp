@@ -53,8 +53,15 @@ public:
     // SF Symbols inspired vector icons drawn from primitives (no emoji/font glyphs).
     // kind: 0 games, 1 search, 2 folder, 3 downloads, 4 moon, 5 sun, 6 settings.
     void themedIcon(int x, int y, int kind, std::uint32_t color);
+    struct SidebarProgress {
+        bool show = false;
+        unsigned active = 0;        // tasks currently transferring
+        unsigned waiting = 0;       // tasks queued behind them
+        std::uint64_t bytesPerSecond = 0;
+    };
     void drawSidebar(int activeIndex, const std::string& version,
-                     const char* const* hints = nullptr, std::size_t hintCount = 0);
+                     const char* const* hints = nullptr, std::size_t hintCount = 0,
+                     const SidebarProgress* progress = nullptr);
     // Sidebar hint row: renders leading button glyphs (L/R/ZL/ZR/X/Y/A/B/stick,
     // arrows, +/-) as key-cap graphics, then the remaining label as text.
     int hintRow(int x, int y, const std::string& hint);

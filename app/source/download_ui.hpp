@@ -75,7 +75,8 @@ class DownloadCenter {
     std::string notice;
     std::size_t taskSelected = 0;
     std::uint64_t lastBatch=0;
-    std::string expandedGame;
+    // Multiple game groups may stay expanded at once; state survives show().
+    std::set<std::string> expandedGames;
     bool visible = false, ready = false;
     CloudBrowser cloud;
     // Sidebar button hints, split per page. Counts must match array sizes.
@@ -443,7 +444,6 @@ class DownloadCenter {
         }
         const auto first=tasks.size();
         const auto batch=accepted.size()>1 || !accepted.front().relativeDirectory.empty() ? ++lastBatch : 0;
-        expandedGame.clear();
         for(const auto& e:accepted){
             auto t=std::make_unique<Task>();t->fromCloud=true;t->cloudFile=e;t->name=e.name;t->relativeDirectory=e.relativeDirectory;
             t->accountEpoch=epoch;t->batchId=batch;t->gameKey=gameKeyFor(e.relativeDirectory,e.name);
@@ -478,7 +478,10 @@ class DownloadCenter {
     static constexpr int menuWidth = 356;
     static constexpr int menuRowHeight = 40;
     std::string gameOf(const Task& t) const { return t.gameKey.empty()?gameKeyFor(t.relativeDirectory,t.name):t.gameKey; }
-    bool gameExpanded(const std::string& key) const { return expandedGame==key; }
+    bool gameExpanded(const std::string& key) const { return expandedGames.count(key)!=0; }
+    void toggleGameExpanded(const std::string& key) {
+        if(!expandedGames.erase(key)) expandedGames.insert(key);
+    }
     std::size_t groupCount(const std::string& key) const {
         return static_cast<std::size_t>(std::count_if(tasks.begin(),tasks.end(),
             [&](const auto& task){return gameOf(*task)==key;}));
@@ -497,7 +500,7 @@ class DownloadCenter {
             const auto key=gameOf(*tasks[i]);
             if(!seen.insert(key).second)continue;
             rows.push_back(i);
-            if(groupCount(key)>1 && expandedGame==key)
+            if(groupCount(key)>1 && gameExpanded(key))
                 for(std::size_t j=i+1;j<tasks.size();++j)
                     if(gameOf(*tasks[j])==key)rows.push_back(j);
         }
@@ -528,7 +531,7 @@ class DownloadCenter {
             static_cast<std::uint64_t>(info.st_size)==expected ? OutputState::Present : OutputState::Changed;
     }
     std::uint64_t selectedGroup() const {
-        return 0; // Game grouping uses gameKey / expandedGame instead of batchId.
+        return 0; // Game grouping uses gameKey / expandedGames instead of batchId.
     }
     void toggleMark(std::size_t index) {
         if(index>=tasks.size())return;
@@ -668,7 +671,7 @@ class DownloadCenter {
         const auto id=selectedGroup();
         if(!id)return;
         actionMenu=false;
-        if(action==DownloadAction::Details) {expandedGame.clear();return;}
+        if(action==DownloadAction::Details) {expandedGames.clear();return;}
         if(action==DownloadAction::Remove) {
             removalBatch=id;removalName=groupLabel(*tasks[taskSelected]);
             confirmRemoval=true;return;
@@ -828,6 +831,17 @@ public:
     }
     bool open() const { return visible; }
     std::uint64_t accountGeneration() const { return cloud.accountGeneration(); }
+    // Sidebar progress widget data: active task count and aggregate throughput.
+    struct ProgressSummary { unsigned active = 0, waiting = 0; std::uint64_t bytesPerSecond = 0; };
+    ProgressSummary progressSummary() const {
+        ProgressSummary s;
+        for (const auto& t : tasks) {
+            if (t->state == State::Running) ++s.active;
+            else if (t->state == State::Waiting) ++s.waiting;
+            s.bytesPerSecond += t->currentRate;
+        }
+        return s;
+    }
     void restoreQuarkSession() { if(ready) cloud.restoreSessionForShare(); }
     bool quarkSessionPending() const { return cloud.sessionCheckPending(); }
     std::string quarkSession() const { return cloud.connectedSession(); }
@@ -835,7 +849,7 @@ public:
     bool enqueueCloud(const std::vector<ntream::CloudEntry>& files,std::uint64_t epoch,std::string& message,bool autoInstall,bool downloadAgain=false){
         return enqueueCloudImpl(files,epoch,message,autoInstall,downloadAgain);
     }
-    void show(bool tasksTab) { visible=true;expandedGame.clear();markedTasks.clear();cloudPage=!tasksTab;returnToCloud=false;taskDetails=false;actionMenu=false;markedMenu=false;confirmRemoval=false;confirmInstall=false;showInspection=false;notice.clear();if(cloudPage&&ready)cloud.show(); }
+    void show(bool tasksTab) { visible=true;markedTasks.clear();cloudPage=!tasksTab;returnToCloud=false;taskDetails=false;actionMenu=false;markedMenu=false;confirmRemoval=false;confirmInstall=false;showInspection=false;notice.clear();if(cloudPage&&ready)cloud.show(); }
     void showQueuedDownloads(const std::string& message) { show(true); notice=message; }
     void hide() { visible=false; }
     void dismissCloudMenu() { cloud.dismissMenu(); }
@@ -1026,7 +1040,7 @@ public:
             }
         }
         if (buttons & HidNpadButton_B) {
-            if(!expandedGame.empty()) expandedGame.clear();
+            if(!expandedGames.empty()) expandedGames.clear();
             else if(returnToCloud){cloudPage=true;returnToCloud=false;notice.clear();}
             else visible=false;
             return;
@@ -1044,9 +1058,9 @@ public:
             if(!markedTasks.empty()){openActionMenu();return;}
             if(isGroupHeader(taskSelected)) {
                 const auto key=gameOf(*tasks[taskSelected]);
-                if(gameExpanded(key)){expandedGame.clear();notice="已折叠 "+key;}
+                if(gameExpanded(key)){expandedGames.erase(key);notice="已折叠 "+key;}
                 else{
-                    expandedGame=key;notice="已展开 "+key;
+                    expandedGames.insert(key);notice="已展开 "+key;
                     const auto first=std::find_if(tasks.begin(),tasks.end(),[&](const auto& t){return gameOf(*t)==key;});
                     if(first!=tasks.end())taskSelected=static_cast<std::size_t>(first-tasks.begin());
                 }
@@ -1081,11 +1095,16 @@ public:
             accent=ntream::theme::accent, panel=ntream::theme::card,
             focus=ntream::theme::focus;
         ui.begin();
-        ui.drawSidebar(cloudPage?1:2, version,
-            cloudPage ? (!cloud.connectedSession().empty() ? static_cast<const char* const*>(cloudHintsConnected)
-                                         : static_cast<const char* const*>(cloudHintsGuest))
-                      : static_cast<const char* const*>(downloadHints),
-            cloudPage ? (!cloud.connectedSession().empty() ? 6 : 4) : 6);
+        {
+            SearchUi::SidebarProgress sp;
+            const auto sum = progressSummary();
+            sp.show = true; sp.active = sum.active; sp.waiting = sum.waiting; sp.bytesPerSecond = sum.bytesPerSecond;
+            ui.drawSidebar(cloudPage?1:2, version,
+                cloudPage ? (!cloud.connectedSession().empty() ? static_cast<const char* const*>(cloudHintsConnected)
+                                             : static_cast<const char* const*>(cloudHintsGuest))
+                          : static_cast<const char* const*>(downloadHints),
+                cloudPage ? (!cloud.connectedSession().empty() ? 6 : 4) : 6, &sp);
+        }
         // Top-right theme icon (iOS SF Symbols style): moon cool-blue, sun yellow.
         const bool dark = ntream::theme::current()==ntream::theme::Mode::Dark;
         ui.roundRect(1214,25,50,50,25, ntream::theme::card, 255);
@@ -1108,19 +1127,21 @@ public:
         const bool hasToday=localtime_r(&now,&today)!=nullptr;
         const auto rows=visibleTaskRows();
         const auto current=selectedRow(rows);
-        if(!expandedGame.empty() && !rows.empty()) {
+        // Header summarises the group under the cursor (collapsed or expanded).
+        const std::string headGroup=(!rows.empty() && rows[current]<tasks.size()) ? gameOf(*tasks[rows[current]]) : std::string();
+        if(!headGroup.empty()) {
             std::uint64_t batchReceived=0,batchTotal=0,batchRate=0;
             unsigned batchDone=0;
-            for(const auto idx:rows){
-                const auto& t=*tasks[idx];
+            for(const auto& member:tasks) if(gameOf(*member)==headGroup) {
+                const auto& t=*member;
                 batchReceived+=t.progress.received.load();
                 batchTotal+=t.progress.total.load();
                 batchRate+=t.currentRate;
                 if(t.state==State::Complete)++batchDone;
             }
             const int pct=batchTotal?static_cast<int>(std::min<std::uint64_t>(100,batchReceived*100/batchTotal)):
-                (batchDone==rows.size()?100:0);
-            std::string head=expandedGame+" · "+std::to_string(batchDone)+"/"+std::to_string(rows.size())+" 完成 · "+std::to_string(pct)+"%";
+                (batchDone==groupCount(headGroup)?100:0);
+            std::string head=headGroup+" · "+std::to_string(batchDone)+"/"+std::to_string(groupCount(headGroup))+" 完成 · "+std::to_string(pct)+"%";
             ui.text(ntream::theme::contentX+12,158,head,16,muted,620);
             if(batchRate>0){
                 const auto remaining=batchTotal>batchReceived?batchTotal-batchReceived:0;
@@ -1184,7 +1205,7 @@ public:
                 if(pct)ui.roundRect(L+12,y+54,(ntream::theme::contentW-24)*pct/100,4,2,accent);
                 continue;
             }
-            const bool child=!expandedGame.empty() && key==expandedGame && groupCount(key)>1;
+            const bool child=gameExpanded(key) && groupCount(key)>1;
             const int L=ntream::theme::contentX;
             if(child){
                 ui.rect(L+14,y,2,66,ntream::theme::separator);

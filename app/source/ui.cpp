@@ -2,6 +2,7 @@
 #include "ui.hpp"
 #include "theme.hpp"
 #include "icons.hpp"
+#include "download_format.hpp"
 #include <algorithm>
 #include <cmath>
 
@@ -429,7 +430,9 @@ int SearchUi::hintRow(int x, int y, const std::string& hint) {
 }
 
 void SearchUi::drawSidebar(int activeIndex, const std::string& version,
-                           const char* const* hints, std::size_t hintCount) {
+                           const char* const* hints, std::size_t hintCount,
+                           const SidebarProgress* progressPtr) {
+    const SidebarProgress progress = progressPtr ? *progressPtr : SidebarProgress{};
     const bool collapsed = ntream::theme::sidebarCollapsed;
     const int w = ntream::theme::sidebarWidth;
     const int pad = ntream::theme::pad;
@@ -461,11 +464,35 @@ void SearchUi::drawSidebar(int activeIndex, const std::string& version,
         icon(pad+8, y+10, 28, kinds[i], active?ntream::theme::accent:ntream::theme::textSecondary);
         text(pad+44, y+11, labels[i], 20, active?ntream::theme::accent:ntream::theme::textSecondary, w-pad-44-8);
     }
-    if(collapsed) return;
-    // Button hints grouped in a card above the exit row.
+    // Download progress widget. Collapsed: compact badge under the nav icons.
+    // Expanded: a card showing active/queued task counts and aggregate speed.
+    const bool hasProgress = progress.show && (progress.active || progress.waiting);
+    int progressTop = 132 + 3*56 + 8;
+    if (collapsed) {
+        if (hasProgress) {
+            const int bx = 6, by = progressTop, bw = w - 12, bh = 44;
+            roundRect(bx, by, bw, bh, ntream::theme::radiusSmall, ntream::theme::card);
+            icon((w-20)/2, by + 5, 20, 3, ntream::theme::accent);
+            text(bx, by + 24, std::to_string(progress.active), 15, ntream::theme::textPrimary, bw, true);
+        }
+        return;
+    }
+    if (hasProgress) {
+        const int cardH = 58;
+        roundRect(pad-4, progressTop, w-2*pad+8, cardH, ntream::theme::radiusCard, ntream::theme::card);
+        icon(pad+4, progressTop+10, 22, 3, ntream::theme::accent);
+        std::string label = std::to_string(progress.active) + " 个任务下载中";
+        if (progress.waiting) label += " · " + std::to_string(progress.waiting) + " 排队";
+        text(pad+34, progressTop+8, label, 16, ntream::theme::textPrimary, w-pad-34-8);
+        text(pad+34, progressTop+32, ntream::formatDownloadBytes(progress.bytesPerSecond)+"/s", 17, ntream::theme::accent, w-pad-34-8);
+        progressTop += cardH + 8;
+    }
+    // Button hints grouped in a card above the exit row. When the progress
+    // card is visible the hint card shifts up by the same height so the two
+    // never overlap and the exit row stays pinned at the bottom.
     if (hints && hintCount) {
         const int hintCardH = static_cast<int>(hintCount)*32 + 16;
-        const int hintTop = 720 - 52 - 8 - hintCardH;
+        const int hintTop = 720 - 52 - 8 - hintCardH - (hasProgress ? 58 + 8 : 0);
         roundRect(pad, hintTop, w-2*pad, hintCardH, ntream::theme::radiusCard, ntream::theme::card);
         for(std::size_t i=0;i<hintCount;++i)
             hintRow(pad+8, hintTop+8+static_cast<int>(i)*32, hints[i]);

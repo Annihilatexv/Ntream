@@ -921,6 +921,16 @@ v0.2.27 同名网盘副本确认下载时，本地同名文件保留，重新下
 
 Actions #269 (52005352615) 编译与主机测试通过，已部署 v0.2.27 并回读校验。旧版设备下载历史为空，实际点击入队待验收。
 
+## v0.2.32 下载中心多组展开、侧栏下载进度、下载提速
+
+- download_ui.hpp：`expandedGame`(string) → `expandedGames`(std::set)，允许多组同时展开；`show()` 不再清空展开状态；`toggleGameExpanded`；B 键只 clear 展开集合；`visibleTaskRows`/`isGroupHeader`/child 行判断同步改用 gameExpanded(key)。顶部组进度条改为 headGroup=光标所在行所属组（折叠或展开均显示），pct 用 groupCount 校验。
+- 「看不到部分任务」根因：旧实现单组展开 + show() 清空，展开组占据 7 行窗口后其余组头被挤出且无法同时查看多个组。
+- 侧栏进度：ui.hpp 新增 `SearchUi::SidebarProgress{show,active,waiting,bytesPerSecond}`，drawSidebar 增加第 5 参数 `const SidebarProgress* = nullptr`（不能用 `SidebarProgress{}` 作类内默认实参，GCC 报 "default member initializer required before end of enclosing class"）。ui.cpp 在导航图标下方 y=132+3*56+8 绘制：展开态 58px 卡片（图标+「N 个任务下载中 · M 排队」+速度），折叠态 44px 徽标；hint 卡片在有进度时上移 66px 避免与退出卡片重叠。DownloadCenter 新增 `progressSummary()`（Running 计 active、Waiting 计 waiting、ΣcurrentRate）。main.cpp 新增 `lastSidebarRatePaint`，下载进行中每 500ms 置 dirty 刷新。
+- 提速：download.cpp 新增 `kMaxLanes=8`、`lanesForBytes()`（≥32MB→8，≥8MB→6，否则 4），`RangeSpeeds::parts`/`complete` 数组扩到 8，速度日志加 "eight ranges"。写聚合：Writer/RangePart 各加 `pending`+`flushed`+`kFlushAt=256KB`；`receive` 走 `flushChunk(Writer&)`（前置声明于 recordResponse 之前），`rangeBody` 在 pending≥256KB 或 lane 末尾时刷盘，offset=first+flushed；`transferFile` 在 close 前 flushChunk 收尾。
+- 聚合初始化器必须补全新字段（CI -Werror=missing-field-initializers 对有默认成员初始化器的字段也报）：RangePart 为 {writer,first,last,total,probe,written,contentRange,etag,expectedEtag,writePaused,fd,partPath,pending,flushed}，Writer 为 {fd,progress,limit,written,responses,responseCount,tooLarge,ioFailed,expectedKnown,writePaused,ioError,pending,flushed}。
+- 本地验证：curl/posix stub -fsyntax-only -Werror 通过；UI 主机 harness 新增 6 个进度卡变体（展开/折叠 × 活跃/排队/空闲）全部无崩溃。
+- 版本号同步 0.2.32。
+
 ## v0.2.31 预分配并发下载器（完善下载器）
 
 - 完整审查 v0.2.30 分片方案后发现 4 个缺陷：①分片 + 合并期间磁盘需 2 倍空间（6~12GB 文件会 ENOSPC）；②attempt(6) 失败后 writer.ioFailed 可能已置位，attempt(2) 被错误阻止；③合并 6GB 是单线程顺序 IO 约 60~120s，进度条 100% 却卡住无反馈；④聚合初始化字段错位（fd 写入 bool 位置），CI -Werror 必炸。
