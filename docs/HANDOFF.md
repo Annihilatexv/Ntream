@@ -930,6 +930,8 @@ Actions #269 (52005352615) 编译与主机测试通过，已部署 v0.2.27 并�
 - UI 主机 harness 6 个进度变体复测通过；下载器 -Werror stub 语法校验通过。
 - 版本号同步 0.2.33。
 
+构建：提交 `f84c8d1` + `6477db0`（修复 t.name→t->name），[Actions #266](https://github.com/Annihilatexv/Ntream/actions/runs/52083927732) `build` 与 `host-tests` 均 success（前一次 run 52083662764 的 host-tests 因外部站点 520.gamers520.com TLS 抖动失败，workflow_dispatch 重跑全绿）。产物 `Ntream-v0.2.33`（ID `17965209478`），NRO SHA-256 `0f13fbeda262d82dd7a44e166cdf51cb52df8b2114272f82d28fe36226deeca5`，内嵌 `Ntream/0.2.33` 与 `probe HTTP`。待部署至 `192.168.1.171:5000`（Switch 离线）。
+
 ## v0.2.32 下载中心多组展开、侧栏下载进度、下载提速
 
 - download_ui.hpp：`expandedGame`(string) → `expandedGames`(std::set)，允许多组同时展开；`show()` 不再清空展开状态；`toggleGameExpanded`；B 键只 clear 展开集合；`visibleTaskRows`/`isGroupHeader`/child 行判断同步改用 gameExpanded(key)。顶部组进度条改为 headGroup=光标所在行所属组（折叠或展开均显示），pct 用 groupCount 校验。
