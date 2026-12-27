@@ -13,7 +13,10 @@ constexpr bool waitForBatchPeer(std::uint64_t batch, std::uint64_t bytes,
     constexpr std::uint64_t large = 64ULL * 1024 * 1024;
     return batch && batch == peerBatch && bytes >= large && peerBytes >= large;
 }
+std::string downloadPartialPath(const std::string& directory,const std::string& name,const std::string& source);
+std::uint64_t savedDownloadBytes(const std::string& partial,std::uint64_t total);
 struct DownloadProgress {
+    std::string sourceId{};
     int rangeConnections=4;
     std::atomic<std::uint64_t> received{0}, total{0};
     std::atomic<bool> cancel{false}, pause{false};

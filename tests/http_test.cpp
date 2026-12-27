@@ -201,6 +201,37 @@ int main(int argc, char** argv) {
         worker.join();
         check(pausedResult.ok() && pausable.received.load()==expected, "paused download continues");
     }
+    {
+        constexpr std::size_t slice=512*1024, size=3*slice;
+        ntream::DownloadProgress first;
+        first.sourceId="file-id";
+        const auto path=ntream::downloadPartialPath(dir,"restart.bin",first.sourceId);
+        check(!ntream::downloadAuthorizedHttps(base+"interrupted",dir,"restart.bin",first,scoped,size,ca).ok(),
+              "network interruption retains data");
+        const auto saved=ntream::savedDownloadBytes(path,size);
+        check(saved>=slice && saved<size && saved==first.received.load() && !exists("restart.bin"),
+              "restored progress before first window");
+        ntream::DownloadProgress restarted;
+        restarted.sourceId=first.sourceId;
+        restarted.rangeConnections=1;
+        check(!ntream::downloadAuthorizedHttps(base+"changed",dir,"restart.bin",restarted,scoped,size,ca).ok() &&
+              ntream::savedDownloadBytes(path,size)==saved,"reject changed validator without losing segments");
+        check(ntream::downloadAuthorizedHttps(base+"continued",dir,"restart.bin",restarted,scoped,size,ca).ok(),
+              "resume with changed concurrency and skip finished lane");
+        std::ifstream result(dir+"/restart.bin",std::ios::binary);
+        const std::string bytes((std::istreambuf_iterator<char>(result)),{});
+        check(bytes==std::string(slice,'A')+std::string(slice,'B')+std::string(slice,'C') &&
+              restarted.received.load()==size && ntream::savedDownloadBytes(path,size)==0,
+              "exact resumed bytes and cleanup");
+        const auto old=ntream::downloadPartialPath(dir,"legacy.bin","");
+        for(int i=0;i<3;++i)
+            std::ofstream(old+".seg"+std::to_string(i),std::ios::binary)<<std::string(i?123:slice,'A'+i);
+        ntream::DownloadProgress legacy;
+        legacy.rangeConnections=1;
+        check(ntream::savedDownloadBytes(old,size)==slice+246 &&
+              ntream::downloadAuthorizedHttps(base+"continued",dir,"legacy.bin",legacy,scoped,size,ca).ok(),
+              "recover legacy three-lane segments without manifest");
+    }
     const auto nroDir=dir+"/installed";
     check(mkdir(nroDir.c_str(),0700)==0,"create isolated install directory");
     std::string fixture(256,'\0');

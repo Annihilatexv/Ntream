@@ -15,6 +15,28 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if self.headers.get('Cookie'):
             self.send_error(403)
             return
+        if self.path in ('/interrupted', '/continued', '/changed'):
+            size = 512 * 1024
+            total = 3 * size
+            value = self.headers.get('Range')
+            if not value:
+                self.send_error(400)
+                return
+            start, end = map(int, value.removeprefix('bytes=').split('-'))
+            if end and self.path == '/continued' and start < size:
+                self.send_error(416)
+                return
+            self.send_response(206)
+            self.send_header('ETag', '"other"' if self.path == '/changed' else '"same"')
+            self.send_header('Content-Range', f'bytes {start}-{end}/{total}')
+            self.send_header('Content-Length', str(end-start+1))
+            self.end_headers()
+            if self.path == '/interrupted' and start >= size:
+                # Drop the response after half a segment, including on retry.
+                end = min(end, (start // size) * size + size // 2 - 1)
+            if end >= start:
+                self.wfile.write(bytes([65 + start // size]) * (end-start+1))
+            return
         if self.path == '/windows':
             total = 49 * 1024 * 1024 + 7
             value = self.headers.get('Range')

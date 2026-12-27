@@ -18,6 +18,7 @@ struct ResumePlan {
     std::uint64_t totalBytes = 0;
     int lanes = 0;
     std::vector<std::uint64_t> laneDone;
+    std::string validator{};
 };
 
 inline std::string serializeResumePlan(const ResumePlan& p) {

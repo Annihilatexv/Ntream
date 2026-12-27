@@ -160,7 +160,11 @@ class DownloadCenter {
                     const auto id=batch->get<std::uint64_t>();
                     if(id<=0xffffffffULL) task->batchId=id;
                 }
-                task->progress.received.store(received);
+                task->progress.sourceId=item.value("keyed",false)?task->cloudFile.id:std::string{};
+                const auto saved = task->fromCloud && status!="complete" ?
+                    ntream::savedDownloadBytes(ntream::downloadPartialPath(taskDirectory(task->relativeDirectory),
+                        task->name,task->progress.sourceId),total) : received;
+                task->progress.received.store(saved);
                 task->progress.total.store(total);
                 if (status == "complete") {
                     task->state = State::Complete;
@@ -197,7 +201,7 @@ class DownloadCenter {
                 const char* status = task->state == State::Complete ? "complete" :
                     task->state == State::Failed ? "failed" :
                     task->state == State::Cancelled ? "cancelled" : "interrupted";
-                rows.push_back({{"name", task->name}, {"directory", task->relativeDirectory}, {"game", task->gameKey}, {"batch", task->batchId}, {"state", status}, {"quark", task->fromCloud}, {"fid", task->fromCloud ? task->cloudFile.id : std::string{}},
+                rows.push_back({{"name", task->name}, {"directory", task->relativeDirectory}, {"game", task->gameKey}, {"batch", task->batchId}, {"state", status}, {"quark", task->fromCloud}, {"keyed",!task->progress.sourceId.empty()}, {"fid", task->fromCloud ? task->cloudFile.id : std::string{}},
                     {"completedAt", task->state==State::Complete ? task->completedAt : 0}, {"received", task->progress.received.load()}, {"total", task->progress.total.load()}});
             }
             const auto data = nlohmann::json{{"schema", 1}, {"tasks", std::move(rows)}}.dump();
@@ -464,7 +468,7 @@ class DownloadCenter {
         const auto first=tasks.size();
         const auto batch=accepted.size()>1 || !accepted.front().relativeDirectory.empty() ? ++lastBatch : 0;
         for(const auto& e:accepted){
-            auto t=std::make_unique<Task>();t->fromCloud=true;t->cloudFile=e;t->name=e.name;t->relativeDirectory=e.relativeDirectory;
+            auto t=std::make_unique<Task>();t->fromCloud=true;t->cloudFile=e;t->progress.sourceId=e.id;t->name=e.name;t->relativeDirectory=e.relativeDirectory;
             t->accountEpoch=epoch;t->batchId=batch;t->gameKey=gameKeyFor(e.relativeDirectory,e.name);
             t->installAfterDownload=autoInstall;t->progress.total.store(e.bytes);tasks.push_back(std::move(t));
         }
@@ -484,11 +488,7 @@ class DownloadCenter {
     }
     void removePartialsFor(const Task& task) {
         const auto dir = taskDirectory(task.relativeDirectory);
-        std::uint64_t hash = 1469598103934665603ULL;
-        for (unsigned char c : (dir + "/" + task.name)) { hash ^= c; hash *= 1099511628211ULL; }
-        char hex[17];
-        std::snprintf(hex, sizeof(hex), "%016llx", static_cast<unsigned long long>(hash));
-        const std::string base = dir + "/.Ntream-" + hex + ".part";
+        const auto base=ntream::downloadPartialPath(dir,task.name,task.progress.sourceId);
         std::remove(base.c_str());
         std::remove((base + ".resume").c_str());
         std::remove((base + ".resume.tmp").c_str());
@@ -647,14 +647,7 @@ class DownloadCenter {
                 ++removed;continue;
             }
             if(t.state==State::Waiting){
-                const auto dir=taskDirectory(t.relativeDirectory);
-                bool cleanOk=true;
-                for(int slot=0;slot<32;++slot){
-                    const auto partial=dir+"/Ntream-transfer-"+std::to_string(slot)+".ntream.part";
-                    struct stat st{};
-                    if(stat(partial.c_str(),&st)==0 && !deleteLocal(partial,false))cleanOk=false;
-                }
-                if(!cleanOk){++failures;continue;}
+                removePartialsFor(t);t.progress.received.store(0);
                 t.state=State::Cancelled;++removed;continue;
             }
             const auto path=taskDirectory(t.relativeDirectory)+"/"+t.name;
@@ -777,7 +770,8 @@ class DownloadCenter {
                 if(member->state==State::Running||member->state==State::Waiting) {
                     if(member->progress.pause.load())canResume=true;else canPause=true;
                 }
-                if(member->state==State::Failed||member->state==State::Cancelled)canRetry=true;
+                if((member->state==State::Failed||member->state==State::Cancelled||member->state==State::Interrupted) &&
+                   (!member->historyOnly || !member->cloudFile.id.empty()))canRetry=true;
             }
             actions.clear();
             actions.push_back(DownloadAction::Details); // expand/collapse group
@@ -869,6 +863,7 @@ class DownloadCenter {
             notice="正在取消并清理临时文件…";return;
         }
         if (task.state == State::Waiting) {
+            removePartialsFor(task);task.progress.received.store(0);
             task.state=State::Cancelled;
             notice="任务已取消";
         } else {
@@ -879,8 +874,8 @@ class DownloadCenter {
                 }
                 if (state==OutputState::Present && !deleteLocal(taskDirectory(task.relativeDirectory)+"/"+task.name, false)) return;
             }
-            tasks.erase(tasks.begin()+taskSelected);
             removePartialsFor(task);
+            tasks.erase(tasks.begin()+taskSelected);
             if (taskSelected>=tasks.size()) taskSelected=tasks.empty()?0:tasks.size()-1;
             notice="已删除任务记录及其本地文件";
         }
@@ -906,7 +901,11 @@ class DownloadCenter {
         }
         t.cancelRequested=false;
         t.progress.pause.store(false);
-        t.progress.cancel.store(false);t.progress.received.store(t.progress.received.load());
+        if(t.fromCloud) {
+            t.accountEpoch=cloud.accountGeneration();
+            t.historyOnly=false;
+        }
+        t.progress.cancel.store(false);
         t.progress.total.store(t.fromCloud?(t.cloudFile.bytes?t.cloudFile.bytes:t.progress.total.load()):0);
         t.done.store(false);t.error.clear();t.state=State::Waiting;
         notice="已加入续传队列（从中断处继续）";
@@ -998,22 +997,19 @@ public:
             t->currentRate=0;
             t->error=t->result.error;
             t->state=t->result.ok()?State::Complete:
-                t->result.error=="Download cancelled"?State::Cancelled:State::Failed;
+                t->result.error=="Download cancelled"?State::Cancelled:
+                t->progress.received.load()>0?State::Interrupted:State::Failed;
             if (t->cancelRequested && t->result.ok() &&
                 deleteLocal(taskDirectory(t->relativeDirectory)+"/"+t->name, true))
                 t->state=State::Cancelled;
             if (t->cancelRequested && t->state==State::Cancelled) {
+                removePartialsFor(*t);
                 t->progress.received.store(0);
                 notice="任务已取消，临时文件已清理";
             }
             if (t->state==State::Complete) {
                 t->completedAt=std::time(nullptr);
-                std::string dir = taskDirectory(t->relativeDirectory);
-                std::uint64_t hash = 1469598103934665603ULL;
-                for (unsigned char c : (dir + "/" + t->name)) { hash ^= c; hash *= 1099511628211ULL; }
-                char hex[17];
-                std::snprintf(hex, sizeof(hex), "%016llx", static_cast<unsigned long long>(hash));
-                std::remove((dir + "/.Ntream-" + hex + ".part.resume").c_str());
+
             }
             if (t->state==State::Complete && t->installAfterDownload && !t->cancelRequested)
                 queueInstall(taskDirectory(t->relativeDirectory),t->name);
@@ -1052,16 +1048,11 @@ public:
                 }
                 if (!chosen) break;
                 if(chosen->fromCloud){
-                    // For a restored history task (different account epoch after
-                    // app restart) use the currently connected Quark session.
-                    if(chosen->historyOnly) chosen->accountEpoch = cloud.accountGeneration();
                     chosen->session=cloud.sessionFor(chosen->accountEpoch);
-                    if(chosen->session.empty() && chosen->historyOnly)
-                        chosen->session = cloud.connectedSession();
                     if(chosen->session.empty()){chosen->state=State::Failed;chosen->error="网盘会话未连接，请先扫码登录夸克后重试";saveHistory();changed=true;continue;}
                     chosen->authorizing.store(true);
                 }
-                chosen->done.store(false);chosen->sampledAt=Clock::now();chosen->sampledBytes=0;chosen->currentRate=0;chosen->idleSeconds=0;
+                chosen->done.store(false);chosen->sampledAt=Clock::now();chosen->sampledBytes=chosen->progress.received.load();chosen->currentRate=0;chosen->idleSeconds=0;
                 // Waiting files do not consume connections.
                 chosen->progress.rangeConnections = active == 0 ? 3 : 1;
                 const auto created=threadCreate(&slot.thread,run,chosen,nullptr,512*1024,0x2c,-2);
@@ -1106,8 +1097,8 @@ public:
         return changed;
     }
     void stop() {
+        for(auto& w:workers) if(w.task) w.task->progress.cancel.store(true);
         for (auto& w : workers) if (w.task) {
-            w.task->progress.cancel.store(true);
             threadWaitForExit(&w.thread);threadClose(&w.thread);
             w.task->state = w.task->result.ok() ? State::Complete : State::Interrupted;
             if (w.task->cancelRequested && w.task->result.ok() &&
@@ -1509,11 +1500,11 @@ public:
                     (action==DownloadAction::MarkedInstall?"安装所选游戏":
                      action==DownloadAction::MarkedPause?"暂停所选":
                      action==DownloadAction::MarkedResume?"继续所选":
-                     action==DownloadAction::MarkedRetry?"重试所选":
+                     action==DownloadAction::MarkedRetry?"续传所选":
                      action==DownloadAction::MarkedRemove?"删除所选（含本地文件）":"取消选择") :
                     group ?
                     (action==DownloadAction::Details?"查看文件":action==DownloadAction::Pause?"暂停整组":
-                     action==DownloadAction::ResumeBatch?"继续整组":action==DownloadAction::Retry?"重试整组":"删除整组") :
+                     action==DownloadAction::ResumeBatch?"继续整组":action==DownloadAction::Retry?"续传整组":"删除整组") :
                     action==DownloadAction::Details?"查看详情":
                     action==DownloadAction::Retry?(tasks[taskSelected]->progress.received.load()>0?"继续下载（断点续传）":"重试下载"):
                     action==DownloadAction::Install?
