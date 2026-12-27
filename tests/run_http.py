@@ -90,7 +90,7 @@ with tempfile.TemporaryDirectory() as temporary:
                     '-keyout', str(key), '-out', str(cert), '-days', '1',
                     '-subj', '/CN=localhost', '-addext', 'subjectAltName=DNS:localhost'],
                    check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    subprocess.run(['c++', '-std=c++17', '-Wall', '-Wextra', '-Werror',
+    subprocess.run(['c++', '-std=c++17', '-Wl,--wrap=ftruncate', '-Wall', '-Wextra', '-Werror',
                     '-I' + str(root / 'core/include'), '-I' + str(root / 'third_party'), str(root / 'core/source/http.cpp'), str(root / 'core/source/download.cpp'), str(root / 'core/source/cloud_auth.cpp'), '-pthread',
                     str(root / 'tests/http_test.cpp'), '-o', str(binary)] +
                    subprocess.check_output(['pkg-config', '--cflags', '--libs', 'libcurl'], text=True).split(), check=True)

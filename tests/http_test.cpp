@@ -9,6 +9,13 @@
 #include <sys/stat.h>
 #include <iterator>
 #include <iostream>
+#include <cerrno>
+static bool forceSegments = false;
+extern "C" int __real_ftruncate(int, off_t);
+extern "C" int __wrap_ftruncate(int fd, off_t size) {
+    if (forceSegments && size > 0) { errno = ENOTSUP; return -1; }
+    return __real_ftruncate(fd, size);
+}
 constexpr auto bigFile = 12ULL << 30;
 static_assert(ntream::waitForBatchPeer(4,bigFile,4,bigFile));
 static_assert(!ntream::waitForBatchPeer(4,bigFile,5,bigFile));
@@ -117,6 +124,23 @@ int main(int argc, char** argv) {
         for (int i = 0; i < 6; ++i)
             check(!exists(name+".ntream.part.seg"+std::to_string(i)), "range segment cleanup");
     }
+    // /range rejects non-range GETs, so a silent single-stream fallback fails.
+    const std::string scratch = "Ntream-transfer-0.ntream.part.seg";
+    for (const auto suffix : {"0","0.1","1","2"})
+        std::ofstream(dir+"/"+scratch+suffix) << "preserve";
+    forceSegments = true;
+    check(ntream::downloadAuthorizedHttps(base+"range",dir,"collision.bin",transfer,scoped,rangeFixture.size(),ca).ok(),
+          "orphan segments do not force fallback");
+    forceSegments = false;
+    std::ifstream merged(dir+"/collision.bin",std::ios::binary);
+    check(std::string(std::istreambuf_iterator<char>(merged),{}) == rangeFixture, "exact merged bytes");
+    for (const auto suffix : {"0","0.1","1","2"}) {
+        std::ifstream old(dir+"/"+scratch+suffix);
+        std::string value;
+        old >> value;
+        check(value=="preserve", "preserve orphan segment");
+    }
+    check(!exists(scratch+"0.2") && !exists(scratch+"1.1") && !exists(scratch+"2.1"), "clean new segments");
     const std::string stale = "old partial";
     for (const std::string name : {"stale.bin", "stale-failure.bin"}) {
         std::ofstream oldPart(dir+"/"+name+".ntream.part",std::ios::binary);
