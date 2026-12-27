@@ -452,9 +452,9 @@ void SearchUi::drawSidebar(int activeIndex, const std::string& version,
     // Download progress is shown inline inside the "下载任务" nav item, only
     // while there are active or queued tasks. No separate card, no empty text.
     const bool hasProgress = progress.show && (progress.active || progress.waiting);
-    const char* labels[]={"游戏源","我的网盘","下载任务"};
-    const int kinds[]={0,2,3};
-    for(int i=0;i<3;++i){
+    const char* labels[]={"游戏源","我的网盘","下载任务","设置"};
+    const int kinds[]={0,2,3,16};
+    for(int i=0;i<4;++i){
         const int y=132+i*56; const bool active=i==activeIndex;
         if(collapsed){
             if(active){ roundRect(6,y, w-12, 48, ntream::theme::radiusPill, ntream::theme::accent, 48); rect(6,y+12,4,24,ntream::theme::accent); }
@@ -468,11 +468,11 @@ void SearchUi::drawSidebar(int activeIndex, const std::string& version,
         if (i==2 && hasProgress) {
             text(pad+44,y+11,labels[i],20,active?ntream::theme::accent:ntream::theme::textSecondary,w-pad-52);
             const int inner=w-2*pad-16;
-            roundRect(pad,306,w-2*pad,76,12,ntream::theme::card);
+            roundRect(pad,354,w-2*pad,60,12,ntream::theme::card);
             const auto rate=ntream::formatDownloadBytes(progress.bytesPerSecond)+"/s";
-            text(pad+8,316,rate,textWidth(rate,18)>inner?14:18,ntream::theme::accent,inner);
+            text(pad+8,360,rate,textWidth(rate,18)>inner?14:18,ntream::theme::accent,inner);
             const auto counts="下载 "+std::to_string(progress.active)+"   排队 "+std::to_string(progress.waiting);
-            text(pad+8,348,counts,13,ntream::theme::textSecondary,inner);
+            text(pad+8,387,counts,13,ntream::theme::textSecondary,inner);
         } else {
             text(pad+44, y+11, labels[i], 20, active?ntream::theme::accent:ntream::theme::textSecondary, w-pad-44-8);
         }

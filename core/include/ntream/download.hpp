@@ -8,6 +8,7 @@ namespace ntream {
 // Ranged downloads use 64-bit offsets; no split-file assembly is performed.
 constexpr std::uint64_t MaxDownloadBytes = 64ULL * 1024 * 1024 * 1024;
 struct DownloadProgress {
+    int rangeConnections=4;
     std::atomic<std::uint64_t> received{0}, total{0};
     std::atomic<bool> cancel{false}, pause{false};
 };

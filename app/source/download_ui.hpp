@@ -85,7 +85,8 @@ class DownloadCenter {
     const char* cloudHintsGuest[4] = {"B  返回/取消","X  扫码登录","Y  刷新","-  退出"};
     const char* downloadHints[6] = {"A  操作","B  收起 / 返回","←/→  收起展开","X  勾选","Y  全选","ZL/ZR  翻页"};
     bool cloudPage = true, returnToCloud = false, taskDetails = false;
-    static constexpr std::size_t kMaxConcurrentDownloads = 2;
+    static constexpr std::size_t kMaxConcurrentDownloads = 5;
+    int parallelDownloads=2;
     struct ActiveWorker {
         Task* task = nullptr;
         Thread thread{};
@@ -903,6 +904,7 @@ public:
     std::uint64_t accountGeneration() const { return cloud.accountGeneration(); }
     // Sidebar progress widget data: active task count and aggregate throughput.
     struct ProgressSummary { unsigned active = 0, waiting = 0; std::uint64_t bytesPerSecond = 0; };
+    void setParallelDownloads(int limit){parallelDownloads=std::clamp(limit,1,5);}
     ProgressSummary progressSummary() const {
         ProgressSummary s;
         for (const auto& t : tasks) {
@@ -978,7 +980,9 @@ public:
         }
         // Launch up to kMaxConcurrentDownloads tasks in parallel.
         if (ready) {
+            int active=static_cast<int>(std::count_if(workers.begin(),workers.end(),[](const auto& slot){return slot.task!=nullptr;}));
             for (auto& slot : workers) {
+                if(active>=parallelDownloads)break;
                 if (slot.task) continue;
                 Task* chosen=nullptr;
                 for (auto& t:tasks) if (t->state==State::Waiting && !t->progress.pause.load() && (pendingGameGroupDeletion.empty() || gameOf(*t)!=pendingGameGroupDeletion)) {chosen=t.get();break;}
@@ -990,9 +994,11 @@ public:
                 }
                 chosen->done.store(false);chosen->sampledAt=Clock::now();chosen->sampledBytes=0;chosen->currentRate=0;chosen->idleSeconds=0;
                 // libnx retains this address until the worker exits.
+                chosen->progress.rangeConnections=std::clamp(8/parallelDownloads,2,4);
                 const auto created=threadCreate(&slot.thread,run,chosen,nullptr,512*1024,0x2c,-2);
                 if (R_SUCCEEDED(created) && R_SUCCEEDED(threadStart(&slot.thread))) {
                     slot.task=chosen;
+                    ++active;
                     chosen->state=State::Running;
                 } else {
                     if(R_SUCCEEDED(created))threadClose(&slot.thread);
