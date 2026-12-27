@@ -931,7 +931,7 @@ Actions #269 (52005352615) 编译与主机测试通过，已部署 v0.2.27 并�
 - 本地验证：curl/posix stub -fsyntax-only -Werror 通过；UI 主机 harness 新增 6 个进度卡变体（展开/折叠 × 活跃/排队/空闲）全部无崩溃。
 - 版本号同步 0.2.32。
 
-构建：提交 `8a37350`，[Actions #264](https://github.com/Annihilatexv/Ntream/actions/runs/52029309717) `build` 与 `host-tests` 均 success（一次通过）。产物 `Ntream-v0.2.32`（ID `17943436998`），NRO SHA-256 `d9b71928796d2f3b362ba93397e2d73d9301ebb1bbf40439bb31f6c2ac0daab6`，内嵌 `Ntream/0.2.32` 与 `eight ranges`。待部署至 `192.168.1.171:5000`（构建时 Switch 离线）。
+构建：提交 `8a37350`，[Actions #264](https://github.com/Annihilatexv/Ntream/actions/runs/52029309717) `build` 与 `host-tests` 均 success（一次通过）。产物 `Ntream-v0.2.32`（ID `17943436998`），NRO SHA-256 `d9b71928796d2f3b362ba93397e2d73d9301ebb1bbf40439bb31f6c2ac0daab6`，内嵌 `Ntream/0.2.32` 与 `eight ranges`。已部署至 `192.168.1.171:5000`，上传/最终回读哈希一致；旧版备份 `Ntream-before-v0.2.32.nro`。待真机验收多组展开、侧栏进度与下载提速。
 
 ## v0.2.31 预分配并发下载器（完善下载器）
 
