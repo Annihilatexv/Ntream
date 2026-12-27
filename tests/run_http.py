@@ -9,12 +9,41 @@ import threading
 
 root = Path(__file__).resolve().parents[1]
 class Handler(http.server.BaseHTTPRequestHandler):
+    _flaky_ranges_failed = set()
+    _flaky_lock = threading.Lock()
     def do_GET(self):
         if self.headers.get('Cookie'):
             self.send_error(403)
             return
         if self.path == '/requires-referer' and self.headers.get('Referer') != 'https://pan.quark.cn/':
             self.send_error(403)
+            return
+        if self.path == '/range-flaky':
+            data = b'0123456789abcdef' * 65536
+            value = self.headers.get('Range')
+            if not value:
+                self.send_error(400)
+                return
+            start, end = map(int, value.removeprefix('bytes=').split('-'))
+            fail_this = False
+            with Handler._flaky_lock:
+                if start == 0 and (start, end) not in Handler._flaky_ranges_failed:
+                    Handler._flaky_ranges_failed.add((start, end))
+                    fail_this = True
+            if fail_this:
+                # First request to the lowest range fails once, exercising the
+                # per-lane resume retry in downloadRanges.
+                self.send_error(500)
+                return
+            self.send_response(206)
+            self.send_header('Content-Range', f'bytes {start}-{end}/{len(data)}')
+            self.send_header('ETag', '"fixture-v1"')
+            self.send_header('Content-Length', str(end - start + 1))
+            self.end_headers()
+            try:
+                self.wfile.write(data[start:end + 1])
+            except (BrokenPipeError, ConnectionResetError, ssl.SSLError):
+                pass
             return
         if self.path in ('/range', '/range-ignored', '/range-invalid', '/range-two', '/range-six', '/range-etag-mismatch'):
             data = b'0123456789abcdef' * 65536

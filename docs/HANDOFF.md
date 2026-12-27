@@ -1020,3 +1020,11 @@ Actions #290 (52099617195) build 和 host-tests 通过，v0.2.39 已部署并回
 - v0.2.39 真机实时日志确认 8 路并行、838390 B/s、分段文件模式。该次下载没有新的完成或失败日志，不能判断随后是否回退。
 - 尝试为夸克 TCP 连接设置 512 KiB 接收缓冲，并记录已建立连接、分段写入耗时占比及单连接回退。实际提速待真机复测。
 - Actions #293 (52107583341) 通过，ZIP 已校验。本次部署尝试两次均因 Switch FTP 连接超时而未完成。
+
+## v0.2.41
+
+- 真机日志钉死慢速根因：v0.2.40 `download-live.log` = `2 lanes, 2 running, 2 new connections | 209576 B/s | segment files | SD writes 1.1%`，v0.2.34 `download-speed.log` = `Mode: two ranges / Ranges: 2 / 各 lane ~0.7 MB/s`。结论：SD 写盘只占 1.1% 非瓶颈；8 路从未存活——`attempt()` 里 `failed |= !complete[i]` 使任意一条 lane 偶发失败即整轮推倒重来，8→4→2 级联降到两条连接。
+- 修复：单 lane 失败改为原地续传（`range()` 从该 lane 已落盘偏移继续请求剩余区间，`part.written=part.flushed`），每 lane 最多重试 3 次，仅在取消/SD I/O 错误/重试耗尽时才算整轮失败；新增 `rearmed` 标志修正“最后一条 lane 失败时 running 已归零导致重试被吞”的边界。live 日志新增 retries 计数。
+- 强制 HTTP/1.1（`CURLOPT_HTTP_VERSION=CURL_HTTP_VERSION_1_1`），保证每个 range 用独立 TCP 连接，避免 HTTP/2 多路复用把 8 路挤到单连接窗口。
+- 新增 host 测试 `/range-flaky`：首条 range 首次请求返回 500，验证原地续传后 payload 完整且无 .seg 残留。
+- 版本号同步 0.2.41。
