@@ -9,6 +9,12 @@
 #include <sys/stat.h>
 #include <iterator>
 #include <iostream>
+constexpr auto bigFile = 12ULL << 30;
+static_assert(ntream::waitForBatchPeer(4,bigFile,4,bigFile));
+static_assert(!ntream::waitForBatchPeer(4,bigFile,5,bigFile));
+static_assert(!ntream::waitForBatchPeer(0,bigFile,0,bigFile));
+static_assert(!ntream::waitForBatchPeer(4,1024,4,bigFile));
+
 int main(int argc, char** argv) {
     if (argc != 4 || !ntream::initializeHttp()) return 2;
     int failures = 0;

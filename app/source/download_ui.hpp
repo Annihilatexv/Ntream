@@ -991,7 +991,17 @@ public:
                 if(active>=parallelDownloads)break;
                 if (slot.task) continue;
                 Task* chosen=nullptr;
-                for (auto& t:tasks) if (t->state==State::Waiting && !t->progress.pause.load() && (pendingGameGroupDeletion.empty() || gameOf(*t)!=pendingGameGroupDeletion)) {chosen=t.get();break;}
+                for (auto& t:tasks) {
+                    if(t->state!=State::Waiting || t->progress.pause.load() ||
+                       (!pendingGameGroupDeletion.empty() && gameOf(*t)==pendingGameGroupDeletion)) continue;
+                    if(t->fromCloud && std::any_of(workers.begin(),workers.end(),[&](const auto& w){
+                        return w.task && !w.task->progress.pause.load() &&
+                            ntream::waitForBatchPeer(t->batchId,t->cloudFile.bytes,
+                                                     w.task->batchId,w.task->cloudFile.bytes);
+                    })) continue;
+                    chosen=t.get();
+                    break;
+                }
                 if (!chosen) break;
                 if(chosen->fromCloud){
                     chosen->session=cloud.sessionFor(chosen->accountEpoch);
@@ -999,20 +1009,8 @@ public:
                     chosen->authorizing.store(true);
                 }
                 chosen->done.store(false);chosen->sampledAt=Clock::now();chosen->sampledBytes=0;chosen->currentRate=0;chosen->idleSeconds=0;
-                // Quark CDN refuses more than ~3 concurrent connections per
-                // client (measured: the 4th lane returns curl 7
-                // CURLE_COULDNT_CONNECT after 3 retries). Budget three
-                // connections across concurrent tasks so a group never opens a
-                // doomed 4th connection: one task gets all three, N tasks share.
-                const int demand=static_cast<int>(std::count_if(tasks.begin(),tasks.end(),[](const auto& task){
-                    return (task->state==State::Running || task->state==State::Waiting) && !task->progress.pause.load();
-                }));
-                // A single queued task uses 3 lanes (the measured ceiling). When
-                // several tasks queue up, give each 2 lanes so two concurrent
-                // tasks total 4 connections and the refused 4th lane degrades
-                // that task to 1 — netting three live connections instead of
-                // collapsing to one.
-                chosen->progress.rangeConnections = demand > 1 ? 2 : 3;
+                // Waiting files do not consume connections.
+                chosen->progress.rangeConnections = active == 0 ? 3 : 1;
                 const auto created=threadCreate(&slot.thread,run,chosen,nullptr,512*1024,0x2c,-2);
                 if (R_SUCCEEDED(created) && R_SUCCEEDED(threadStart(&slot.thread))) {
                     slot.task=chosen;
