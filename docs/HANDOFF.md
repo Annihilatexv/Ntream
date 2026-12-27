@@ -1028,3 +1028,8 @@ Actions #290 (52099617195) build 和 host-tests 通过，v0.2.39 已部署并回
 - 强制 HTTP/1.1（`CURLOPT_HTTP_VERSION=CURL_HTTP_VERSION_1_1`），保证每个 range 用独立 TCP 连接，避免 HTTP/2 多路复用把 8 路挤到单连接窗口。
 - 新增 host 测试 `/range-flaky`：首条 range 首次请求返回 500，验证原地续传后 payload 完整且无 .seg 残留。
 - 版本号同步 0.2.41。
+
+## v0.2.41 部署
+
+- CI run `52130093508`（提交 `b8f40d0`）`build` 与 `host-tests` 均 success（host-tests 新增 `/range-flaky` 原地续传用例通过）。产物 `Ntream-v0.2.41`（ID `17984147068`），NRO 4,126,172 字节，SHA-256 `6a46d83977e219da1a26b14e90307e44a5b4c6961eabbfdc6c91692842f6de76`，内嵌 `Ntream/0.2.41`。
+- 已部署至 `192.168.1.171:5000`，上传/最终回读哈希一致；旧版备份 `Ntream-before-v0.2.41.nro`。待真机复测大文件：`download-live.log` 应显示 `8 lanes` 且 `retries>0` 时仍保持 8 路；`download-speed.log` 应显示 `eight ranges`。
