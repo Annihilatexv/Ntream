@@ -1072,3 +1072,10 @@ Actions #290 (52099617195) build 和 host-tests 通过，v0.2.39 已部署并回
 
 - CI run `52149377602`（提交 `fd3155d`，含 `c273ce0` + return-path 修复）`build` 与 `host-tests` 均 success。产物 `Ntream-v0.2.44`（ID `17992310277`），NRO SHA-256 `34a8a105d0aeb408205fcb8dd1cfbf630776fb3c7b89188a4997ba8ef21aab5e`，内嵌 `Ntream/0.2.44`。
 - 已部署至 `192.168.1.171:5000`，上传/最终回读哈希一致；旧版备份 `Ntream-before-v0.2.44.nro`。
+
+## v0.2.45
+
+- v0.2.44 真机日志：`download-live.log` = `switched to single connection`，而 `download-fallback.log` 仍是旧的 `lanes=4` 数据——说明本次 range 探测（1 字节 probe）失败，直接回退单连接，未进入多路 attempt；history 显示 batch=2 任务全部 interrupted / received=0。
+- 根因：probe 对瞬时 CDN 拒绝/超时零容错，一次 probe 失败就让整个大文件退化成单连接慢速通道（这正是「单文件快、有时又极慢」的来源之一）。
+- 修复：probe 重试一次（两次尝试）；新增 `download-probe.log`，记录 probe 的 result/status/contentRange/osErrno，便于区分 CDN 拒绝 vs 超时。
+- 版本号同步 0.2.45。
