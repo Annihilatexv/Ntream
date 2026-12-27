@@ -95,7 +95,6 @@ class DownloadCenter {
         return std::any_of(workers.begin(), workers.end(), [](const auto& w){return w.task != nullptr;});
     }
     Task* removalTask = nullptr;
-    std::uint64_t removalBatch=0, pendingBatchDeletion=0;
     std::string removalGameGroup, pendingGameGroupDeletion;
     enum class DownloadAction { Details, Retry, Pause, ResumeBatch, InspectPackage, Install, Remove, MarkedPause, MarkedResume, MarkedRetry, MarkedRemove, MarkedInstall, MarkedClear };
     bool actionMenu = false;
@@ -807,7 +806,6 @@ class DownloadCenter {
     }
     void requestRemoval() {
         if (taskSelected >= tasks.size()) return;
-        removalBatch=0;
         removalTask = tasks[taskSelected].get();
         removalName = removalTask->name;
         confirmRemoval = true;
@@ -815,21 +813,19 @@ class DownloadCenter {
     void finishRemoval() {
         confirmRemoval = false;
         actionMenu = false;
-        if(removalBatch || !removalGameGroup.empty()) {
-            const auto id=removalBatch;
+        if(!removalGameGroup.empty()) {
             const auto key=removalGameGroup;
-            removalBatch=0;removalGameGroup.clear();
+            removalGameGroup.clear();
             bool stoppingAny = false;
             for (auto& w : workers) if (w.task &&
-                (id ? w.task->batchId==id : gameOf(*w.task)==key)) {
-                pendingBatchDeletion=id;
+                (gameOf(*w.task)==key)) {
                 pendingGameGroupDeletion=key;
                 w.task->cancelRequested = true;
                 w.task->progress.cancel.store(true);
                 stoppingAny = true;
             }
             if (stoppingAny) { notice="正在停止整组任务，随后删除文件…"; return; }
-            if(id) deleteBatchFiles(id); else deleteGameGroupFiles(key);
+            deleteGameGroupFiles(key);
             return;
         }
         auto& task = *removalTask;
@@ -967,16 +963,10 @@ public:
             std::any_of(workers.begin(),workers.end(),[&](const auto& w){
                 return w.task && gameOf(*w.task)==pendingGameGroupDeletion;
             });
-        const bool pendingBatchStillRunning=pendingBatchDeletion &&
-            std::any_of(workers.begin(),workers.end(),[&](const auto& w){
-                return w.task && w.task->batchId==pendingBatchDeletion;
-            });
-        if((pendingBatchDeletion || !pendingGameGroupDeletion.empty()) &&
-           !pendingGroupStillRunning && !pendingBatchStillRunning) {
-            const auto id=pendingBatchDeletion;
+        if(!pendingGameGroupDeletion.empty() && !pendingGroupStillRunning) {
             const auto key=pendingGameGroupDeletion;
-            pendingBatchDeletion=0;pendingGameGroupDeletion.clear();
-            if(id) deleteBatchFiles(id); else deleteGameGroupFiles(key);
+            pendingGameGroupDeletion.clear();
+            deleteGameGroupFiles(key);
             changed=true;
         }
         // Launch up to kMaxConcurrentDownloads tasks in parallel.
@@ -984,7 +974,7 @@ public:
             for (auto& slot : workers) {
                 if (slot.task) continue;
                 Task* chosen=nullptr;
-                for (auto& t:tasks) if (t->state==State::Waiting && !t->progress.pause.load()) {chosen=t.get();break;}
+                for (auto& t:tasks) if (t->state==State::Waiting && !t->progress.pause.load() && (pendingGameGroupDeletion.empty() || gameOf(*t)!=pendingGameGroupDeletion)) {chosen=t.get();break;}
                 if (!chosen) break;
                 if(chosen->fromCloud){
                     chosen->session=cloud.sessionFor(chosen->accountEpoch);
@@ -1074,12 +1064,12 @@ public:
             return;
         }
         if (confirmRemoval) {
-            if (!removalBatch && removalGameGroup.empty() &&
+            if (removalGameGroup.empty() &&
                 (!removalTask || taskSelected>=tasks.size() || tasks[taskSelected].get()!=removalTask)) {
                 confirmRemoval=false;removalTask=nullptr;return;
             }
             if ((buttons & HidNpadButton_B) || (touched && y>=476 && y<532 && x>=440 && x<750))
-                {confirmRemoval=false;removalGameGroup.clear();removalBatch=0;removalTask=nullptr;}
+                {confirmRemoval=false;removalGameGroup.clear();removalTask=nullptr;}
             else if ((buttons & HidNpadButton_A) || (touched && y>=476 && y<532 && x>=770 && x<1100))
                 finishRemoval();
             return;
@@ -1467,7 +1457,7 @@ public:
         }
         if (confirmRemoval) {
             const auto danger = RGBA8_MAXALPHA(250,145,123);
-            const bool groupRemoval=removalBatch || !removalGameGroup.empty();
+            const bool groupRemoval=!removalGameGroup.empty();
             const bool cancel = !groupRemoval && removalTask && (removalTask->state == State::Waiting ||
                 removalTask->state == State::Running);
             ui.roundRect(410,200,720,355,ntream::theme::radiusCard,panel);
