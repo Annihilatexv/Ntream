@@ -27,7 +27,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
             start, end = map(int, value.removeprefix('bytes=').split('-'))
             fail_this = False
             with Handler._flaky_lock:
-                if start == 0 and (start, end) not in Handler._flaky_ranges_failed:
+                # Only fail a real multi-byte lane range once; the single-byte
+                # probe (bytes=0-0) must pass so range probing succeeds.
+                if end > start and (start, end) not in Handler._flaky_ranges_failed:
                     Handler._flaky_ranges_failed.add((start, end))
                     fail_this = True
             if fail_this:
