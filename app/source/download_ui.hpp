@@ -1007,7 +1007,12 @@ public:
                 const int demand=static_cast<int>(std::count_if(tasks.begin(),tasks.end(),[](const auto& task){
                     return (task->state==State::Running || task->state==State::Waiting) && !task->progress.pause.load();
                 }));
-                chosen->progress.rangeConnections=std::clamp(3/std::max(1,std::min(demand,parallelDownloads)),1,3);
+                // A single queued task uses 3 lanes (the measured ceiling). When
+                // several tasks queue up, give each 2 lanes so two concurrent
+                // tasks total 4 connections and the refused 4th lane degrades
+                // that task to 1 — netting three live connections instead of
+                // collapsing to one.
+                chosen->progress.rangeConnections = demand > 1 ? 2 : 3;
                 const auto created=threadCreate(&slot.thread,run,chosen,nullptr,512*1024,0x2c,-2);
                 if (R_SUCCEEDED(created) && R_SUCCEEDED(threadStart(&slot.thread))) {
                     slot.task=chosen;
