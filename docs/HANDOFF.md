@@ -931,6 +931,8 @@ Actions #269 (52005352615) 编译与主机测试通过，已部署 v0.2.27 并�
 - 本地验证：curl/posix stub -fsyntax-only -Werror 通过；UI 主机 harness 新增 6 个进度卡变体（展开/折叠 × 活跃/排队/空闲）全部无崩溃。
 - 版本号同步 0.2.32。
 
+构建：提交 `8a37350`，[Actions #264](https://github.com/Annihilatexv/Ntream/actions/runs/52029309717) `build` 与 `host-tests` 均 success（一次通过）。产物 `Ntream-v0.2.32`（ID `17943436998`），NRO SHA-256 `d9b71928796d2f3b362ba93397e2d73d9301ebb1bbf40439bb31f6c2ac0daab6`，内嵌 `Ntream/0.2.32` 与 `eight ranges`。待部署至 `192.168.1.171:5000`（构建时 Switch 离线）。
+
 ## v0.2.31 预分配并发下载器（完善下载器）
 
 - 完整审查 v0.2.30 分片方案后发现 4 个缺陷：①分片 + 合并期间磁盘需 2 倍空间（6~12GB 文件会 ENOSPC）；②attempt(6) 失败后 writer.ioFailed 可能已置位，attempt(2) 被错误阻止；③合并 6GB 是单线程顺序 IO 约 60~120s，进度条 100% 却卡住无反馈；④聚合初始化字段错位（fd 写入 bool 位置），CI -Werror 必炸。
