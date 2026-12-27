@@ -84,8 +84,16 @@ class DownloadCenter {
     const char* cloudHintsGuest[4] = {"B  返回/取消","X  扫码登录","Y  刷新","-  退出"};
     const char* downloadHints[6] = {"B  返回","A  操作","X  勾选","Y  全选","L/R  切网盘","ZL  安装"};
     bool cloudPage = true, returnToCloud = false, taskDetails = false;
-    Task* running = nullptr;
-    Thread worker{};
+    static constexpr std::size_t kMaxConcurrentDownloads = 2;
+    struct ActiveWorker {
+        Task* task = nullptr;
+        Thread thread{};
+        bool started = false;
+    };
+    std::array<ActiveWorker, kMaxConcurrentDownloads> workers{};
+    bool hasRunningWorker() const {
+        return std::any_of(workers.begin(), workers.end(), [](const auto& w){return w.task != nullptr;});
+    }
     Task* removalTask = nullptr;
     std::uint64_t removalBatch=0, pendingBatchDeletion=0;
     enum class DownloadAction { Details, Retry, Pause, ResumeBatch, InspectPackage, Install, Remove, MarkedPause, MarkedResume, MarkedRetry, MarkedRemove, MarkedInstall, MarkedClear };
@@ -757,12 +765,15 @@ class DownloadCenter {
         if(removalBatch) {
             const auto id=removalBatch;
             removalBatch=0;
-            if(running && running->batchId==id) {
-                pendingBatchDeletion=id;
-                running->cancelRequested=true;
-                running->progress.cancel.store(true);
-                notice="正在停止下载，随后删除整组文件…";
-            } else deleteBatchFiles(id);
+            bool stoppingAny = false;
+            for (auto& w : workers) if (w.task && w.task->batchId == id) {
+                pendingBatchDeletion = id;
+                w.task->cancelRequested = true;
+                w.task->progress.cancel.store(true);
+                stoppingAny = true;
+            }
+            if (stoppingAny) { notice="正在停止下载，随后删除整组文件…"; return; }
+            deleteBatchFiles(id);
             return;
         }
         auto& task = *removalTask;
@@ -867,78 +878,92 @@ public:
             inspection.reset();
             changed=true;
         }
-        if(running&&running->fromCloud&&running->accountEpoch!=cloud.accountGeneration())running->progress.cancel.store(true);
-        if (running && running->done.load(std::memory_order_acquire)) {
-            threadWaitForExit(&worker);threadClose(&worker);
-            running->error=running->result.error;
-            running->state=running->result.ok()?State::Complete:
-                running->result.error=="Download cancelled"?State::Cancelled:State::Failed;
-            if (running->cancelRequested && running->result.ok() &&
-                deleteLocal(taskDirectory(running->relativeDirectory)+"/"+running->name, true))
-                running->state=State::Cancelled;
-            if (running->cancelRequested && running->state==State::Cancelled) {
-                running->progress.received.store(0);
+        // Account session changed: cancel cloud workers tied to the old epoch.
+        for (auto& w : workers)
+            if (w.task && w.task->fromCloud && w.task->accountEpoch != cloud.accountGeneration())
+                w.task->progress.cancel.store(true);
+        // Reap completed workers.
+        for (auto& w : workers) {
+            if (!w.task || !w.task->done.load(std::memory_order_acquire)) continue;
+            threadWaitForExit(&w.thread);threadClose(&w.thread);
+            auto* t = w.task;
+            t->error=t->result.error;
+            t->state=t->result.ok()?State::Complete:
+                t->result.error=="Download cancelled"?State::Cancelled:State::Failed;
+            if (t->cancelRequested && t->result.ok() &&
+                deleteLocal(taskDirectory(t->relativeDirectory)+"/"+t.name, true))
+                t->state=State::Cancelled;
+            if (t->cancelRequested && t->state==State::Cancelled) {
+                t->progress.received.store(0);
                 notice="任务已取消，临时文件已清理";
             }
-            if (running->state==State::Complete) running->completedAt=std::time(nullptr);
-            if (running->state==State::Complete && running->installAfterDownload && !running->cancelRequested)
-                queueInstall(taskDirectory(running->relativeDirectory),running->name);
-            running=nullptr;
+            if (t->state==State::Complete) t->completedAt=std::time(nullptr);
+            if (t->state==State::Complete && t->installAfterDownload && !t->cancelRequested)
+                queueInstall(taskDirectory(t->relativeDirectory),t->name);
+            w.task=nullptr;
             sortCompletedDownloads();
             saveHistory();
             changed=true;
         }
-        if(pendingBatchDeletion && !running) {
+        if(pendingBatchDeletion && !hasRunningWorker()) {
             const auto id=pendingBatchDeletion;pendingBatchDeletion=0;
             deleteBatchFiles(id);changed=true;
         }
-        if (!running && ready) {
-            for (auto& t:tasks) if (t->state==State::Waiting && !t->progress.pause.load()) {
-                if(t->fromCloud){
-                    t->session=cloud.sessionFor(t->accountEpoch);
-                    if(t->session.empty()){t->state=State::Failed;t->error="网盘会话已失效，请重新添加";saveHistory();changed=true;break;}
-                    t->authorizing.store(true);
+        // Launch up to kMaxConcurrentDownloads tasks in parallel.
+        if (ready) {
+            for (auto& slot : workers) {
+                if (slot.task) continue;
+                Task* chosen=nullptr;
+                for (auto& t:tasks) if (t->state==State::Waiting && !t->progress.pause.load()) {chosen=t.get();break;}
+                if (!chosen) break;
+                if(chosen->fromCloud){
+                    chosen->session=cloud.sessionFor(chosen->accountEpoch);
+                    if(chosen->session.empty()){chosen->state=State::Failed;chosen->error="网盘会话已失效，请重新添加";saveHistory();changed=true;continue;}
+                    chosen->authorizing.store(true);
                 }
-                t->done.store(false);t->sampledAt=Clock::now();t->sampledBytes=0;t->currentRate=0;
-                if (R_SUCCEEDED(threadCreate(&worker,run,t.get(),nullptr,256*1024,0x2c,-2))) {
-                    if (R_SUCCEEDED(threadStart(&worker))) {running=t.get();t->state=State::Running;}
-                    else threadClose(&worker);
+                chosen->done.store(false);chosen->sampledAt=Clock::now();chosen->sampledBytes=0;chosen->currentRate=0;
+                Thread th{};
+                if (R_SUCCEEDED(threadCreate(&th,run,chosen,nullptr,256*1024,0x2c,-2)) &&
+                    R_SUCCEEDED(threadStart(&th))) {
+                    slot.task=chosen;slot.thread=th;chosen->state=State::Running;
+                } else {
+                    threadClose(&th);
+                    chosen->state=State::Failed;chosen->error="无法启动下载任务";chosen->authorizing.store(false);
+                    for(std::size_t i=0;i<chosen->session.size();++i)static_cast<volatile char*>(&chosen->session[0])[i]=0;
+                    chosen->session.clear();saveHistory();
                 }
-                if (!running) {t->state=State::Failed;t->error="无法启动下载任务";t->authorizing.store(false);
-                    for(std::size_t i=0;i<t->session.size();++i)static_cast<volatile char*>(&t->session[0])[i]=0;
-                    t->session.clear();saveHistory();}
-                changed=true;break;
+                changed=true;
             }
         }
-        if (running) {
-            const auto now=Clock::now();
-            const auto received=running->progress.received.load();
-            const double elapsed=std::chrono::duration<double>(now-running->sampledAt).count();
-            if (running->progress.pause.load() || received < running->sampledBytes || elapsed >= 0.8) {
-                running->currentRate=(!running->progress.pause.load() && received>=running->sampledBytes && elapsed>0) ?
-                    static_cast<std::uint64_t>((received-running->sampledBytes)/elapsed) : 0;
-                running->sampledAt=now;
-                running->sampledBytes=received;
+        const auto now=Clock::now();
+        for (auto& w : workers) if (w.task) {
+            const auto received=w.task->progress.received.load();
+            const double elapsed=std::chrono::duration<double>(now-w.task->sampledAt).count();
+            if (w.task->progress.pause.load() || received < w.task->sampledBytes || elapsed >= 0.8) {
+                w.task->currentRate=(!w.task->progress.pause.load() && received>=w.task->sampledBytes && elapsed>0) ?
+                    static_cast<std::uint64_t>((received-w.task->sampledBytes)/elapsed) : 0;
+                w.task->sampledAt=now;
+                w.task->sampledBytes=received;
             }
         }
         const auto sincePaint=Clock::now()-lastPaint;
-        if (visible && running && sincePaint>=std::chrono::milliseconds(250)) changed=true;
+        if (visible && hasRunningWorker() && sincePaint>=std::chrono::milliseconds(250)) changed=true;
         if (visible && ((taskDetails && nameScrolling) || (cloudPage && cloud.nameAnimationActive())) &&
             sincePaint>=std::chrono::milliseconds(40)) changed=true;
         return changed;
     }
     void stop() {
-        if (running) {
-            running->progress.cancel.store(true);
-            threadWaitForExit(&worker);threadClose(&worker);
-            running->state = running->result.ok() ? State::Complete : State::Interrupted;
-            if (running->cancelRequested && running->result.ok() &&
-                deleteLocal(taskDirectory(running->relativeDirectory)+"/"+running->name, true))
-                running->state=State::Cancelled;
-            if (running->state==State::Complete) running->completedAt=std::time(nullptr);
-            running=nullptr;
-            saveHistory();
+        for (auto& w : workers) if (w.task) {
+            w.task->progress.cancel.store(true);
+            threadWaitForExit(&w.thread);threadClose(&w.thread);
+            w.task->state = w.task->result.ok() ? State::Complete : State::Interrupted;
+            if (w.task->cancelRequested && w.task->result.ok() &&
+                deleteLocal(taskDirectory(w.task->relativeDirectory)+"/"+w.task->name, true))
+                w.task->state=State::Cancelled;
+            if (w.task->state==State::Complete) w.task->completedAt=std::time(nullptr);
+            w.task=nullptr;
         }
+        saveHistory();
         if (installing) {
             installing->cancel.store(true);
             threadWaitForExit(&installWorker);threadClose(&installWorker);

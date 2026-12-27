@@ -449,44 +449,34 @@ void SearchUi::drawSidebar(int activeIndex, const std::string& version,
         text(pad+48, 26, "Ntream", 26, ntream::theme::textPrimary, w-pad-48-8);
         text(pad+48, 60, "v"+version+" · Switch", 13, ntream::theme::textTertiary, w-pad-48-8);
     }
+    // Download progress is shown inline inside the "下载任务" nav item, only
+    // while there are active or queued tasks. No separate card, no empty text.
+    const bool hasProgress = progress.show && (progress.active || progress.waiting);
     const char* labels[]={"游戏源","我的网盘","下载任务"};
-    // icon kinds: 0 game source, 2 cloud folder, 3 download tasks (search lives
-    // beside the source pills on the content side, not as a sidebar page).
     const int kinds[]={0,2,3};
     for(int i=0;i<3;++i){
         const int y=132+i*56; const bool active=i==activeIndex;
         if(collapsed){
             if(active){ roundRect(6,y, w-12, 48, ntream::theme::radiusPill, ntream::theme::accent, 48); rect(6,y+12,4,24,ntream::theme::accent); }
             icon((w-30)/2, y+10, 30, kinds[i], active?ntream::theme::accent:ntream::theme::textSecondary);
+            if (i==2 && hasProgress)
+                text(6, y+34, std::to_string(progress.active), 12, ntream::theme::accent, w-12, true);
             continue;
         }
         if(active){ roundRect(pad-4, y, w-2*pad+8, 48, ntream::theme::radiusPill, ntream::theme::accent, 48); rect(pad-4,y+12,4,24,ntream::theme::accent); }
         icon(pad+8, y+10, 28, kinds[i], active?ntream::theme::accent:ntream::theme::textSecondary);
-        text(pad+44, y+11, labels[i], 20, active?ntream::theme::accent:ntream::theme::textSecondary, w-pad-44-8);
-    }
-    // Download progress widget. Collapsed: compact badge under the nav icons.
-    // Expanded: a card showing active/queued task counts and aggregate speed.
-    const bool hasProgress = progress.show && (progress.active || progress.waiting);
-    int progressTop = 132 + 3*56 + 8;
-    if (collapsed) {
-        if (hasProgress) {
-            const int bx = 6, by = progressTop, bw = w - 12, bh = 44;
-            roundRect(bx, by, bw, bh, ntream::theme::radiusSmall, ntream::theme::card);
-            icon((w-20)/2, by + 5, 20, 3, ntream::theme::accent);
-            text(bx, by + 24, std::to_string(progress.active), 15, ntream::theme::textPrimary, bw, true);
+        if (i==2 && hasProgress) {
+            // Two compact lines inside the 48px row: label + task count, then speed.
+            text(pad+44, y+5, labels[i], 18, active?ntream::theme::accent:ntream::theme::textSecondary, w-pad-52-8);
+            std::string sub = std::to_string(progress.active) + " 下载中";
+            if (progress.waiting) sub += " · " + std::to_string(progress.waiting) + " 排队";
+            if (progress.bytesPerSecond) sub += "  " + ntream::formatDownloadBytes(progress.bytesPerSecond) + "/s";
+            text(pad+44, y+27, sub, 13, ntream::theme::accent, w-pad-52-8);
+        } else {
+            text(pad+44, y+11, labels[i], 20, active?ntream::theme::accent:ntream::theme::textSecondary, w-pad-44-8);
         }
-        return;
     }
-    if (hasProgress) {
-        const int cardH = 58;
-        roundRect(pad-4, progressTop, w-2*pad+8, cardH, ntream::theme::radiusCard, ntream::theme::card);
-        icon(pad+4, progressTop+10, 22, 3, ntream::theme::accent);
-        std::string label = std::to_string(progress.active) + " 个任务下载中";
-        if (progress.waiting) label += " · " + std::to_string(progress.waiting) + " 排队";
-        text(pad+34, progressTop+8, label, 16, ntream::theme::textPrimary, w-pad-34-8);
-        text(pad+34, progressTop+32, ntream::formatDownloadBytes(progress.bytesPerSecond)+"/s", 17, ntream::theme::accent, w-pad-34-8);
-        progressTop += cardH + 8;
-    }
+    if(collapsed) return;
     // Button hints grouped in a card above the exit row. When the progress
     // card is visible the hint card shifts up by the same height so the two
     // never overlap and the exit row stays pinned at the bottom.

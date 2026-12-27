@@ -921,6 +921,15 @@ v0.2.27 同名网盘副本确认下载时，本地同名文件保留，重新下
 
 Actions #269 (52005352615) 编译与主机测试通过，已部署 v0.2.27 并回读校验。旧版设备下载历史为空，实际点击入队待验收。
 
+## v0.2.33 侧栏进度合并、并发多任务下载、修复并发退化
+
+- 真机日志定位（v0.2.31，download-diagnostic.log 07:57）：`transfer HTTP 200 | curl 28 | range SD 0 | transfer SD 0`、`Response statuses: 200`、`Written bytes: 0`、`Mode: single fallback / Ranges: 0`。curl 28 = CURLE_OPERATION_TIMEDOUT（LOW_SPEED_TIME=60）。证明并发 range 从未成功，每次都落到单线程慢速通道。
+- 并发退化根因：downloadRanges 探测 `Range: bytes=0-0` 后判断 `!completeRange(...) || probe.etag.empty()`；夸克 CDN 的 ETag 可能为弱/无引号/缺失，导致探测必然失败。修复：去掉 `probe.etag.empty()` 硬要求（ETag 可选，rangeBody 仅在 expectedEtag 非空时校验），206 与精确 Content-Range 校验保留；`CURLOPT_LOW_SPEED_TIME` 60→120；Writer 增 rangeProbeStatus/rangeProbeResult/rangeProbeContentRange 并写入 download-diagnostic.log（probe HTTP/curl/CR）。
+- 侧栏进度合并：ui.cpp drawSidebar 删除独立进度卡片与 hint 上移逻辑，改为在 i==2「下载任务」导航行内显示：展开态两行（18px 标签 + 13px「N 下载中 · M 排队  X/s」），折叠态图标下方 12px 数字；`hasProgress = progress.show && (active||waiting)`，无任务零显示。
+- 多任务并发：download_ui.hpp 单 `Task* running; Thread worker` → `std::array<ActiveWorker,2> workers` + `hasRunningWorker()`；tick() 回收所有 done worker、按空槽从 Waiting 补位启动、对所有 worker 采样 currentRate；finishRemoval 对整组所有 worker 发 cancel；stop() 逐个 cancel+join。
+- UI 主机 harness 6 个进度变体复测通过；下载器 -Werror stub 语法校验通过。
+- 版本号同步 0.2.33。
+
 ## v0.2.32 下载中心多组展开、侧栏下载进度、下载提速
 
 - download_ui.hpp：`expandedGame`(string) → `expandedGames`(std::set)，允许多组同时展开；`show()` 不再清空展开状态；`toggleGameExpanded`；B 键只 clear 展开集合；`visibleTaskRows`/`isGroupHeader`/child 行判断同步改用 gameExpanded(key)。顶部组进度条改为 headGroup=光标所在行所属组（折叠或展开均显示），pct 用 groupCount 校验。

@@ -72,6 +72,8 @@ struct Writer {
     bool tooLarge = false, ioFailed = false, expectedKnown = false;
     bool writePaused = false;
     int ioError = 0;
+    long rangeProbeStatus = 0;
+    int rangeProbeResult = 0, rangeProbeContentRange = 0;
     std::string pending;
     std::uint64_t flushed = 0;
     static constexpr std::size_t kFlushAt = 256 * 1024;
@@ -190,7 +192,7 @@ size_t rangeBody(char* data, size_t size, size_t count, void* opaque) {
     auto& writer = part.writer;
     const auto bytes = size * count;
     if (writer.progress.cancel.load() || !part.contentRange ||
-        (!part.probe && part.etag != part.expectedEtag) ||
+        (!part.probe && !part.expectedEtag.empty() && part.etag != part.expectedEtag) ||
         bytes > part.last - part.first + 1 - part.written) return 0;
     if (!part.probe && writer.progress.pause.load()) {part.writePaused = true;return CURL_WRITEFUNC_PAUSE;}
     if (!part.probe) {
@@ -340,7 +342,18 @@ bool downloadRanges(CURL* base, const std::string& session, Writer& writer, std:
     if (!copyCookies(probeCurl.get()) || !configureRange(probeCurl.get(), probe, "0-0") ||
         curl_easy_setopt(probeCurl.get(), CURLOPT_TIMEOUT, 20L) != CURLE_OK) return false;
     const auto probeResult = performTransfer(probeCurl.get(), writer.progress, probe.writePaused);
-    if (!completeRange(probeCurl.get(), probeResult, probe) || probe.etag.empty()) return false;
+    long probeStatus = 0;
+    curl_easy_getinfo(probeCurl.get(), CURLINFO_RESPONSE_CODE, &probeStatus);
+    // ETag is optional: some CDNs omit it or use weak/unquoted forms. The
+    // exact Content-Range + 206 check already guarantees each lane's byte
+    // window, so requiring a quoted ETag forced every transfer down to a
+    // single slow connection.
+    if (!completeRange(probeCurl.get(), probeResult, probe)) {
+        writer.rangeProbeStatus = probeStatus;
+        writer.rangeProbeResult = probeResult;
+        writer.rangeProbeContentRange = probe.contentRange ? 1 : 0;
+        return false;
+    }
     probeCurl.reset();
 
     // Decide once whether lanes may write directly into the preallocated main
@@ -515,7 +528,7 @@ static DownloadResult transferFile(const std::string& url,const std::string& dir
         return {"Cannot create temporary file (SD error " + std::to_string(openError) + ")"};
     }
     if (fd < 0) return {"Too many temporary files for this download"};
-    Writer writer{fd,progress,session?expected:limit,0,{},0,false,false,false,false,0,{},0};
+    Writer writer{fd,progress,session?expected:limit,0,{},0,false,false,false,false,0,0,0,0,{},0};
     writer.expectedKnown=session!=nullptr;
     CURL* curl = curl_easy_init();
     CURLcode code = CURLE_FAILED_INIT;
@@ -566,7 +579,7 @@ static DownloadResult transferFile(const std::string& url,const std::string& dir
         option(CURLOPT_NOSIGNAL,1L);
         option(CURLOPT_CONNECTTIMEOUT,session ? 20L : 15L);
         option(CURLOPT_LOW_SPEED_LIMIT,1L);
-        option(CURLOPT_LOW_SPEED_TIME,session ? 60L : 45L);
+        option(CURLOPT_LOW_SPEED_TIME,session ? 120L : 45L);
         option(CURLOPT_MAXFILESIZE_LARGE,static_cast<curl_off_t>(limit));
         // Match the transfer request in Piz-liu/switch-cloud-quark (MIT).
         constexpr const char* kQuarkDriveUserAgent =
@@ -577,7 +590,7 @@ static DownloadResult transferFile(const std::string& url,const std::string& dir
         const auto host = std::string_view(url).substr(8, hostEnd - 8);
         const auto isQuark = host == "quark.cn" ||
             (host.size() > 9 && host.substr(host.size() - 9) == ".quark.cn");
-        option(CURLOPT_USERAGENT,session && isQuark ? kQuarkDriveUserAgent : "Ntream/0.2.32");
+        option(CURLOPT_USERAGENT,session && isQuark ? kQuarkDriveUserAgent : "Ntream/0.2.33");
         option(CURLOPT_HEADERFUNCTION,&recordResponse);
         option(CURLOPT_HEADERDATA,&writer);
         option(CURLOPT_WRITEFUNCTION,&receive);
@@ -638,7 +651,7 @@ static DownloadResult transferFile(const std::string& url,const std::string& dir
 #ifdef NTREAM_SWITCH
     if (session && !progress.cancel.load() && (error.empty() || tryRange)) {
         if (auto* log = std::fopen("sdmc:/switch/Ntream/download-speed.log", "w")) {
-            std::fprintf(log, "Ntream 0.2.32\nMode: %s\nCompleted: %d\nRanges: %d\n",
+            std::fprintf(log, "Ntream 0.2.33\nMode: %s\nCompleted: %d\nRanges: %d\n",
                 ranged ? (speeds.lanes == 8 ? "eight ranges" : speeds.lanes == 6 ? "six ranges" : speeds.lanes == 4 ? "four ranges" : "two ranges") :
                     tryRange ? "single fallback" : "single",
                 error.empty() ? 1 : 0, speeds.lanes);
@@ -656,11 +669,15 @@ static DownloadResult transferFile(const std::string& url,const std::string& dir
             const auto summary = " | transfer HTTP " + std::to_string(status) +
                 " | redirects " + std::to_string(redirects) +
                 " | curl " + std::to_string(static_cast<int>(code)) +
-                " | range SD " + std::to_string(rangeIoError) + " | transfer SD " + std::to_string(writer.ioError);
+                " | range SD " + std::to_string(rangeIoError) +
+                " | probe HTTP " + std::to_string(writer.rangeProbeStatus) +
+                " | probe curl " + std::to_string(writer.rangeProbeResult) +
+                " | probe CR " + std::to_string(writer.rangeProbeContentRange) +
+                " | transfer SD " + std::to_string(writer.ioError);
 #ifdef NTREAM_SWITCH
             // Keep only the latest failed transfer. Never write request headers or URLs.
             if (auto* log = std::fopen("sdmc:/switch/Ntream/download-diagnostic.log", "w")) {
-                std::fprintf(log, "Ntream 0.2.32%s\nResponse statuses:", summary.c_str());
+                std::fprintf(log, "Ntream 0.2.33%s\nResponse statuses:", summary.c_str());
                 for (std::size_t i = 0; i < writer.responseCount; ++i)
                     std::fprintf(log, " %ld", writer.responses[i]);
                 std::fprintf(log, "\nExpected bytes: %llu\nWritten bytes: %llu\n",
