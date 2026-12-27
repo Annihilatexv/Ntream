@@ -1059,3 +1059,11 @@ Actions #290 (52099617195) build 和 host-tests 通过，v0.2.39 已部署并回
 
 - CI run `52136182436`（提交 `47b8f72`）`build` 与 `host-tests` 均 success。产物 `Ntream-v0.2.43`（ID `17986895882`），NRO 4,130,268 字节，SHA-256 `33427ce0ba4fb94fbbf29891e5001932da8cb56f8b2e1774f92146d1c3f87dd9`，内嵌 `Ntream/0.2.43`。
 - 已部署至 `192.168.1.171:5000`（首次上传遇 PASV 瞬时失败，重试成功），上传/最终回读哈希一致；旧版备份 `Ntream-before-v0.2.43.nro`。
+
+## v0.2.44
+
+- 本地 node 基准（localhost，无限速）：1 lane 381MB/s、4 lanes 365、8 lanes 356、2 任务×2 lanes 总 412（A/B 各 206）、2 任务×4 lanes 总 414。结论：多任务并发在下载逻辑层面无任何变慢，按组慢的根因在环境而非代码。
+- 真机 `download-fallback.log` 决定性证据：`lanes=4 added=4 result=0 running=3`，`lane 3 code=7 status=0 retries=3`。curl 7 = CURLE_COULDNT_CONNECT，第 4 个并发 TLS 连接重试 3 次均无法建立，而前 3 路正常——夸克 CDN（或 Switch 网络栈）只放行约 3 个并发连接。
+- 修复：lane 上限 3（`lanesForBytes` 固定 3）；降级由 4→2 改为逐级 3→2→1；`rangeConnections = clamp(3/min(demand,parallelDownloads),1,3)`，单任务 3 路、多任务共享 3 连接；`download.cpp` 的 lanes clamp 下限 2→1；fallback 日志新增 `osErrno`（区分 CDN 拒绝 ECONNREFUSED vs 本地 socket 耗尽 EMFILE）。
+- 含义：夸克每连接 ~0.7MB/s、每 IP ~3 连接 → 总带宽约 2.1MB/s。按组并发（多任务）只会平分这 3 个连接，不会更快；大文件按组建议串行（并发=1，每个文件 3 路满速）。
+- 版本号同步 0.2.44。
