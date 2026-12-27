@@ -871,12 +871,25 @@ static DownloadResult transferFile(const std::string& url,const std::string& dir
             status = 200;
         } else if (!progress.cancel.load()) {
             if(tryRange){
-                // Range transfer failed or was cancelled: keep the .seg files
-                // (preserved by downloadRanges) so the next retry resumes
-                // from the per-lane offsets. Never overwrite partial range
-                // progress with an unrelated single-connection stream here.
                 rangeIoError=writer.ioError;
-                code = CURLE_ABORTED_BY_CALLBACK;
+                // If no byte was ever committed to segments, falling back to
+                // one HTTP 200 connection is safe (needed by servers that
+                // probe ranges but then serve full bodies). Once any segment
+                // progress exists, keep the .seg files for resuming instead
+                // of discarding them with an unrelated single stream.
+                bool hasSegmentBytes = false;
+                for (int i = 0; i < 8; ++i) {
+                    struct stat segStat{};
+                    if (stat((partial + ".seg" + std::to_string(i)).c_str(), &segStat) == 0 &&
+                        segStat.st_size > 0) { hasSegmentBytes = true; break; }
+                }
+                if (hasSegmentBytes) {
+                    code = CURLE_ABORTED_BY_CALLBACK;
+                } else {
+                    removeResumeFiles(partial);
+                    code = setup == CURLE_OK ? performTransfer(curl, progress, writer.writePaused) : setup;
+                    curl_easy_getinfo(curl,CURLINFO_RESPONSE_CODE,&status);
+                }
             } else {
                 // Plain (non-range) download: resume via CURLOPT_RESUME_FROM_LARGE
                 // into the existing deterministic .part file.

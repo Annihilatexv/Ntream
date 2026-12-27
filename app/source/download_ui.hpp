@@ -730,7 +730,7 @@ class DownloadCenter {
                (task.state==State::Complete && state==OutputState::Present && !deleteLocal(path,false))) {
                 ++failures;++it;continue;
             }
-            removePartialsFor(*it);
+            removePartialsFor(**it);
             it=tasks.erase(it);
         }
         taskSelected=tasks.empty()?0:std::min(taskSelected,tasks.size()-1);
