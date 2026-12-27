@@ -728,13 +728,18 @@ bool downloadRanges(CURL* base, const std::string& session, Writer& writer, std:
     // single refused connection degrades gracefully rather than discarding the
     // lanes that did connect.
     for(int count=lanes;count>=1;--count){
-        // Only the first attempt for a given lane count may resume prior
-        // segments; stepping down in lane count rebuilds the layout cleanly.
         if(attempt(count, true, count == lanes))return true;
-        if(writer.ioFailed)return false;
-        // On cancel or network failure, preserve segment files for resuming
-        // rather than cascading lane counts (which would delete progress).
-        return false;
+        if(writer.ioFailed || writer.progress.cancel.load())return false;
+        // Only step down lanes when this attempt did not commit any segment
+        // bytes (e.g. CDN refused all ranges). Once bytes exist, preserve
+        // them for resuming instead of discarding progress on a lane cascade.
+        bool hasSegmentBytes = false;
+        for (int i = 0; i < 8; ++i) {
+            struct stat segStat{};
+            if (stat((partialBase + ".seg" + std::to_string(i)).c_str(), &segStat) == 0 &&
+                segStat.st_size > 0) { hasSegmentBytes = true; break; }
+        }
+        if (hasSegmentBytes) return false;
     }
     return false;
 }
