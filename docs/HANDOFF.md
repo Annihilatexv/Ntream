@@ -1079,3 +1079,8 @@ Actions #290 (52099617195) build 和 host-tests 通过，v0.2.39 已部署并回
 - 根因：probe 对瞬时 CDN 拒绝/超时零容错，一次 probe 失败就让整个大文件退化成单连接慢速通道（这正是「单文件快、有时又极慢」的来源之一）。
 - 修复：probe 重试一次（两次尝试）；新增 `download-probe.log`，记录 probe 的 result/status/contentRange/osErrno，便于区分 CDN 拒绝 vs 超时。
 - 版本号同步 0.2.45。
+
+## v0.2.45 部署
+
+- CI run `52153654658`（提交 `72894bb`）`build` 与 `host-tests` 均 success。产物 `Ntream-v0.2.45`（ID `17993662912`），NRO 4,130,268 字节，SHA-256 `9508fa1ae699f34be3e5028629867fb92e354dd11bcf44705abc3cf53d07ac1f`，内嵌 `Ntream/0.2.45`。
+- 已部署至 `192.168.1.171:5000`，上传/最终回读哈希一致；旧版备份 `Ntream-before-v0.2.45.nro`。
