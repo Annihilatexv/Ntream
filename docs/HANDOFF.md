@@ -1071,4 +1071,4 @@ Actions #290 (52099617195) build 和 host-tests 通过，v0.2.39 已部署并回
 ## v0.2.44 构建
 
 - CI run `52149377602`（提交 `fd3155d`，含 `c273ce0` + return-path 修复）`build` 与 `host-tests` 均 success。产物 `Ntream-v0.2.44`（ID `17992310277`），NRO SHA-256 `34a8a105d0aeb408205fcb8dd1cfbf630776fb3c7b89188a4997ba8ef21aab5e`，内嵌 `Ntream/0.2.44`。
-- 待部署至 `192.168.1.171:5000`（当前 FTP 连接超时，设备锁屏/休眠，需用户解锁并保持唤醒）。
+- 已部署至 `192.168.1.171:5000`，上传/最终回读哈希一致；旧版备份 `Ntream-before-v0.2.44.nro`。
