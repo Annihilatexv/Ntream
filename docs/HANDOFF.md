@@ -1090,3 +1090,8 @@ Actions #290 (52099617195) build 和 host-tests 通过，v0.2.39 已部署并回
 - v0.2.45 真机日志：`download-live.log` = `switched to single connection`，`download-probe.log` 不存在（probe 成功），`download-fallback.log` 仍是旧 lanes=4——定位到新 bug：按组时 `rangeConnections = 3/min(demand,parallelDownloads) = 3/2 = 1`，`lanes=1`，而上一版降级循环下限写成 `count>=2`，导致 `lanes=1` 时循环一次都不执行，`downloadRanges` 直接 return false → 回退单连接。
 - 修复：降级循环下限改为 `count>=1`（lanes=1 也走 attempt 单路 range）；`rangeConnections = demand>1 ? 2 : 3`（单任务 3 路，多任务每任务 2 路 → 2 任务共 4 连接、被拒的第 4 路降级到 1，净剩 3 个连接，而非塌到 1 个）。
 - 版本号同步 0.2.46。
+
+## v0.2.46 部署
+
+- CI run `52154714894`（提交 `661e093`）`build` 与 `host-tests` 均 success。产物 `Ntream-v0.2.46`（ID `17994272018`），NRO 4,126,172 字节，SHA-256 `a8fa4494b3c5086979af1ec12ef195687c5984e36651a254f7af6198c6e28b6c`，内嵌 `Ntream/0.2.46`。
+- 已部署至 `192.168.1.171:5000`，上传/最终回读哈希一致；旧版备份 `Ntream-before-v0.2.46.nro`。
