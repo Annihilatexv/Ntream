@@ -1033,3 +1033,11 @@ Actions #290 (52099617195) build 和 host-tests 通过，v0.2.39 已部署并回
 
 - CI run `52130093508`（提交 `b8f40d0`）`build` 与 `host-tests` 均 success（host-tests 新增 `/range-flaky` 原地续传用例通过）。产物 `Ntream-v0.2.41`（ID `17984147068`），NRO 4,126,172 字节，SHA-256 `6a46d83977e219da1a26b14e90307e44a5b4c6961eabbfdc6c91692842f6de76`，内嵌 `Ntream/0.2.41`。
 - 已部署至 `192.168.1.171:5000`，上传/最终回读哈希一致；旧版备份 `Ntream-before-v0.2.41.nro`。待真机复测大文件：`download-live.log` 应显示 `8 lanes` 且 `retries>0` 时仍保持 8 路；`download-speed.log` 应显示 `eight ranges`。
+
+## v0.2.42
+
+- 真机日志（v0.2.41 部署后）：`download-live.log` = `2 lanes, 2 running, 0 retries, 2 new connections | 264420 B/s | segment files | SD writes 1.0%`。关键：**0 retries** 说明 8/6 路并非“单 lane 失败触发续传”，而是整轮在 `added != lanes` 或 `curl_multi_perform` 返回非 OK 时直接失败，随后 8→4→2 级联到 2 路；`segment files` 说明 Switch 上 ftruncate 预分配失败。
+- 修复：lane 数固定为 4（历史 v0.0.77 四 range 达 3.26 MB/s，是最快稳定点）；`rangeConnections = clamp(8/parallelDownloads,2,4)`，默认 2 任务并发时每任务 4 路、总连接恒 8；去掉依赖队列长度的 16/demand 怪异公式。
+- 新增 `download-fallback.log`：当一轮多路尝试失败时记录 lanes/added/result/running 与每 lane 的 complete/code/status/retries，用于一次性定位 4 路是否还会失败及原因。
+- 关于“两任务速度一样”：采样逻辑每个 worker 独立（EMA），非显示 bug；速度一致是共享带宽被平分的信号（WiFi 或夸克 CDN 对同一 IP 限速），需真机对照实验确认（暂停一个任务看单任务速度是否翻倍）。
+- 版本号同步 0.2.42。

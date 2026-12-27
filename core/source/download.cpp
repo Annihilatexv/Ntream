@@ -304,14 +304,14 @@ struct RangeSpeeds {
 constexpr int kMaxLanes = 8;
 // A single lane may hit a transient CDN drop or a stalled socket. Retry the
 // same lane a few times (resuming from its flushed offset) before declaring
-// the whole multi-lane attempt failed. This stops the 8→4→2 lane cascade
-// that collapsed real downloads down to two connections.
+// the whole multi-lane attempt failed.
 constexpr int kMaxLaneRetries = 3;
-// Pick the lane count by file size: more lanes for bigger files, since each
-// lane costs a TLS handshake and a socket but the SD write path is shared.
+// Four lanes is the stable sweet spot measured on device (v0.0.77 reached
+// 3.26 MB/s with four ranges). Six/eight lanes destabilize the Switch
+// TLS/socket layer and cascade down to two, which is slower than a steady
+// four. Keep four regardless of size.
 inline int lanesForBytes(std::uint64_t bytes) {
-    if (bytes >= 32ULL * 1024 * 1024) return 8;
-    if (bytes >= 8ULL * 1024 * 1024) return 6;
+    (void)bytes;
     return 4;
 }
 
@@ -443,9 +443,11 @@ bool downloadRanges(CURL* base, const std::string& session, Writer& writer, std:
 #endif
         std::array<bool, kMaxLanes> complete{};
         std::array<int, kMaxLanes> retries{};
+        std::array<long, kMaxLanes> lastCode{};
+        std::array<long, kMaxLanes> lastStatus{};
+        CURLMcode result = CURLM_OK;
+        int running = 0;
         if (added == lanes) {
-            int running = 0;
-            CURLMcode result = CURLM_OK;
             bool failed = false;
             bool rearmed = false;
             do {
@@ -474,7 +476,7 @@ bool downloadRanges(CURL* base, const std::string& session, Writer& writer, std:
                         int laneRetries=0;
                         for(int i=0;i<lanes;++i)laneRetries+=retries[i];
                         const double sdSeconds=std::chrono::duration<double>(writer.rangeWriteTime-previousWriteTime).count();
-                        std::fprintf(log,"Ntream 0.2.41 | %d lanes, %d running, %d retries, %ld new connections | %.0f B/s | %s | SD writes %.1f%%\n",
+                        std::fprintf(log,"Ntream 0.2.42 | %d lanes, %d running, %d retries, %ld new connections | %.0f B/s | %s | SD writes %.1f%%\n",
                             lanes,running,laneRetries,connections,(writer.written-sampledBytes)/sampleSeconds,
                             preallocated?"direct SD writes":"segment files",100*sdSeconds/sampleSeconds);
                         std::fclose(log);
@@ -490,6 +492,8 @@ bool downloadRanges(CURL* base, const std::string& session, Writer& writer, std:
                     if (message->msg != CURLMSG_DONE) continue;
                     for (int i = 0; i < lanes; ++i) {
                         if (message->easy_handle != handles[i].get()) continue;
+                        lastCode[i] = message->data.result;
+                        curl_easy_getinfo(handles[i].get(), CURLINFO_RESPONSE_CODE, &lastStatus[i]);
                         if (completeRange(handles[i].get(), message->data.result, parts[i])) {
                             complete[i] = true;
                             break;
@@ -526,6 +530,17 @@ bool downloadRanges(CURL* base, const std::string& session, Writer& writer, std:
             curl_multi_remove_handle(multi.get(), handles[i].get());
         bool allComplete = true;
         for (int i = 0; i < lanes; ++i) if (!complete[i]) allComplete = false;
+#ifdef NTREAM_SWITCH
+        if (!allComplete) {
+            if (auto* log = std::fopen("sdmc:/switch/Ntream/download-fallback.log", "w")) {
+                std::fprintf(log, "lanes=%d added=%d result=%d running=%d\n", lanes, added, (int)result, running);
+                for (int i = 0; i < lanes; ++i)
+                    std::fprintf(log, "lane %d complete=%d code=%ld status=%ld retries=%d\n",
+                        i, (int)complete[i], lastCode[i], lastStatus[i], retries[i]);
+                std::fclose(log);
+            }
+        }
+#endif
         bool merged = preallocated; // main file already holds the bytes in place
         if (!preallocated) {
             releaseParts(parts);
@@ -678,7 +693,7 @@ static DownloadResult transferFile(const std::string& url,const std::string& dir
         const auto host = std::string_view(url).substr(8, hostEnd - 8);
         const auto isQuark = host == "quark.cn" ||
             (host.size() > 9 && host.substr(host.size() - 9) == ".quark.cn");
-        option(CURLOPT_USERAGENT,session && isQuark ? kQuarkDriveUserAgent : "Ntream/0.2.41");
+        option(CURLOPT_USERAGENT,session && isQuark ? kQuarkDriveUserAgent : "Ntream/0.2.42");
         option(CURLOPT_HEADERFUNCTION,&recordResponse);
         option(CURLOPT_HEADERDATA,&writer);
         option(CURLOPT_WRITEFUNCTION,&receive);
@@ -711,7 +726,7 @@ static DownloadResult transferFile(const std::string& url,const std::string& dir
 #ifdef NTREAM_SWITCH
                 if(session && tryRange){
                     if(auto* log=std::fopen("sdmc:/switch/Ntream/download-live.log","w")){
-                        std::fputs("Ntream 0.2.41 | switched to single connection\n",log);
+                        std::fputs("Ntream 0.2.42 | switched to single connection\n",log);
                         std::fclose(log);
                     }
                 }
@@ -747,7 +762,7 @@ static DownloadResult transferFile(const std::string& url,const std::string& dir
 #ifdef NTREAM_SWITCH
     if (session && !progress.cancel.load() && (error.empty() || tryRange)) {
         if (auto* log = std::fopen("sdmc:/switch/Ntream/download-speed.log", "w")) {
-            std::fprintf(log, "Ntream 0.2.41\nMode: %s\nCompleted: %d\nRanges: %d\n",
+            std::fprintf(log, "Ntream 0.2.42\nMode: %s\nCompleted: %d\nRanges: %d\n",
                 ranged ? (speeds.lanes == 8 ? "eight ranges" : speeds.lanes == 6 ? "six ranges" : speeds.lanes == 4 ? "four ranges" : "two ranges") :
                     tryRange ? "single fallback" : "single",
                 error.empty() ? 1 : 0, speeds.lanes);
@@ -773,7 +788,7 @@ static DownloadResult transferFile(const std::string& url,const std::string& dir
 #ifdef NTREAM_SWITCH
             // Keep only the latest failed transfer. Never write request headers or URLs.
             if (auto* log = std::fopen("sdmc:/switch/Ntream/download-diagnostic.log", "w")) {
-                std::fprintf(log, "Ntream 0.2.41%s\nResponse statuses:", summary.c_str());
+                std::fprintf(log, "Ntream 0.2.42%s\nResponse statuses:", summary.c_str());
                 for (std::size_t i = 0; i < writer.responseCount; ++i)
                     std::fprintf(log, " %ld", writer.responses[i]);
                 std::fprintf(log, "\nExpected bytes: %llu\nWritten bytes: %llu\n",
