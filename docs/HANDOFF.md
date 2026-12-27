@@ -1110,3 +1110,11 @@ CI #303 (52157639737, c486e75) build 与 host-tests 通过（外站 HTTP/2 错�
 
 v0.2.48 真机最新实时样本 3/3 路，重试 0，313808 B/s，SD 写入占 0.7%，最近单独任务约 26.25 GB。无证据确认 CDN 按大小限速。改用每路连续 16 MiB Range，复用连接池，保持 64 位累计偏移，逐块检查 206 与 Content-Range。日志增加文件大小、耗时、逐路速度。新增直写和分段合并的多窗口测试，实机吞吐待测。
 CI #304 (52159036006, ca25150) build 与 host-tests 通过。已部署 Switch，回读 SHA256 6470423EF191871CF13E82047212296F4EEF8DA30AEC638A5F9D22D2CBEB5F9C。49 MiB + 7 字节跨块测试通过，26 GB 单文件速度待真机验证。
+
+## v0.2.50
+
+- 实现断点续传：中断（退出应用、网络断开、失败、暂停后取消）后保留已下载字节，重新连接后继续而不从头下载。
+- 核心：`core/include/ntream/resume_state.hpp` 新增 `ResumePlan`（总字节、lane 数、每 lane 已落盘字节）序列化与恢复校验；`core/source/download.cpp` 使用确定性 `.Ntream-<fnv1a>.part` 临时文件，分段模式下打开已有 `.seg` 读取偏移并从中断处继续请求；每个窗口完成写 `.resume` 元数据；失败/取消保留 `.seg` 和 `.resume`（仅 SD I/O 损坏或用户主动删除任务时清理）。
+- UI：`app/source/download_ui.hpp` 历史记录保存夸克文件 `fid`；重启后恢复的夸克任务用当前已登录会话重新申请下载授权，A 键「继续下载（断点续传）」加入队列；组头菜单继续保留「暂停整组 / 继续整组」；删除任务/整组时清理 `.part`/`.seg`/`.resume`。
+- Host 测试：`tests/resume_state_test.cpp` 覆盖序列化、窗口与损坏元数据拒绝；本地 g++ 通过。
+- 版本号同步 0.2.50。

@@ -1,4 +1,5 @@
 #include <ntream/download.hpp>
+#include <ntream/resume_state.hpp>
 #include <ntream/cloud_auth.hpp>
 #include <sys/select.h>
 #include <curl/curl.h>
@@ -7,6 +8,7 @@
 #include <unistd.h>
 #include <cerrno>
 #include <cstdio>
+#include <cstring>
 #include <limits>
 #include <algorithm>
 #include <string_view>
@@ -14,6 +16,7 @@
 #include <array>
 #include <vector>
 #include <memory>
+#include <fstream>
 #ifdef NTREAM_SWITCH
 #include <sys/socket.h>
 // newlib hides ftruncate behind _POSIX_C_SOURCE even though libnx's devoptab
@@ -352,6 +355,39 @@ static bool mergeSegmentFiles(int outFd, const std::vector<RangePart>& parts, Wr
     return true;
 }
 
+static std::string resumeMetaPath(const std::string& partialBase) {
+    return partialBase + ".resume";
+}
+
+static bool writeResumeMeta(const std::string& partialBase, const ResumePlan& plan) {
+    const auto tmp = resumeMetaPath(partialBase) + ".tmp";
+    const auto data = serializeResumePlan(plan);
+    {
+        std::ofstream f(tmp, std::ios::binary | std::ios::trunc);
+        if (!f) return false;
+        f.write(data.data(), static_cast<std::streamsize>(data.size()));
+        if (!f) return false;
+    }
+    if (std::rename(tmp.c_str(), resumeMetaPath(partialBase).c_str()) != 0)
+        return false;
+    return true;
+}
+
+static bool readResumeMeta(const std::string& partialBase, ResumePlan& plan) {
+    std::ifstream f(resumeMetaPath(partialBase), std::ios::binary);
+    if (!f) return false;
+    std::string text((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+    if (!parseResumePlan(text, plan)) return false;
+    return true;
+}
+
+static void removeResumeFiles(const std::string& partialBase, int maxLanes = 8) {
+    std::remove(resumeMetaPath(partialBase).c_str());
+    std::remove((resumeMetaPath(partialBase) + ".tmp").c_str());
+    for (int i = 0; i < maxLanes; ++i)
+        std::remove((partialBase + ".seg" + std::to_string(i)).c_str());
+}
+
 bool downloadRanges(CURL* base, const std::string& session, Writer& writer, std::uint64_t bytes, RangeSpeeds& speeds, const std::string& partialBase) {
     // Duplicate the configured HTTPS handle so each request inherits its URL and TLS rules.
     using Easy = std::unique_ptr<CURL, decltype(&curl_easy_cleanup)>;
@@ -411,16 +447,10 @@ bool downloadRanges(CURL* base, const std::string& session, Writer& writer, std:
     // file. ftruncate extends the file as a metadata operation, so later seeks
     // land inside EOF and exFAT/FAT32 never has to zero-fill a gap. This keeps
     // disk usage at 1x and avoids a lengthy merge pass.
-    bool preallocated = false;
-    if (writer.fd >= 0) {
-        preallocated = ftruncate(writer.fd, static_cast<off_t>(bytes)) == 0;
-        if (preallocated) {
-            struct stat st{};
-            preallocated = fstat(writer.fd, &st) == 0 &&
-                static_cast<std::uint64_t>(st.st_size) == bytes;
-            if (!preallocated && ftruncate(writer.fd, 0) != 0) { writer.ioFailed = true; writer.ioError = errno; }
-        } // Failed initial resize leaves the fresh file empty. Use segment files.
-    }
+    // Disable preallocation so segmented .seg files (resumable across restarts)
+    // are always used. Preallocated direct writes cannot be cheaply resumed
+    // without tracking every 16 MiB window, and Switch ftruncate was unreliable.
+    const bool preallocated = false;
 
     auto cleanupParts = [&](std::vector<RangePart>& parts) {
         for (auto& p : parts) {
@@ -428,52 +458,80 @@ bool downloadRanges(CURL* base, const std::string& session, Writer& writer, std:
             if (!p.partPath.empty()) { unlink(p.partPath.c_str()); p.partPath.clear(); }
         }
     };
+    auto closePartsKeep = [&](std::vector<RangePart>& parts) {
+        for (auto& p : parts) {
+            if (p.fd >= 0 && p.fd != writer.fd) { close(p.fd); p.fd = -1; }
+        }
+    };
     auto releaseParts = [&](std::vector<RangePart>& parts) {
         for (auto& p : parts) if (p.fd >= 0) { close(p.fd); p.fd = -1; }
     };
 
-    auto attempt = [&](int lanes) {
+    auto attempt = [&](int lanes, bool preserveOnFailure, bool allowResume) {
         writer.written = 0;
         writer.progress.received.store(0);
         speeds = {};
+
+        ResumePlan plan = makeResumePlan(bytes, lanes);
+        ResumePlan savedPlan;
+        if (allowResume && !preallocated && readResumeMeta(partialBase, savedPlan)) {
+            // Resume into the same lane layout only. If the saved layout had
+            // a different lane count, restart cleanly for this attempt.
+            if (savedPlan.lanes == lanes && savedPlan.totalBytes == bytes)
+                plan = savedPlan;
+            else
+                removeResumeFiles(partialBase);
+        } else if (!allowResume) {
+            removeResumeFiles(partialBase);
+        }
+
         std::vector<RangePart> parts;
         std::vector<Easy> handles;
         parts.reserve(lanes);
         handles.reserve(lanes);
+        std::uint64_t resumedBytes = 0;
         for (int i = 0; i < lanes; ++i) {
-            const auto first = bytes * i / lanes;
-            const auto last = bytes * (i + 1) / lanes - 1;
-            parts.push_back({writer, first, last, bytes, false, 0, false, {}, probe.etag, false, -1, "", {}, 0});
+            const auto sliceStart = bytes * i / lanes;
+            const auto sliceLen = bytes * (i + 1) / lanes - sliceStart;
+            parts.push_back({writer, sliceStart, sliceStart + sliceLen - 1, bytes, false, 0, false, {}, probe.etag, false, -1, "", {}, 0});
             auto& part = parts.back();
-            part.laneEnd = last;
-            part.nextWindow();
+            part.laneEnd = sliceStart + sliceLen - 1;
             if (preallocated) {
-                // Lane writes straight into its own window of the main file.
                 part.fd = writer.fd;
             } else {
-                // Fallback: one contiguous segment file per lane, merged later.
-                // A previous interrupted transfer may leave segments without
-                // the corresponding main file. Only own paths we created.
-                const auto prefix = partialBase + ".seg" + std::to_string(i);
-                for (int slot = 0; slot < 256; ++slot) {
-                    const auto path = slot ? prefix + "." + std::to_string(slot) : prefix;
-                    part.fd = open(path.c_str(), O_WRONLY | O_CREAT | O_EXCL, 0600);
-                    if (part.fd >= 0) {
-                        part.partPath = path;
-                        break;
-                    }
-                    if (errno != EEXIST) break;
-                }
+                part.partPath = partialBase + ".seg" + std::to_string(i);
+                part.fd = open(part.partPath.c_str(), O_RDWR | O_CREAT, 0600);
                 if (part.fd < 0) {
                     writer.ioError = errno;
                     writer.ioFailed = true;
                     cleanupParts(parts);
                     return false;
                 }
+                const auto statSize = lseek(part.fd, 0, SEEK_END);
+                const auto sizeOnDisk = statSize > 0 ? static_cast<std::uint64_t>(statSize) : 0;
+                // Only resume segment data that matches our plan size (guards
+                // against stray/unrelated .seg files from old runs).
+                std::uint64_t done = std::min(sizeOnDisk, sliceLen);
+                if (!allowResume) done = 0;
+                if (sizeOnDisk != done && ftruncate(part.fd, static_cast<off_t>(done)) != 0) {
+                    writer.ioError = errno;
+                    writer.ioFailed = true;
+                    cleanupParts(parts);
+                    return false;
+                }
+                part.flushed = done;
+                part.written = done;
+                plan.laneDone[i] = done;
+                resumedBytes += done;
+                part.nextWindow();
             }
             handles.emplace_back(curl_easy_duphandle(base), &curl_easy_cleanup);
             if (!copyCookies(handles.back().get())) { cleanupParts(parts); return false; }
         }
+        if (resumedBytes > 0)
+            writeResumeMeta(partialBase, plan);
+        writer.written = resumedBytes;
+        writer.progress.received.store(resumedBytes);
         using Multi = std::unique_ptr<CURLM, decltype(&curl_multi_cleanup)>;
         Multi multi(curl_multi_init(), &curl_multi_cleanup);
         if (!multi) { cleanupParts(parts); return false; }
@@ -526,7 +584,7 @@ bool downloadRanges(CURL* base, const std::string& session, Writer& writer, std:
                         int laneRetries=0;
                         for(int i=0;i<lanes;++i)laneRetries+=retries[i];
                         const double sdSeconds=std::chrono::duration<double>(writer.rangeWriteTime-previousWriteTime).count();
-                        std::fprintf(log,"Ntream 0.2.49 | %d lanes, %d running, %d retries, %ld new connections | %.0f B/s | %s | SD writes %.1f%%\n",
+                        std::fprintf(log,"Ntream 0.2.50 | %d lanes, %d running, %d retries, %ld new connections | %.0f B/s | %s | SD writes %.1f%%\n",
                             lanes,running,laneRetries,connections,(writer.written-sampledBytes)/sampleSeconds,
                             preallocated?"direct SD writes":"segment files",100*sdSeconds/sampleSeconds);
                         std::fprintf(log,"file=%llu bytes | elapsed=%.1fs | window=16 MiB | lane B/s:",
@@ -554,6 +612,8 @@ bool downloadRanges(CURL* base, const std::string& session, Writer& writer, std:
                         curl_easy_getinfo(handles[i].get(), CURLINFO_OS_ERRNO, &lastOsErrno[i]);
                         if (completeRange(handles[i].get(), message->data.result, parts[i])) {
                             auto& part = parts[i];
+                            plan.laneDone[i] = part.flushed;
+                            if (!preallocated) writeResumeMeta(partialBase, plan);
                             if (part.last == part.laneEnd) {
                                 complete[i] = true;
                                 break;
@@ -623,11 +683,26 @@ bool downloadRanges(CURL* base, const std::string& session, Writer& writer, std:
 #endif
         bool merged = preallocated; // main file already holds the bytes in place
         if (!preallocated) {
-            releaseParts(parts);
-            if (allComplete && !writer.ioFailed && !writer.progress.cancel.load())
+            if (allComplete && !writer.ioFailed && !writer.progress.cancel.load()) {
+                releaseParts(parts);
                 merged = mergeSegmentFiles(writer.fd, parts, writer);
-            else merged = false;
-            cleanupParts(parts);
+            } else {
+                merged = false;
+            }
+            if (merged || writer.ioFailed || !preserveOnFailure) {
+                cleanupParts(parts);
+                removeResumeFiles(partialBase);
+            } else {
+                // Interrupted/cancelled/network failure: keep .seg files so the
+                // task can resume from the saved offsets.
+                closePartsKeep(parts);
+                std::uint64_t sum = 0;
+                for (int i = 0; i < lanes; ++i) sum += parts[i].flushed;
+                if (sum > 0) {
+                    writer.written = sum;
+                    writer.progress.received.store(sum);
+                }
+            }
         }
         if (!merged || !allComplete || writer.ioFailed || writer.progress.cancel.load()) {
             // Truncate back so the fallback / next attempt starts from a clean file.
@@ -653,9 +728,13 @@ bool downloadRanges(CURL* base, const std::string& session, Writer& writer, std:
     // single refused connection degrades gracefully rather than discarding the
     // lanes that did connect.
     for(int count=lanes;count>=1;--count){
-        if(attempt(count))return true;
-        if(writer.ioFailed || writer.progress.cancel.load())return false;
-        if(preallocated && ftruncate(writer.fd,static_cast<off_t>(bytes))!=0)return false;
+        // Only the first attempt for a given lane count may resume prior
+        // segments; stepping down in lane count rebuilds the layout cleanly.
+        if(attempt(count, true, count == lanes))return true;
+        if(writer.ioFailed)return false;
+        // On cancel or network failure, preserve segment files for resuming
+        // rather than cascading lane counts (which would delete progress).
+        return false;
     }
     return false;
 }
@@ -687,24 +766,18 @@ static DownloadResult transferFile(const std::string& url,const std::string& dir
     if (!S_ISDIR(directoryInfo.st_mode)) return {"Download path is not a directory"};
     const auto target = directory + "/" + name;
     if (!absent(target)) return {"Destination exists or is inaccessible"};
-    std::string partial;
-    int fd = -1;
-    for (int attempt = 0; attempt < 256; ++attempt) {
-        partial = directory + "/Ntream-transfer-" + std::to_string(attempt) + ".ntream.part";
-        fd = open(partial.c_str(), O_WRONLY | O_CREAT | O_EXCL, 0600);
-        if (fd >= 0) break;
-        const int openError = errno;
-        if (openError == EEXIST) continue;
-        if (openError == ENOENT) {
-            struct stat occupied{};
-            if (stat(partial.c_str(), &occupied) == 0) continue;
-            return {"SD directory was found, but temporary file creation returned SD error 2"};
-        }
-        if (openError == ENOSPC) return {"SD card has no space for the temporary file"};
-        if (openError == EROFS || openError == EACCES)
-            return {"Download directory is read-only or inaccessible"};
-        return {"Cannot create temporary file (SD error " + std::to_string(openError) + ")"};
+    // Deterministic partial base per target file so an interrupted download
+    // (app exit, network drop, cancel, failure) resumes into the exact same
+    // .part / .seg files instead of starting from slot zero every time.
+    std::uint64_t hash = 1469598103934665603ULL;
+    for (unsigned char c : (directory + "/" + name)) {
+        hash ^= c;
+        hash *= 1099511628211ULL;
     }
+    char hex[17];
+    std::snprintf(hex, sizeof(hex), "%016llx", static_cast<unsigned long long>(hash));
+    const std::string partial = directory + "/.Ntream-" + hex + ".part";
+    int fd = open(partial.c_str(), O_WRONLY | O_CREAT, 0600);
     if (fd < 0) return {"Too many temporary files for this download"};
     Writer writer{fd,progress,session?expected:limit};
     writer.expectedKnown=session!=nullptr;
@@ -781,7 +854,7 @@ static DownloadResult transferFile(const std::string& url,const std::string& dir
         const auto host = std::string_view(url).substr(8, hostEnd - 8);
         const auto isQuark = host == "quark.cn" ||
             (host.size() > 9 && host.substr(host.size() - 9) == ".quark.cn");
-        option(CURLOPT_USERAGENT,session && isQuark ? kQuarkDriveUserAgent : "Ntream/0.2.49");
+        option(CURLOPT_USERAGENT,session && isQuark ? kQuarkDriveUserAgent : "Ntream/0.2.50");
         option(CURLOPT_HEADERFUNCTION,&recordResponse);
         option(CURLOPT_HEADERDATA,&writer);
         option(CURLOPT_WRITEFUNCTION,&receive);
@@ -798,33 +871,49 @@ static DownloadResult transferFile(const std::string& url,const std::string& dir
             status = 200;
         } else if (!progress.cancel.load()) {
             if(tryRange){
+                // Range transfer failed or was cancelled: keep the .seg files
+                // (preserved by downloadRanges) so the next retry resumes
+                // from the per-lane offsets. Never overwrite partial range
+                // progress with an unrelated single-connection stream here.
                 rangeIoError=writer.ioError;
-                // Restart from a clean file. SD filesystems may reject seeks beyond EOF.
-                if(close(fd)!=0){writer.ioFailed=true;writer.ioError=errno;fd=-1;}
-                else {
-                    fd=open(partial.c_str(),O_WRONLY|O_TRUNC);
-                    writer.fd=fd;
-                    writer.ioFailed=fd<0;
-                    writer.ioError=fd<0?errno:0;
+                code = CURLE_ABORTED_BY_CALLBACK;
+            } else {
+                // Plain (non-range) download: resume via CURLOPT_RESUME_FROM_LARGE
+                // into the existing deterministic .part file.
+                struct stat partStat{};
+                curl_off_t resumeOffset = 0;
+                if (fstat(fd, &partStat) == 0 && partStat.st_size > 0 &&
+                    static_cast<std::uint64_t>(partStat.st_size) < limit) {
+                    resumeOffset = static_cast<curl_off_t>(partStat.st_size);
+                    lseek(fd, 0, SEEK_END);
+                    option(CURLOPT_RESUME_FROM_LARGE, resumeOffset);
+                    writer.written = static_cast<std::uint64_t>(resumeOffset);
+                    writer.flushed = writer.written;
+                    progress.received.store(writer.written);
+                } else {
+                    ftruncate(fd, 0);
+                    lseek(fd, 0, SEEK_SET);
                 }
-            }
-            if(!writer.ioFailed){
-                writer.written = 0;
-                progress.received.store(0);
-#ifdef NTREAM_SWITCH
-                if(session && tryRange){
-                    if(auto* log=std::fopen("sdmc:/switch/Ntream/download-live.log","w")){
-                        std::fprintf(log,"Ntream 0.2.49 | switched to single connection | requested lanes=%d setup=%d probe=%d HTTP=%ld SD=%d\n",
-                            progress.rangeConnections,static_cast<int>(setup),writer.rangeProbeResult,writer.rangeProbeStatus,rangeIoError);
-                        std::fclose(log);
+                if(!writer.ioFailed){
+                    code = setup == CURLE_OK ? performTransfer(curl, progress, writer.writePaused) : setup;
+                    curl_easy_getinfo(curl,CURLINFO_RESPONSE_CODE,&status);
+                    // If server ignored Range (HTTP 200) we already appended garbage
+                    // to the old prefix — restart cleanly once from byte 0.
+                    if (resumeOffset > 0 && status == 200) {
+                        writer.pending.clear();
+                        writer.written = 0;
+                        writer.flushed = 0;
+                        progress.received.store(0);
+                        option(CURLOPT_RESUME_FROM_LARGE, 0L);
+                        ftruncate(fd, 0);
+                        lseek(fd, 0, SEEK_SET);
+                        code = setup == CURLE_OK ? performTransfer(curl, progress, writer.writePaused) : setup;
+                        curl_easy_getinfo(curl,CURLINFO_RESPONSE_CODE,&status);
                     }
+                    double seconds = 0;
+                    curl_easy_getinfo(curl,CURLINFO_TOTAL_TIME,&seconds);
+                    speeds.total = seconds > 0 ? writer.written / seconds : 0;
                 }
-#endif
-                code = setup == CURLE_OK ? performTransfer(curl, progress, writer.writePaused) : setup;
-                curl_easy_getinfo(curl,CURLINFO_RESPONSE_CODE,&status);
-                double seconds = 0;
-                curl_easy_getinfo(curl,CURLINFO_TOTAL_TIME,&seconds);
-                speeds.total = seconds > 0 ? writer.written / seconds : 0;
             }
         }
         curl_easy_getinfo(curl,CURLINFO_REDIRECT_COUNT,&redirects);
@@ -851,7 +940,7 @@ static DownloadResult transferFile(const std::string& url,const std::string& dir
 #ifdef NTREAM_SWITCH
     if (session && !progress.cancel.load() && (error.empty() || tryRange)) {
         if (auto* log = std::fopen("sdmc:/switch/Ntream/download-speed.log", "w")) {
-            std::fprintf(log, "Ntream 0.2.49\nMode: %s\nCompleted: %d\nRanges: %d\n",
+            std::fprintf(log, "Ntream 0.2.50\nMode: %s\nCompleted: %d\nRanges: %d\n",
                 ranged ? (speeds.lanes == 3 ? "three ranges" : speeds.lanes == 2 ? "two ranges" : "one range") :
                     tryRange ? "single fallback" : "single",
                 error.empty() ? 1 : 0, speeds.lanes);
@@ -863,8 +952,16 @@ static DownloadResult transferFile(const std::string& url,const std::string& dir
     }
 #endif
     if (!error.empty()) {
-        if (std::remove(partial.c_str()) != 0 && errno != ENOENT)
-            error += " | Cannot remove temporary file";
+        // Keep partial data on failure/cancellation so retry can resume from
+        // the persisted offsets. Range segments live in .seg files; plain
+        // downloads keep bytes inside .part. Only SD I/O corruption removes it.
+        if (writer.ioFailed || writer.tooLarge) {
+            if (std::remove(partial.c_str()) != 0 && errno != ENOENT)
+                error += " | Cannot remove temporary file";
+            for (int i = 0; i < 8; ++i)
+                std::remove((partial + ".seg" + std::to_string(i)).c_str());
+            removeResumeFiles(partial);
+        }
         if (session && !progress.cancel.load()) {
             const auto summary = " | transfer HTTP " + std::to_string(status) +
                 " | redirects " + std::to_string(redirects) +
@@ -877,7 +974,7 @@ static DownloadResult transferFile(const std::string& url,const std::string& dir
 #ifdef NTREAM_SWITCH
             // Keep only the latest failed transfer. Never write request headers or URLs.
             if (auto* log = std::fopen("sdmc:/switch/Ntream/download-diagnostic.log", "w")) {
-                std::fprintf(log, "Ntream 0.2.49%s\nResponse statuses:", summary.c_str());
+                std::fprintf(log, "Ntream 0.2.50%s\nResponse statuses:", summary.c_str());
                 for (std::size_t i = 0; i < writer.responseCount; ++i)
                     std::fprintf(log, " %ld", writer.responses[i]);
                 std::fprintf(log, "\nExpected bytes: %llu\nWritten bytes: %llu\n",

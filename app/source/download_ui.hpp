@@ -140,6 +140,15 @@ class DownloadCenter {
                 auto task = std::make_unique<Task>();
                 task->name = std::move(name);
                 task->fromCloud = item.value("quark", false);
+                if (task->fromCloud) {
+                    const auto fid = item.find("fid");
+                    if (fid != item.end() && fid->is_string()) task->cloudFile.id = fid->get<std::string>();
+                    const auto sizeIt = item.find("total");
+                    if (sizeIt != item.end() && sizeIt->is_number_unsigned())
+                        task->cloudFile.bytes = sizeIt->get<std::uint64_t>();
+                    task->cloudFile.name = name;
+                    task->cloudFile.relativeDirectory = item.value("directory", std::string{});
+                }
                 task->historyOnly = true;
                 task->relativeDirectory=item.value("directory",std::string{});
                 if(!validRelativeDirectory(task->relativeDirectory)) return false;
@@ -188,7 +197,7 @@ class DownloadCenter {
                 const char* status = task->state == State::Complete ? "complete" :
                     task->state == State::Failed ? "failed" :
                     task->state == State::Cancelled ? "cancelled" : "interrupted";
-                rows.push_back({{"name", task->name}, {"directory", task->relativeDirectory}, {"game", task->gameKey}, {"batch", task->batchId}, {"state", status}, {"quark", task->fromCloud},
+                rows.push_back({{"name", task->name}, {"directory", task->relativeDirectory}, {"game", task->gameKey}, {"batch", task->batchId}, {"state", status}, {"quark", task->fromCloud}, {"fid", task->fromCloud ? task->cloudFile.id : std::string{}},
                     {"completedAt", task->state==State::Complete ? task->completedAt : 0}, {"received", task->progress.received.load()}, {"total", task->progress.total.load()}});
             }
             const auto data = nlohmann::json{{"schema", 1}, {"tasks", std::move(rows)}}.dump();
@@ -473,6 +482,18 @@ class DownloadCenter {
         if(historyError)message+="；任务已入队，下载历史写入失败";
         return true;
     }
+    void removePartialsFor(const Task& task) {
+        const auto dir = taskDirectory(task.relativeDirectory);
+        std::uint64_t hash = 1469598103934665603ULL;
+        for (unsigned char c : (dir + "/" + task.name)) { hash ^= c; hash *= 1099511628211ULL; }
+        char hex[17];
+        std::snprintf(hex, sizeof(hex), "%016llx", static_cast<unsigned long long>(hash));
+        const std::string base = dir + "/.Ntream-" + hex + ".part";
+        std::remove(base.c_str());
+        std::remove((base + ".resume").c_str());
+        std::remove((base + ".resume.tmp").c_str());
+        for (int i = 0; i < 8; ++i) std::remove((base + ".seg" + std::to_string(i)).c_str());
+    }
     bool deleteLocal(const std::string& path, bool missingOk) {
         if (installationUses(path)) {notice="该文件正在等待安装或安装中";return false;}
         struct stat info{};
@@ -597,7 +618,9 @@ class DownloadCenter {
             if(t.state==State::Running||t.state==State::Waiting){
                 if(t.progress.pause.load())canResume=true;else canPause=true;
             }
-            if(!t.historyOnly&&(t.state==State::Failed||t.state==State::Cancelled))canRetry=true;
+            if(!t.historyOnly && (t.state==State::Failed||t.state==State::Cancelled||t.state==State::Interrupted))canRetry=true;
+            if(t.historyOnly && t.fromCloud && !t.cloudFile.id.empty() &&
+               (t.state==State::Failed||t.state==State::Cancelled||t.state==State::Interrupted))canRetry=true;
             if(t.state==State::Complete && outputState(t)==OutputState::Present &&
                (ntream::isGamePackageName(t.name)||ntream::isNroName(t.name)))canInstall=true;
         }
@@ -641,6 +664,7 @@ class DownloadCenter {
             else if(state==OutputState::Changed) ok=false;
             if(!ok){++failures;continue;}
             if(state==OutputState::Missing || state==OutputState::Present) eraseIdx.push_back(idx);
+            removePartialsFor(t);
             ++removed;
         }
         std::sort(eraseIdx.rbegin(),eraseIdx.rend());
@@ -706,6 +730,7 @@ class DownloadCenter {
                (task.state==State::Complete && state==OutputState::Present && !deleteLocal(path,false))) {
                 ++failures;++it;continue;
             }
+            removePartialsFor(*it);
             it=tasks.erase(it);
         }
         taskSelected=tasks.empty()?0:std::min(taskSelected,tasks.size()-1);
@@ -766,7 +791,8 @@ class DownloadCenter {
         const auto& task = *tasks[taskSelected];
         if (task.state == State::Running && !task.authorizing.load() && !task.cancelRequested)
             actions.push_back(DownloadAction::Pause);
-        if (!task.historyOnly && (task.state == State::Failed || task.state == State::Cancelled))
+        if ((!task.historyOnly || (task.fromCloud && !task.cloudFile.id.empty())) &&
+            (task.state == State::Failed || task.state == State::Cancelled || task.state == State::Interrupted))
             actions.push_back(DownloadAction::Retry);
         if (task.state==State::Complete && ntream::isGamePackageName(task.name) &&
             outputState(task)==OutputState::Present) {
@@ -854,6 +880,7 @@ class DownloadCenter {
                 if (state==OutputState::Present && !deleteLocal(taskDirectory(task.relativeDirectory)+"/"+task.name, false)) return;
             }
             tasks.erase(tasks.begin()+taskSelected);
+            removePartialsFor(task);
             if (taskSelected>=tasks.size()) taskSelected=tasks.empty()?0:tasks.size()-1;
             notice="已删除任务记录及其本地文件";
         }
@@ -861,16 +888,29 @@ class DownloadCenter {
     }
     bool retryTask(Task& t) {
         if (t.historyOnly) {
-            if (t.state != State::Complete)
-                notice=t.fromCloud?"请从我的网盘重新添加下载":"旧版直链记录，仅可查看或删除";
+            // Restored tasks can resume if we have a Quark fid and the user is
+            // logged in; the download engine resumes from on-disk segments.
+            if (!t.fromCloud || t.cloudFile.id.empty()) {
+                notice = t.fromCloud ? "历史记录缺少文件 ID，请从我的网盘重新添加" : "旧版直链记录无法续传，请重新添加";
+                return false;
+            }
+            if (cloud.connectedSession().empty()) {
+                notice = "请先连接/登录夸克网盘后再继续下载";
+                return false;
+            }
+        }
+        if (t.state!=State::Failed && t.state!=State::Cancelled && t.state!=State::Interrupted) return false;
+        if(!t.historyOnly && t.fromCloud && t.accountEpoch!=cloud.accountGeneration()){
+            notice="账号会话已切换，请从网盘重新添加文件";
             return false;
         }
-        if (t.state!=State::Failed && t.state!=State::Cancelled) return false;
-        if(t.fromCloud&&t.accountEpoch!=cloud.accountGeneration()){notice="账号会话已切换，请从网盘重新添加文件";return false;}
         t.cancelRequested=false;
         t.progress.pause.store(false);
-        t.progress.cancel.store(false);t.progress.received.store(0);t.progress.total.store(t.fromCloud?t.cloudFile.bytes:0);
-        t.done.store(false);t.error.clear();t.state=State::Waiting;notice="已重新排队（从头下载）";
+        t.progress.cancel.store(false);t.progress.received.store(t.progress.received.load());
+        t.progress.total.store(t.fromCloud?(t.cloudFile.bytes?t.cloudFile.bytes:t.progress.total.load()):0);
+        t.done.store(false);t.error.clear();t.state=State::Waiting;
+        notice="已加入续传队列（从中断处继续）";
+        saveHistory();
         return true;
     }
     void retry() {
@@ -966,7 +1006,15 @@ public:
                 t->progress.received.store(0);
                 notice="任务已取消，临时文件已清理";
             }
-            if (t->state==State::Complete) t->completedAt=std::time(nullptr);
+            if (t->state==State::Complete) {
+                t->completedAt=std::time(nullptr);
+                std::string dir = taskDirectory(t->relativeDirectory);
+                std::uint64_t hash = 1469598103934665603ULL;
+                for (unsigned char c : (dir + "/" + t->name)) { hash ^= c; hash *= 1099511628211ULL; }
+                char hex[17];
+                std::snprintf(hex, sizeof(hex), "%016llx", static_cast<unsigned long long>(hash));
+                std::remove((dir + "/.Ntream-" + hex + ".part.resume").c_str());
+            }
             if (t->state==State::Complete && t->installAfterDownload && !t->cancelRequested)
                 queueInstall(taskDirectory(t->relativeDirectory),t->name);
             w.task=nullptr;
@@ -1004,8 +1052,13 @@ public:
                 }
                 if (!chosen) break;
                 if(chosen->fromCloud){
+                    // For a restored history task (different account epoch after
+                    // app restart) use the currently connected Quark session.
+                    if(chosen->historyOnly) chosen->accountEpoch = cloud.accountGeneration();
                     chosen->session=cloud.sessionFor(chosen->accountEpoch);
-                    if(chosen->session.empty()){chosen->state=State::Failed;chosen->error="网盘会话已失效，请重新添加";saveHistory();changed=true;continue;}
+                    if(chosen->session.empty() && chosen->historyOnly)
+                        chosen->session = cloud.connectedSession();
+                    if(chosen->session.empty()){chosen->state=State::Failed;chosen->error="网盘会话未连接，请先扫码登录夸克后重试";saveHistory();changed=true;continue;}
                     chosen->authorizing.store(true);
                 }
                 chosen->done.store(false);chosen->sampledAt=Clock::now();chosen->sampledBytes=0;chosen->currentRate=0;chosen->idleSeconds=0;
@@ -1427,7 +1480,7 @@ public:
             if(t.state == State::Running)
                 ui.text(444,392,"当前速度  "+transferStatus(t,t.progress.received.load(),t.progress.total.load()),19,muted,680);
             if(t.historyOnly && t.state != State::Complete)
-                ui.text(444,392,t.fromCloud?"历史记录 · 请从我的网盘重新添加":"历史记录 · 旧版直链记录，仅可查看或删除",18,muted,680);
+                ui.text(444,392,t.fromCloud?(!t.cloudFile.id.empty()?"中断任务 · 连接夸克后按 A 可断点续传":"历史记录缺少文件 ID · 请从网盘重新添加"):"历史记录 · 旧版直链记录，仅可查看或删除",18,muted,680);
             if(!t.error.empty()){
                 ui.text(444,392,t.error,19,RGBA8_MAXALPHA(245,174,113),680);
                 if(t.error.find("23018")!=std::string::npos)
@@ -1462,7 +1515,7 @@ public:
                     (action==DownloadAction::Details?"查看文件":action==DownloadAction::Pause?"暂停整组":
                      action==DownloadAction::ResumeBatch?"继续整组":action==DownloadAction::Retry?"重试整组":"删除整组") :
                     action==DownloadAction::Details?"查看详情":
-                    action==DownloadAction::Retry?"重试下载":
+                    action==DownloadAction::Retry?(tasks[taskSelected]->progress.received.load()>0?"继续下载（断点续传）":"重试下载"):
                     action==DownloadAction::Install?
                         (ntream::isGamePackageName(tasks[taskSelected]->name)?"安装游戏":"安装 NRO"):
                     action==DownloadAction::InspectPackage?"检查 NSP/NSZ/XCI/XCZ 结构":

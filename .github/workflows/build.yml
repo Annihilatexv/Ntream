@@ -18,8 +18,10 @@ jobs:
         run: python3 tests/run_cloud.py
       - name: Test game discovery and source parsers
         run: python3 tests/run_search.py
-      - name: Test persistent favorites
+      - name: TestPersistent favorites
         run: g++ -std=c++17 -Wall -Wextra -Werror -Icore/include -Ithird_party tests/favorites_test.cpp -o /tmp/favorites_test && /tmp/favorites_test
+      - name: Test resumable download state
+        run: g++ -std=c++17 -Wall -Wextra -Werror -Icore/include tests/resume_state_test.cpp -o /tmp/resume_state_test && /tmp/resume_state_test
       - name: Test thumbnail cache
         run: python3 tests/run_cover.py
       - name: Test offline QR decoding
@@ -128,7 +130,7 @@ jobs:
           sha256sum Ntream.nro > checksums.sha256
       - uses: actions/upload-artifact@v4
         with:
-          name: Ntream-v0.2.49
+          name: Ntream-v0.2.50
           path: |
             Ntream.nro
             checksums.sha256
