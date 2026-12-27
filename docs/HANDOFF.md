@@ -921,7 +921,9 @@ v0.2.27 同名网盘副本确认下载时，本地同名文件保留，重新下
 
 Actions #269 (52005352615) 编译与主机测试通过，已部署 v0.2.27 并回读校验。旧版设备下载历史为空，实际点击入队待验收。
 
-## v0.2.34 侧栏进度合并、并发多任务下载、修复并发退化
+## v0.2.34
+
+构建记录：提交 `d2e7ef8`，Actions run `52086471840` 的 `build` 与 `host-tests` 均 success；产物 `Ntream-v0.2.34`（artifact ID `17966453639`），NRO SHA-256 `eeee2f8901f9533e6091569634d6c824c2374c150cb639fe62aadb635e9bb6bc`，内嵌 `Ntream/0.2.34`。 侧栏进度合并、并发多任务下载、修复并发退化
 
 - 真机日志定位（v0.2.31，download-diagnostic.log 07:57）：`transfer HTTP 200 | curl 28 | range SD 0 | transfer SD 0`、`Response statuses: 200`、`Written bytes: 0`、`Mode: single fallback / Ranges: 0`。curl 28 = CURLE_OPERATION_TIMEDOUT（LOW_SPEED_TIME=60）。证明并发 range 从未成功，每次都落到单线程慢速通道。
 - 并发退化根因：downloadRanges 探测 `Range: bytes=0-0` 后判断 `!completeRange(...) || probe.etag.empty()`；夸克 CDN 的 ETag 可能为弱/无引号/缺失，导致探测必然失败。修复：去掉 `probe.etag.empty()` 硬要求（ETag 可选，rangeBody 仅在 expectedEtag 非空时校验），206 与精确 Content-Range 校验保留；`CURLOPT_LOW_SPEED_TIME` 60→120；Writer 增 rangeProbeStatus/rangeProbeResult/rangeProbeContentRange 并写入 download-diagnostic.log（probe HTTP/curl/CR）。
