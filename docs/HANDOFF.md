@@ -1118,3 +1118,8 @@ CI #304 (52159036006, ca25150) build 与 host-tests 通过。已部署 Switch，
 - UI：`app/source/download_ui.hpp` 历史记录保存夸克文件 `fid`；重启后恢复的夸克任务用当前已登录会话重新申请下载授权，A 键「继续下载（断点续传）」加入队列；组头菜单继续保留「暂停整组 / 继续整组」；删除任务/整组时清理 `.part`/`.seg`/`.resume`。
 - Host 测试：`tests/resume_state_test.cpp` 覆盖序列化、窗口与损坏元数据拒绝；本地 g++ 通过。
 - 版本号同步 0.2.50。
+
+## v0.2.50 构建
+
+- CI run `52161924457`（提交 `8843065`）`build` 与 `host-tests` 均 success（新增 `tests/resume_state_test.cpp` 通过）。产物 `Ntream-v0.2.50`（ID `17997320442`），NRO 4,146,652 字节，SHA-256 `c248de4c695024ef263009a88b253b8c53564745d02086ac0e1ffa8c985d21a6`，内嵌 `Ntream/0.2.50`。
+- `.nro.new` 已上传至 `192.168.1.171:5000` 并回读一致，但替换正式 NRO 时遇 `553 Device or resource busy`（Ntream 运行中）；需用户退出 Ntream 后完成替换。
