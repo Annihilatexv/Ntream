@@ -15,6 +15,7 @@
 #include <vector>
 #include <memory>
 #ifdef NTREAM_SWITCH
+#include <sys/socket.h>
 // newlib hides ftruncate behind _POSIX_C_SOURCE even though libnx's devoptab
 // implements ftruncate_r via fsFileSetSize. Declare it explicitly for Switch.
 extern "C" int ftruncate(int fd, off_t length);
@@ -74,11 +75,21 @@ struct Writer {
     int ioError = 0;
     long rangeProbeStatus = 0;
     int rangeProbeResult = 0, rangeProbeContentRange = 0;
+    std::chrono::steady_clock::duration rangeWriteTime{};
     std::string pending;
     std::uint64_t flushed = 0;
     static constexpr std::size_t kFlushAt = 256 * 1024;
 };
 static size_t flushChunk(Writer& w);
+#ifdef NTREAM_SWITCH
+int extendReceiveBuffer(void*,curl_socket_t socket,curlsocktype purpose) {
+    if(purpose==CURLSOCKTYPE_IPCXN){
+        const int desired=512*1024;
+        setsockopt(socket,SOL_SOCKET,SO_RCVBUF,&desired,sizeof(desired));
+    }
+    return CURL_SOCKOPT_OK;
+}
+#endif
 size_t recordResponse(char* data, size_t size, size_t count, void* opaque) {
     auto& writer = *static_cast<Writer*>(opaque);
     const auto bytes = size * count;
@@ -217,6 +228,7 @@ size_t rangeBody(char* data, size_t size, size_t count, void* opaque) {
         const char* src = part.pending.data();
         const std::size_t total = part.pending.size();
         std::size_t done = 0;
+        const auto writeStarted=std::chrono::steady_clock::now();
         while (done < total) {
             if (writer.progress.cancel.load()) return 0;
             const auto n = write(part.fd, src + done, total - done);
@@ -232,6 +244,7 @@ size_t rangeBody(char* data, size_t size, size_t count, void* opaque) {
             writer.progress.received.store(writer.written, std::memory_order_relaxed);
         }
         part.pending.clear();
+        writer.rangeWriteTime+=std::chrono::steady_clock::now()-writeStarted;
     }
     part.written += bytes;
     return bytes;
@@ -419,6 +432,7 @@ bool downloadRanges(CURL* base, const std::string& session, Writer& writer, std:
 #ifdef NTREAM_SWITCH
         auto lastSample=started;
         std::uint64_t sampledBytes=0;
+        auto previousWriteTime=writer.rangeWriteTime;
 #endif
         std::array<bool, kMaxLanes> complete{};
         if (added == lanes) {
@@ -441,13 +455,21 @@ bool downloadRanges(CURL* base, const std::string& session, Writer& writer, std:
                 const double sampleSeconds=std::chrono::duration<double>(now-lastSample).count();
                 if(sampleSeconds>=5.0){
                     if(auto* log=std::fopen("sdmc:/switch/Ntream/download-live.log","w")){
-                        std::fprintf(log,"Ntream 0.2.39 | %d lanes, %d running | %.0f B/s | %s\n",
-                            lanes,running,(writer.written-sampledBytes)/sampleSeconds,
-                            preallocated?"direct SD writes":"segment files");
+                        long connections=0;
+                        for(const auto& handle:handles){
+                            long count=0;
+                            curl_easy_getinfo(handle.get(),CURLINFO_NUM_CONNECTS,&count);
+                            connections+=count;
+                        }
+                        const double sdSeconds=std::chrono::duration<double>(writer.rangeWriteTime-previousWriteTime).count();
+                        std::fprintf(log,"Ntream 0.2.40 | %d lanes, %d running, %ld new connections | %.0f B/s | %s | SD writes %.1f%%\n",
+                            lanes,running,connections,(writer.written-sampledBytes)/sampleSeconds,
+                            preallocated?"direct SD writes":"segment files",100*sdSeconds/sampleSeconds);
                         std::fclose(log);
                     }
                     sampledBytes=writer.written;
                     lastSample=now;
+                    previousWriteTime=writer.rangeWriteTime;
                 }
 #endif
                 if (result != CURLM_OK) break;
@@ -582,6 +604,9 @@ static DownloadResult transferFile(const std::string& url,const std::string& dir
 #endif
             option(CURLOPT_MAXREDIRS,5L);
             option(CURLOPT_BUFFERSIZE,256L * 1024L);
+#ifdef NTREAM_SWITCH
+            option(CURLOPT_SOCKOPTFUNCTION,&extendReceiveBuffer);
+#endif
             option(CURLOPT_TCP_KEEPALIVE,1L);
             option(CURLOPT_TCP_NODELAY,1L);
 #ifdef CURLOPT_TCP_FASTOPEN
@@ -613,7 +638,7 @@ static DownloadResult transferFile(const std::string& url,const std::string& dir
         const auto host = std::string_view(url).substr(8, hostEnd - 8);
         const auto isQuark = host == "quark.cn" ||
             (host.size() > 9 && host.substr(host.size() - 9) == ".quark.cn");
-        option(CURLOPT_USERAGENT,session && isQuark ? kQuarkDriveUserAgent : "Ntream/0.2.39");
+        option(CURLOPT_USERAGENT,session && isQuark ? kQuarkDriveUserAgent : "Ntream/0.2.40");
         option(CURLOPT_HEADERFUNCTION,&recordResponse);
         option(CURLOPT_HEADERDATA,&writer);
         option(CURLOPT_WRITEFUNCTION,&receive);
@@ -643,6 +668,14 @@ static DownloadResult transferFile(const std::string& url,const std::string& dir
             if(!writer.ioFailed){
                 writer.written = 0;
                 progress.received.store(0);
+#ifdef NTREAM_SWITCH
+                if(session && tryRange){
+                    if(auto* log=std::fopen("sdmc:/switch/Ntream/download-live.log","w")){
+                        std::fputs("Ntream 0.2.40 | switched to single connection\n",log);
+                        std::fclose(log);
+                    }
+                }
+#endif
                 code = setup == CURLE_OK ? performTransfer(curl, progress, writer.writePaused) : setup;
                 curl_easy_getinfo(curl,CURLINFO_RESPONSE_CODE,&status);
                 double seconds = 0;
@@ -674,7 +707,7 @@ static DownloadResult transferFile(const std::string& url,const std::string& dir
 #ifdef NTREAM_SWITCH
     if (session && !progress.cancel.load() && (error.empty() || tryRange)) {
         if (auto* log = std::fopen("sdmc:/switch/Ntream/download-speed.log", "w")) {
-            std::fprintf(log, "Ntream 0.2.39\nMode: %s\nCompleted: %d\nRanges: %d\n",
+            std::fprintf(log, "Ntream 0.2.40\nMode: %s\nCompleted: %d\nRanges: %d\n",
                 ranged ? (speeds.lanes == 8 ? "eight ranges" : speeds.lanes == 6 ? "six ranges" : speeds.lanes == 4 ? "four ranges" : "two ranges") :
                     tryRange ? "single fallback" : "single",
                 error.empty() ? 1 : 0, speeds.lanes);
@@ -700,7 +733,7 @@ static DownloadResult transferFile(const std::string& url,const std::string& dir
 #ifdef NTREAM_SWITCH
             // Keep only the latest failed transfer. Never write request headers or URLs.
             if (auto* log = std::fopen("sdmc:/switch/Ntream/download-diagnostic.log", "w")) {
-                std::fprintf(log, "Ntream 0.2.39%s\nResponse statuses:", summary.c_str());
+                std::fprintf(log, "Ntream 0.2.40%s\nResponse statuses:", summary.c_str());
                 for (std::size_t i = 0; i < writer.responseCount; ++i)
                     std::fprintf(log, " %ld", writer.responses[i]);
                 std::fprintf(log, "\nExpected bytes: %llu\nWritten bytes: %llu\n",
