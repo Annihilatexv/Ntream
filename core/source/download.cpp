@@ -581,6 +581,7 @@ bool downloadRanges(CURL* base, const std::string& session, Writer& writer, std:
         if(writer.ioFailed || writer.progress.cancel.load())return false;
         if(preallocated && ftruncate(writer.fd,static_cast<off_t>(bytes))!=0)return false;
     }
+    return false;
 }
 
 bool absent(const std::string& path) {
