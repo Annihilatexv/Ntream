@@ -447,7 +447,7 @@ void SearchUi::drawSidebar(int activeIndex, const std::string& version,
     text(markX + (collapsed?14:12), 30, "N", collapsed?22:26, ntream::theme::accent, markSize-12);
     if(!collapsed){
         text(pad+48, 26, "Ntream", 26, ntream::theme::textPrimary, w-pad-48-8);
-        text(pad+48, 60, "v"+version+" · Switch", 13, ntream::theme::textTertiary, w-pad-48-8);
+        text(pad+48, 60, "v"+version, 13, ntream::theme::textTertiary, w-pad-48-8);
     }
     // Download progress is shown inline inside the "下载任务" nav item, only
     // while there are active or queued tasks. No separate card, no empty text.
@@ -466,12 +466,13 @@ void SearchUi::drawSidebar(int activeIndex, const std::string& version,
         if(active){ roundRect(pad-4, y, w-2*pad+8, 48, ntream::theme::radiusPill, ntream::theme::accent, 48); rect(pad-4,y+12,4,24,ntream::theme::accent); }
         icon(pad+8, y+10, 28, kinds[i], active?ntream::theme::accent:ntream::theme::textSecondary);
         if (i==2 && hasProgress) {
-            // Two compact lines inside the 48px row: label + task count, then speed.
-            text(pad+44, y+5, labels[i], 18, active?ntream::theme::accent:ntream::theme::textSecondary, w-pad-52-8);
-            std::string sub = std::to_string(progress.active) + " 下载中";
-            if (progress.waiting) sub += " · " + std::to_string(progress.waiting) + " 排队";
-            if (progress.bytesPerSecond) sub += "  " + ntream::formatDownloadBytes(progress.bytesPerSecond) + "/s";
-            text(pad+44, y+27, sub, 13, ntream::theme::accent, w-pad-52-8);
+            text(pad+44,y+11,labels[i],20,active?ntream::theme::accent:ntream::theme::textSecondary,w-pad-52);
+            const int inner=w-2*pad-16;
+            roundRect(pad,306,w-2*pad,76,12,ntream::theme::card);
+            const auto rate=ntream::formatDownloadBytes(progress.bytesPerSecond)+"/s";
+            text(pad+8,316,rate,textWidth(rate,18)>inner?14:18,ntream::theme::accent,inner);
+            const auto counts="下载 "+std::to_string(progress.active)+"   排队 "+std::to_string(progress.waiting);
+            text(pad+8,348,counts,13,ntream::theme::textSecondary,inner);
         } else {
             text(pad+44, y+11, labels[i], 20, active?ntream::theme::accent:ntream::theme::textSecondary, w-pad-44-8);
         }
