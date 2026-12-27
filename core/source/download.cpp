@@ -909,7 +909,7 @@ static DownloadResult transferFile(const std::string& url,const std::string& dir
                     writer.flushed = writer.written;
                     progress.received.store(writer.written);
                 } else {
-                    ftruncate(fd, 0);
+                    if (ftruncate(fd, 0) != 0) { writer.ioFailed = true; writer.ioError = errno; }
                     lseek(fd, 0, SEEK_SET);
                 }
                 if(!writer.ioFailed){
@@ -923,7 +923,7 @@ static DownloadResult transferFile(const std::string& url,const std::string& dir
                         writer.flushed = 0;
                         progress.received.store(0);
                         option(CURLOPT_RESUME_FROM_LARGE, 0L);
-                        ftruncate(fd, 0);
+                        if (ftruncate(fd, 0) != 0) { writer.ioFailed = true; writer.ioError = errno; }
                         lseek(fd, 0, SEEK_SET);
                         code = setup == CURLE_OK ? performTransfer(curl, progress, writer.writePaused) : setup;
                         curl_easy_getinfo(curl,CURLINFO_RESPONSE_CODE,&status);
