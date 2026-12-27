@@ -76,7 +76,7 @@ struct Writer {
     long rangeProbeStatus = 0;
     int rangeProbeResult = 0, rangeProbeContentRange = 0;
     std::chrono::steady_clock::duration rangeWriteTime{};
-    std::string pending;
+    std::string pending{};
     std::uint64_t flushed = 0;
     static constexpr std::size_t kFlushAt = 256 * 1024;
 };
