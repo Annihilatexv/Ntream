@@ -98,7 +98,7 @@ class DownloadCenter {
     }
     Task* removalTask = nullptr;
     std::string removalGameGroup, pendingGameGroupDeletion;
-    enum class DownloadAction { Details, Retry, Pause, ResumeBatch, InspectPackage, Install, Remove, MarkedPause, MarkedResume, MarkedRetry, MarkedRemove, MarkedInstall, MarkedClear };
+    enum class DownloadAction { Details, Retry, Pause, ResumeBatch, InspectPackage, Install, Remove, MarkedPause, MarkedResume, MarkedRemove, MarkedInstall, MarkedClear };
     bool actionMenu = false;
     bool markedMenu = false;
     bool confirmMarkedRemove = false;
@@ -385,10 +385,10 @@ class DownloadCenter {
     }
     static const char* stateText(State state) {
         switch (state) {
-            case State::Waiting: return "等待中";
+            case State::Waiting: return "等待下载";
             case State::Running: return "下载中";
             case State::Complete: return "已完成";
-            case State::Failed: return "失败";
+            case State::Failed: return "下载失败";
             case State::Interrupted: return "已中断";
             default: return "已取消";
         }
@@ -627,8 +627,7 @@ class DownloadCenter {
         actions.clear();
         if(canInstall)actions.push_back(DownloadAction::MarkedInstall);
         if(canPause)actions.push_back(DownloadAction::MarkedPause);
-        if(canResume)actions.push_back(DownloadAction::MarkedResume);
-        if(canRetry)actions.push_back(DownloadAction::MarkedRetry);
+        if(canResume || canRetry)actions.push_back(DownloadAction::MarkedResume);
         actions.push_back(DownloadAction::MarkedRemove);
         actions.push_back(DownloadAction::MarkedClear);
         selectedAction=0;markedMenu=true;actionMenu=true;
@@ -688,26 +687,29 @@ class DownloadCenter {
             }
             notice="已加入安装队列 "+std::to_string(count)+" 项";
         }else if(action==DownloadAction::MarkedPause||action==DownloadAction::MarkedResume){
-            const bool pause=action==DownloadAction::MarkedPause;
-            std::size_t count=0;
-            for(std::size_t idx:chosen){
-                if(idx>=tasks.size())continue;
-                auto& t=*tasks[idx];
-                if(t.state==State::Running||t.state==State::Waiting){
-                    if(!pause||!t.progress.pause.load()){
-                        t.progress.pause.store(pause);
-                        t.currentRate=0;t.sampledAt=Clock::now();t.sampledBytes=t.progress.received.load();
-                        ++count;
-                    }
-                }
-            }
-            notice=pause?"已暂停 "+std::to_string(count)+" 项":"已继续 "+std::to_string(count)+" 项";
-        }else if(action==DownloadAction::MarkedRetry){
-            std::size_t count=0;
-            for(std::size_t idx:chosen)if(idx<tasks.size()&&retryTask(*tasks[idx]))++count;
-            if(count)saveHistory();
-            notice="已重新排队 "+std::to_string(count)+" 项";
+            changeDownloads(action==DownloadAction::MarkedPause,chosen);
         }
+    }
+    void changeDownloads(bool pause,const std::vector<std::size_t>& indices){
+        std::size_t count=0;
+        notice.clear();
+        for(auto i:indices){
+            if(i>=tasks.size()) continue;
+            auto& t=*tasks[i];
+            if(t.state==State::Running || t.state==State::Waiting){
+                if(t.progress.pause.load()==pause || t.cancelRequested) continue;
+                t.progress.pause.store(pause);
+                t.currentRate=0;t.sampledAt=Clock::now();t.sampledBytes=t.progress.received.load();
+                ++count;
+            }else if(!pause && retryTask(t)) ++count;
+        }
+        if(!count){
+            if(notice.empty()) notice="没有可操作的任务";
+            return;
+        }
+        saveHistory();
+        if(pause) notice="已暂停 "+std::to_string(count)+" 个任务";
+        else if(!cloud.sessionCheckPending()) notice="已继续 "+std::to_string(count)+" 个任务";
     }
     std::string groupLabel(const Task& task) const {
         return gameOf(task);
@@ -744,21 +746,9 @@ class DownloadCenter {
             removalGameGroup=id;removalName=groupLabel(*tasks[taskSelected]);
             confirmRemoval=true;return;
         }
-        if(action==DownloadAction::Pause || action==DownloadAction::ResumeBatch) {
-            const bool pause=action==DownloadAction::Pause;
-            for(auto& member:tasks) if(gameOf(*member)==id &&
-                (member->state==State::Running || member->state==State::Waiting)) {
-                member->progress.pause.store(pause);
-                member->currentRate=0;
-                member->sampledAt=Clock::now();
-                member->sampledBytes=member->progress.received.load();
-            }
-            notice=pause?"已暂停整组下载":"已继续整组下载";return;
-        }
-        std::size_t count=0;
-        for(auto& member:tasks) if(gameOf(*member)==id && retryTask(*member))++count;
-        if(count)saveHistory();
-        notice=count?"已重新排队 "+std::to_string(count)+" 项":"没有可重试的任务，旧会话请从网盘重新添加";
+        std::vector<std::size_t> members;
+        for(std::size_t i=0;i<tasks.size();++i) if(gameOf(*tasks[i])==id) members.push_back(i);
+        changeDownloads(action==DownloadAction::Pause,members);
     }
     void openActionMenu() {
         if(!markedTasks.empty()){openMarkedMenu();return;}
@@ -774,20 +764,20 @@ class DownloadCenter {
                    (!member->historyOnly || !member->cloudFile.id.empty()))canRetry=true;
             }
             actions.clear();
-            actions.push_back(DownloadAction::Details); // expand/collapse group
             if(canPause)actions.push_back(DownloadAction::Pause);
-            if(canResume)actions.push_back(DownloadAction::ResumeBatch);
-            if(canRetry)actions.push_back(DownloadAction::Retry);
+            if(canResume || canRetry)actions.push_back(DownloadAction::ResumeBatch);
+            actions.push_back(DownloadAction::Details);
             actions.push_back(DownloadAction::Remove);
             selectedAction=0;actionMenu=true;return;
         }
-        actions = {DownloadAction::Details};
+        actions.clear();
         const auto& task = *tasks[taskSelected];
-        if (task.state == State::Running && !task.authorizing.load() && !task.cancelRequested)
+        if ((task.state == State::Running || task.state == State::Waiting) && !task.authorizing.load() && !task.cancelRequested)
             actions.push_back(DownloadAction::Pause);
         if ((!task.historyOnly || (task.fromCloud && !task.cloudFile.id.empty())) &&
             (task.state == State::Failed || task.state == State::Cancelled || task.state == State::Interrupted))
             actions.push_back(DownloadAction::Retry);
+        actions.push_back(DownloadAction::Details);
         if (task.state==State::Complete && ntream::isGamePackageName(task.name) &&
             outputState(task)==OutputState::Present) {
             actions.push_back(DownloadAction::InspectPackage);
@@ -819,7 +809,7 @@ class DownloadCenter {
         if (actions[selectedAction] == DownloadAction::Retry) retry();
         else if (actions[selectedAction] == DownloadAction::Pause) {
             auto& task = *tasks[taskSelected];
-            if (task.state != State::Running || task.authorizing.load() || task.cancelRequested) return;
+            if ((task.state != State::Running && task.state != State::Waiting) || task.authorizing.load() || task.cancelRequested) return;
             const bool pause = !task.progress.pause.load();
             task.progress.pause.store(pause);
             task.currentRate = 0;
@@ -882,19 +872,19 @@ class DownloadCenter {
         saveHistory();
     }
     bool retryTask(Task& t) {
+        if (t.state!=State::Failed && t.state!=State::Cancelled && t.state!=State::Interrupted) return false;
+        installNotice.clear();
+        if(!ready){notice="网络不可用，请检查网络连接";return false;}
         if (t.historyOnly) {
-            // Restored tasks can resume if we have a Quark fid and the user is
-            // logged in; the download engine resumes from on-disk segments.
             if (!t.fromCloud || t.cloudFile.id.empty()) {
                 notice = t.fromCloud ? "历史记录缺少文件 ID，请从我的网盘重新添加" : "旧版直链记录无法续传，请重新添加";
                 return false;
             }
-            if (cloud.connectedSession().empty()) {
-                notice = "请先连接/登录夸克网盘后再继续下载";
-                return false;
-            }
         }
-        if (t.state!=State::Failed && t.state!=State::Cancelled && t.state!=State::Interrupted) return false;
+        if(t.fromCloud && !cloud.prepareDownloadSession()){
+            notice=cloud.hasSavedSession()?"无法连接网盘，请检查网络后重试":"请先在「我的网盘」登录夸克";
+            return false;
+        }
         if(!t.historyOnly && t.fromCloud && t.accountEpoch!=cloud.accountGeneration()){
             notice="账号会话已切换，请从网盘重新添加文件";
             return false;
@@ -903,13 +893,12 @@ class DownloadCenter {
         t.progress.pause.store(false);
         if(t.fromCloud) {
             t.accountEpoch=cloud.accountGeneration();
-            t.historyOnly=false;
+            t.historyOnly=cloud.sessionCheckPending();
         }
         t.progress.cancel.store(false);
         t.progress.total.store(t.fromCloud?(t.cloudFile.bytes?t.cloudFile.bytes:t.progress.total.load()):0);
         t.done.store(false);t.error.clear();t.state=State::Waiting;
-        notice="已加入续传队列（从中断处继续）";
-        saveHistory();
+        notice=cloud.sessionCheckPending()?"正在连接夸克网盘…":"已加入下载队列";
         return true;
     }
     void retry() {
@@ -996,6 +985,8 @@ public:
             auto* t = w.task;
             t->currentRate=0;
             t->error=t->result.error;
+            if(!t->error.empty() && !t->cancelRequested) notice=t->error;
+
             t->state=t->result.ok()?State::Complete:
                 t->result.error=="Download cancelled"?State::Cancelled:
                 t->progress.received.load()>0?State::Interrupted:State::Failed;
@@ -1038,6 +1029,7 @@ public:
                 for (auto& t:tasks) {
                     if(t->state!=State::Waiting || t->progress.pause.load() ||
                        (!pendingGameGroupDeletion.empty() && gameOf(*t)==pendingGameGroupDeletion)) continue;
+                    if(t->fromCloud && cloud.sessionCheckPending())continue;
                     if(t->fromCloud && std::any_of(workers.begin(),workers.end(),[&](const auto& w){
                         return w.task && !w.task->progress.pause.load() &&
                             ntream::waitForBatchPeer(t->batchId,t->cloudFile.bytes,
@@ -1049,7 +1041,15 @@ public:
                 if (!chosen) break;
                 if(chosen->fromCloud){
                     chosen->session=cloud.sessionFor(chosen->accountEpoch);
-                    if(chosen->session.empty()){chosen->state=State::Failed;chosen->error="网盘会话未连接，请先扫码登录夸克后重试";saveHistory();changed=true;continue;}
+                    if(chosen->session.empty()){
+                        chosen->state=State::Interrupted;
+                        chosen->error=!cloud.hasSavedSession()?"登录已失效，请在「我的网盘」重新登录":
+                            !cloud.sessionConnected()?"连接网盘失败，请检查网络后重试":"账号已切换，请从网盘重新添加";
+                        notice=chosen->error;
+                        saveHistory();changed=true;continue;
+                    }
+                    chosen->historyOnly=false;
+                    if(notice=="正在连接夸克网盘…") notice="已连接夸克网盘";
                     chosen->authorizing.store(true);
                 }
                 chosen->done.store(false);chosen->sampledAt=Clock::now();chosen->sampledBytes=chosen->progress.received.load();chosen->currentRate=0;chosen->idleSeconds=0;
@@ -1337,10 +1337,17 @@ public:
             const bool header=rows[i].group;
             if(header) {
                 unsigned count=0, done=0;
+                bool running=false,waiting=false,paused=false,interrupted=false,authorizing=false;
                 std::uint64_t groupReceived=0,groupTotal=0,groupRate=0;
                 std::time_t latestComplete=0;
                 for(const auto& member:tasks) if(gameOf(*member)==key) {
                     ++count;
+                    if(member->state==State::Running || member->state==State::Waiting){
+                        if(member->progress.pause.load()) paused=true;
+                        else if(member->state==State::Waiting) waiting=true;
+                        else if(member->authorizing.load()) authorizing=true;
+                        else running=true;
+                    }else if(member->state==State::Interrupted || member->state==State::Failed) interrupted=true;
                     if(member->state==State::Complete){
                         ++done;
                         latestComplete=std::max(latestComplete,member->completedAt);
@@ -1366,6 +1373,12 @@ public:
                     std::string line=ntream::formatDownloadBytes(groupRate)+"/s";
                     if(remaining>0) line+="  ·  剩 "+ntream::formatDownloadEta((remaining+groupRate-1)/groupRate);
                     ui.text(L+74,y+33,line,15,ntream::theme::mint,540);
+                }
+                else if(running||waiting||paused||interrupted||authorizing){
+                    const char* status=running?"下载中":authorizing?"正在获取下载地址":
+                        waiting?(cloud.sessionCheckPending()?"正在连接网盘":"等待下载"):paused?"已暂停":"已中断";
+                    ui.text(L+74,y+33,std::string(status)+"  ·  "+ntream::formatDownloadBytes(groupReceived)+" / "+
+                        ntream::formatDownloadBytes(groupTotal),15,accent,680);
                 }
                 else if(done==count && latestComplete>0){
                     std::tm finished{};
@@ -1408,7 +1421,7 @@ public:
                 continue;
             }
             const auto status=t.progress.pause.load() && (t.state==State::Running || t.state==State::Waiting) ? "已暂停" :
-                t.authorizing.load() ? "获取授权" : stateText(t.state);
+                t.authorizing.load() ? "正在获取下载地址" : t.state==State::Waiting && cloud.sessionCheckPending()?"正在连接网盘":stateText(t.state);
             const auto statusColor = t.state==State::Failed || t.state==State::Interrupted ?
                 RGBA8_MAXALPHA(245,174,113) : t.state==State::Running ? accent : muted;
             ui.filename(textX,y+30,t.error.empty()?status:t.error,15,statusColor,statusW);
@@ -1433,7 +1446,7 @@ public:
             ui.rect(ntream::theme::contentX,632,4,46,color);
             ui.filename(ntream::theme::contentX+18,646,installNotice,17,color,936);
         } else {
-            ui.text(ntream::theme::contentX+6,650,historyError ? "下载历史保存失败，请检查 SD 卡" : notice,16,muted,950);
+            ui.filename(ntream::theme::contentX+6,646,historyError ? "下载历史保存失败，请检查 SD 卡" : notice,16,muted,950);
         }
         ui.roundRect(ntream::theme::contentX,668,ntream::theme::contentW,44,ntream::theme::radiusSmall,ntream::theme::sidebar,230);
         if(!rows.empty()){
@@ -1470,8 +1483,8 @@ public:
             ui.filename(444,350,"保存位置：SD:/downloads/"+t.relativeDirectory,20,muted,680);
             if(t.state == State::Running)
                 ui.text(444,392,"当前速度  "+transferStatus(t,t.progress.received.load(),t.progress.total.load()),19,muted,680);
-            if(t.historyOnly && t.state != State::Complete)
-                ui.text(444,392,t.fromCloud?(!t.cloudFile.id.empty()?"中断任务 · 连接夸克后按 A 可断点续传":"历史记录缺少文件 ID · 请从网盘重新添加"):"历史记录 · 旧版直链记录，仅可查看或删除",18,muted,680);
+            if(t.historyOnly && t.state != State::Complete && t.error.empty())
+                ui.text(444,392,t.fromCloud?(!t.cloudFile.id.empty()?"在任务菜单选择「继续下载」即可恢复进度":"历史记录缺少文件 ID · 请从网盘重新添加"):"历史记录 · 旧版直链记录，仅可查看或删除",18,muted,680);
             if(!t.error.empty()){
                 ui.text(444,392,t.error,19,RGBA8_MAXALPHA(245,174,113),680);
                 if(t.error.find("23018")!=std::string::npos)
@@ -1487,32 +1500,32 @@ public:
             ui.roundRect(menuLeft-2,top-2,menuWidth+4,menuHeight()+4,ntream::theme::radiusCard,focus);
             ui.roundRect(menuLeft,top,menuWidth,menuHeight(),ntream::theme::radiusCard,panel);
             const bool group=!selectedGroup().empty();
-            ui.text(menuLeft+12,top+8,markedMenu?"勾选项目操作":group?"整组下载操作":"下载任务操作",20,white,menuWidth-24);
+            ui.text(menuLeft+12,top+8,markedMenu?"批量操作":group?"任务组":"任务管理",20,white,menuWidth-24);
             ui.filename(menuLeft+12,top+34,markedMenu?("已选 "+std::to_string(markedTasks.size())+" 项"):(group?groupLabel(*tasks[taskSelected]):tasks[taskSelected]->name),16,muted,menuWidth-24);
             const auto danger=RGBA8_MAXALPHA(250,145,123);
             for (std::size_t i=0;i<actions.size();++i) {
                 const int y=top+61+static_cast<int>(i)*menuRowHeight;
                 const auto action=actions[i];
                 if (i==selectedAction) ui.rect(menuLeft+8,y,menuWidth-16,35,focus);
-                const bool cancel=!markedMenu && tasks[taskSelected]->state==State::Waiting ||
-                    !markedMenu && tasks[taskSelected]->state==State::Running;
+                const bool cancel=!markedMenu && (tasks[taskSelected]->state==State::Waiting ||
+                    tasks[taskSelected]->state==State::Running);
                 const char* label=markedMenu?
                     (action==DownloadAction::MarkedInstall?"安装所选游戏":
-                     action==DownloadAction::MarkedPause?"暂停所选":
-                     action==DownloadAction::MarkedResume?"继续所选":
-                     action==DownloadAction::MarkedRetry?"续传所选":
-                     action==DownloadAction::MarkedRemove?"删除所选（含本地文件）":"取消选择") :
+                     action==DownloadAction::MarkedPause?"暂停下载":
+                     action==DownloadAction::MarkedResume?"继续下载":
+                     action==DownloadAction::MarkedRemove?"删除任务及文件":"取消选择") :
                     group ?
-                    (action==DownloadAction::Details?"查看文件":action==DownloadAction::Pause?"暂停整组":
-                     action==DownloadAction::ResumeBatch?"继续整组":action==DownloadAction::Retry?"续传整组":"删除整组") :
-                    action==DownloadAction::Details?"查看详情":
-                    action==DownloadAction::Retry?(tasks[taskSelected]->progress.received.load()>0?"继续下载（断点续传）":"重试下载"):
+                    (action==DownloadAction::Details?(gameExpanded(selectedGroup())?"收起列表":"展开列表"):
+                     action==DownloadAction::Pause?"全部暂停":
+                     action==DownloadAction::ResumeBatch?"全部继续":"删除任务组及文件") :
+                    action==DownloadAction::Details?"任务详情":
+                    action==DownloadAction::Retry?(tasks[taskSelected]->state==State::Failed?"重试":"继续下载"):
                     action==DownloadAction::Install?
                         (ntream::isGamePackageName(tasks[taskSelected]->name)?"安装游戏":"安装 NRO"):
-                    action==DownloadAction::InspectPackage?"检查 NSP/NSZ/XCI/XCZ 结构":
+                    action==DownloadAction::InspectPackage?"检查安装包":
                     action==DownloadAction::Pause?(tasks[taskSelected]->progress.pause.load()?"继续下载":"暂停下载"):
-                    cancel?"取消下载":"删除任务及本地文件";
-                ui.text(menuLeft+16,y+6,label,18,action==DownloadAction::Remove?danger:white,menuWidth-30);
+                    cancel?"取消下载":"删除任务及文件";
+                ui.text(menuLeft+16,y+6,label,18,(action==DownloadAction::Remove||action==DownloadAction::MarkedRemove)?danger:white,menuWidth-30);
             }
             ui.text(menuLeft+12,top+menuHeight()-27,"A 确定    B 返回",15,muted,menuWidth-24);
             }

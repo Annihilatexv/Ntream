@@ -303,6 +303,14 @@ public:
         loadSession();
         if(!session.empty())request();
     }
+    // A restored download can be selected before the cloud page is opened.
+    bool prepareDownloadSession() {
+        if(!sessionLoaded) restoreSessionForShare();
+        else if(!connected && !job && !session.empty()) request();
+        return connected || sessionCheckPending();
+    }
+    bool sessionConnected() const { return connected; }
+    bool hasSavedSession() const { return !session.empty(); }
     bool sessionCheckPending() const {return job && !connected && !job->login;}
     void show() {
         if(opened)return;
