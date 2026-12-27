@@ -487,6 +487,12 @@ class DownloadCenter {
     static constexpr int menuRowHeight = 40;
     std::string gameOf(const Task& t) const { return t.gameKey.empty()?gameKeyFor(t.relativeDirectory,t.name):t.gameKey; }
     bool gameExpanded(const std::string& key) const { return expandedGames.count(key)!=0; }
+    void pruneExpandedGames() {
+        for(auto it=expandedGames.begin();it!=expandedGames.end();) {
+            if(groupCount(*it)<2) it=expandedGames.erase(it);
+            else ++it;
+        }
+    }
     void toggleGameExpanded(const std::string& key) {
         if(!expandedGames.erase(key)) expandedGames.insert(key);
     }
@@ -521,6 +527,13 @@ class DownloadCenter {
             for(std::size_t i=0;i<rows.size();++i) if(gameOf(*tasks[rows[i]])==key) return i;
         }
         return 0;
+    }
+    // A collapsed group must select its visible header, not leave a hidden
+    // child as the action target. Rendering and input both use this mapping.
+    void normalizeSelectedTask(const std::vector<std::size_t>& rows) {
+        if(rows.empty()) { taskSelected=0; return; }
+        const auto pos=selectedRow(rows);
+        taskSelected=rows[std::min(pos,rows.size()-1)];
     }
     int menuTop() const {
         const auto selected = selectedRow(visibleTaskRows());
@@ -1043,7 +1056,9 @@ public:
             }))visible=false;
             return;
         }
+        pruneExpandedGames();
         const auto rows=visibleTaskRows();
+        normalizeSelectedTask(rows);
         auto rowSelection=selectedRow(rows);
         if (touched && x>=246) {
             if(y>=116 && y<160 && x>=1018 && x<ntream::theme::contentRight)
@@ -1065,7 +1080,10 @@ public:
             }
         }
         if (buttons & HidNpadButton_B) {
-            if(!expandedGames.empty()) expandedGames.clear();
+            if(!expandedGames.empty()) {
+                expandedGames.clear();
+                normalizeSelectedTask(visibleTaskRows());
+            }
             else if(returnToCloud){cloudPage=true;returnToCloud=false;notice.clear();}
             else visible=false;
             return;
@@ -1081,14 +1099,17 @@ public:
         if (buttons & HidNpadButton_Y) { toggleMarkAll(rows); return; }
         if (buttons & HidNpadButton_A) {
             if(!markedTasks.empty()){openActionMenu();return;}
+            // rowSelection is the canonical visible-row position. Resolve the
+            // real task index again after navigation so a hidden child cannot
+            // receive a group-header action after collapse.
+            taskSelected=rows[rowSelection];
             if(isGroupHeader(taskSelected)) {
                 const auto key=gameOf(*tasks[taskSelected]);
                 if(gameExpanded(key)){expandedGames.erase(key);notice="已折叠 "+key;}
                 else{
                     expandedGames.insert(key);notice="已展开 "+key;
-                    const auto first=std::find_if(tasks.begin(),tasks.end(),[&](const auto& t){return gameOf(*t)==key;});
-                    if(first!=tasks.end())taskSelected=static_cast<std::size_t>(first-tasks.begin());
                 }
+                normalizeSelectedTask(visibleTaskRows());
             } else openActionMenu();
         }
     }
@@ -1150,7 +1171,9 @@ public:
         const auto now=std::time(nullptr);
         std::tm today{};
         const bool hasToday=localtime_r(&now,&today)!=nullptr;
+        pruneExpandedGames();
         const auto rows=visibleTaskRows();
+        normalizeSelectedTask(rows);
         const auto current=selectedRow(rows);
         // Header summarises the group under the cursor (collapsed or expanded).
         const std::string headGroup=(!rows.empty() && rows[current]<tasks.size()) ? gameOf(*tasks[rows[current]]) : std::string();

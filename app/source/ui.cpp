@@ -477,12 +477,11 @@ void SearchUi::drawSidebar(int activeIndex, const std::string& version,
         }
     }
     if(collapsed) return;
-    // Button hints grouped in a card above the exit row. When the progress
-    // card is visible the hint card shifts up by the same height so the two
-    // never overlap and the exit row stays pinned at the bottom.
+    // Button hints are bottom-anchored above the exit row. Download progress
+    // is inline in the navigation item, so it never changes this geometry.
     if (hints && hintCount) {
         const int hintCardH = static_cast<int>(hintCount)*32 + 16;
-        const int hintTop = 720 - 52 - 8 - hintCardH - (hasProgress ? 58 + 8 : 0);
+        const int hintTop = 720 - 52 - 8 - hintCardH;
         roundRect(pad, hintTop, w-2*pad, hintCardH, ntream::theme::radiusCard, ntream::theme::card);
         for(std::size_t i=0;i<hintCount;++i)
             hintRow(pad+8, hintTop+8+static_cast<int>(i)*32, hints[i]);
