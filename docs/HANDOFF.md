@@ -1122,4 +1122,4 @@ CI #304 (52159036006, ca25150) build 与 host-tests 通过。已部署 Switch，
 ## v0.2.50 构建
 
 - CI run `52161924457`（提交 `8843065`）`build` 与 `host-tests` 均 success（新增 `tests/resume_state_test.cpp` 通过）。产物 `Ntream-v0.2.50`（ID `17997320442`），NRO 4,146,652 字节，SHA-256 `c248de4c695024ef263009a88b253b8c53564745d02086ac0e1ffa8c985d21a6`，内嵌 `Ntream/0.2.50`。
-- `.nro.new` 已上传至 `192.168.1.171:5000` 并回读一致，但替换正式 NRO 时遇 `553 Device or resource busy`（Ntream 运行中）；需用户退出 Ntream 后完成替换。
+- `.nro.new` 已上传至 `192.168.1.171:5000` 并回读一致，但替换正式 NRO 时遇 `553 Device or resource busy`（Ntream 运行中）；用户退出 Ntream 后，通过 swap.js 完成替换，备份 `Ntream-before-v0.2.50.nro`，最终回读哈希一致，部署完成。
