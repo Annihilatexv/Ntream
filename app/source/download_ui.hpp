@@ -903,16 +903,22 @@ public:
     bool open() const { return visible; }
     std::uint64_t accountGeneration() const { return cloud.accountGeneration(); }
     // Sidebar progress widget data: active task count and aggregate throughput.
-    struct ProgressSummary { unsigned active = 0, waiting = 0; std::uint64_t bytesPerSecond = 0; };
+    struct ProgressSummary { unsigned active = 0, waiting = 0; std::uint64_t bytesPerSecond = 0; unsigned percent=0; };
     void setParallelDownloads(int limit){parallelDownloads=std::clamp(limit,1,5);}
     ProgressSummary progressSummary() const {
         ProgressSummary s;
+        std::uint64_t received=0,total=0;
         for (const auto& t : tasks) {
             if(t->progress.pause.load())continue;
             if (t->state == State::Running) ++s.active;
             else if (t->state == State::Waiting) ++s.waiting;
             if(t->state==State::Running)s.bytesPerSecond+=t->currentRate;
+            if(t->state==State::Running || t->state==State::Waiting){
+                const auto size=t->progress.total.load();
+                total+=size;received+=std::min(size,t->progress.received.load());
+            }
         }
+        if(total)s.percent=static_cast<unsigned>(received*100/total);
         return s;
     }
     void restoreQuarkSession() { if(ready) cloud.restoreSessionForShare(); }
@@ -994,7 +1000,7 @@ public:
                 }
                 chosen->done.store(false);chosen->sampledAt=Clock::now();chosen->sampledBytes=0;chosen->currentRate=0;chosen->idleSeconds=0;
                 // libnx retains this address until the worker exits.
-                chosen->progress.rangeConnections=std::clamp(8/parallelDownloads,2,4);
+                chosen->progress.rangeConnections=std::clamp(16/parallelDownloads,2,8);
                 const auto created=threadCreate(&slot.thread,run,chosen,nullptr,512*1024,0x2c,-2);
                 if (R_SUCCEEDED(created) && R_SUCCEEDED(threadStart(&slot.thread))) {
                     slot.task=chosen;
@@ -1214,7 +1220,7 @@ public:
             if (percent) ui.rect(286,672,946*percent/100,4,accent);
         }
     }
-    void draw(SearchUi& ui, const std::string& version) {
+    void draw(SearchUi& ui, const std::string& version,bool concurrencyOpen=false,bool settingsSaved=true) {
         lastPaint=Clock::now();
         const std::uint32_t white=ntream::theme::textPrimary, muted=ntream::theme::textSecondary,
             textTertiary=ntream::theme::textTertiary,
@@ -1224,7 +1230,7 @@ public:
         {
             SearchUi::SidebarProgress sp;
             const auto sum = progressSummary();
-            sp.show = true; sp.active = sum.active; sp.waiting = sum.waiting; sp.bytesPerSecond = sum.bytesPerSecond;
+            sp.show = true; sp.active = sum.active; sp.waiting = sum.waiting; sp.bytesPerSecond = sum.bytesPerSecond; sp.percent=sum.percent;
             ui.drawSidebar(cloudPage?1:2, version,
                 cloudPage ? (!cloud.connectedSession().empty() ? static_cast<const char* const*>(cloudHintsConnected)
                                              : static_cast<const char* const*>(cloudHintsGuest))
@@ -1252,7 +1258,10 @@ public:
         ui.text(left+6,66,"下载中 "+std::to_string(summary.active)+"     排队 "+std::to_string(summary.waiting)+
             "     暂停 "+std::to_string(paused)+"     完成 "+std::to_string(completeCount),18,muted,560);
         if(attention)ui.text(left+536,66,std::to_string(attention)+" 项需处理",18,ntream::theme::gold,140);
-        ui.text(922,32,ntream::formatDownloadBytes(summary.bytesPerSecond)+"/s",25,accent,260,true);
+        ui.text(735,32,ntream::formatDownloadBytes(summary.bytesPerSecond)+"/s",25,accent,238,true);
+        ui.roundRect(1000,18,188,44,12,focus);
+        ui.text(1014,30,"R3 / 并发 "+std::to_string(parallelDownloads),18,accent,162);
+        if(!settingsSaved)ui.text(1000,73,"设置保存失败",15,muted,188);
         ui.roundRect(left,110,width,54,12,ntream::theme::sidebar);
         ui.text(left+16,124,markedTasks.empty()?"全部任务  "+std::to_string(tasks.size()):"已选  "+std::to_string(markedTasks.size())+" 项",19,white,360);
         const auto now=std::time(nullptr);
@@ -1492,6 +1501,18 @@ public:
             ui.text(458,490,"B 返回",22,accent,280);
             ui.roundRect(770,476,330,56,ntream::theme::radiusSmall,ntream::theme::rowDanger);
             ui.text(788,490,cancel?"A 确认取消":"A 确认删除",22,danger,300);
+        }
+        if(concurrencyOpen){
+            ui.blendRect(0,0,1280,720,ntream::theme::scrimColor(),ntream::theme::scrimAlpha());
+            ui.roundRect(490,250,510,238,18,panel);
+            ui.text(520,272,"同时下载任务数",24,white,350);
+            ui.roundRect(540,337,400,6,3,ntream::theme::track);
+            if(parallelDownloads>1)ui.roundRect(540,337,(parallelDownloads-1)*100,6,3,accent);
+            ui.roundRect(529+(parallelDownloads-1)*100,329,22,22,11,accent);
+            for(int i=0;i<5;++i)ui.text(535+i*100,361,std::to_string(i+1),17,muted,30);
+            ui.text(520,393,"降低上限后，已运行任务会继续。",16,muted,450);
+            ui.roundRect(824,421,152,51,12,focus);
+            ui.text(842,436,"A / B 完成",18,accent,120);
         }
         ui.end();
     }

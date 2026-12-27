@@ -29,7 +29,7 @@
 
 namespace {
 using namespace ntream;
-constexpr const char* Version = "0.2.37";
+constexpr const char* Version = "0.2.38";
 std::string readFile(const std::string& path, std::size_t limit) {
     std::ifstream file(path, std::ios::binary);
     if (!file) throw std::runtime_error("Cannot open configuration/resource file");
@@ -326,7 +326,7 @@ int main() {
     if (!ui.initialize()) {
         ui.close();
         consoleInit(nullptr);
-        std::printf("Ntream v0.2.37: graphics/shared font initialization failed. Press + to exit.\n");
+        std::printf("Ntream v0.2.38: graphics/shared font initialization failed. Press + to exit.\n");
         padConfigureInput(1, HidNpadStyleSet_NpadStandard);
         PadState fallbackPad;
         padInitializeDefault(&fallbackPad);
@@ -349,7 +349,7 @@ int main() {
     const bool romfsReady = R_SUCCEEDED(romfsInit());
     DownloadCenter downloads(networkReady);
     auto appSettings=settings::load();
-    bool settingsOpen=false, sliderTracking=false, settingsSaved=true;
+    bool settingsOpen=false, concurrencyOpen=false, sliderTracking=false, settingsSaved=true;
     downloads.setParallelDownloads(appSettings.parallelDownloads);
     auto saveSettings=[&]{
         settingsSaved=settings::save(ntream::theme::current(),appSettings.parallelDownloads);
@@ -877,6 +877,7 @@ int main() {
     // Used by both touch taps and the left-stick cycle, so both stay in sync
     // and the sidebar highlight always follows the visible page.
     auto switchSidebarTab=[&](int tab) {
+        concurrencyOpen=sliderTracking=false;
         settingsOpen=tab==3;
         if(settingsOpen){downloads.hide();detail=false;dirty=true;return;}
         if (downloads.open()) downloads.dismissCloudMenu();
@@ -972,7 +973,7 @@ int main() {
         if(std::abs(stick.y)<9000) sidebarStickHeld=false;
         const bool vertical=!sidebarStickHeld && std::abs(stick.y)>20000 && std::abs(stick.y)>std::abs(stick.x);
         if(vertical) sidebarStickHeld=true;
-        const bool canNavigate=!detail && !filterOpen && !pageJumpOpen && !loginOpen &&
+        const bool canNavigate=!concurrencyOpen && !detail && !filterOpen && !pageJumpOpen && !loginOpen &&
             !shareActionOpen && !shareDirOpen && !shareMenuOpen && downloads.sidebarNavigationReady();
         if(canNavigate && (vertical || (buttons & HidNpadButton_StickL))){
             const int direction=vertical && stick.y>0?-1:1;
@@ -994,10 +995,10 @@ int main() {
         // cross-page tap (press on one page, release on another) from leaving
         // a stale cloudTouch/touchHeld that delivers a bogus (0,0) tap and
         // eventually makes the sidebar stop responding.
-        if (newTouch && !screenshotViewer && !loginOpen && !pageJumpOpen &&
+        if (newTouch && !concurrencyOpen && !screenshotViewer && !loginOpen && !pageJumpOpen &&
             !(shareMenuOpen || shareActionOpen || shareDirOpen) &&
-            touchX < ntream::theme::sidebarWidth && touchY >= 132 && touchY < 356) {
-            const int tab = (touchY - 132) / 56;
+            touchX < ntream::theme::sidebarWidth && touchY >= 132 && touchY < 404) {
+            const int tab=touchY>=356?3:std::min(2,(touchY-132)/56);
             switchSidebarTab(tab);
             touchHeld = touching;
             if (downloads.open()) { downloads.draw(ui, Version); svcSleepThread(16000000); continue; }
@@ -1005,47 +1006,47 @@ int main() {
         if(settingsOpen){
             if(buttons&HidNpadButton_Plus)break;
             if(buttons&HidNpadButton_B){switchSidebarTab(0);touchHeld=touching;continue;}
-            const int x=ntream::theme::contentX+44, span=400;
-            int value=appSettings.parallelDownloads;
-            if(buttons&HidNpadButton_Left)--value;
-            if(buttons&HidNpadButton_Right)++value;
-            if(newTouch){
-                sliderTracking=touchX>=x-20 && touchX<=x+span+20 && touchY>=164 && touchY<=228;
-                if((touchX>=x && touchX<x+270 && touchY>=278 && touchY<322) ||
-                   (touchX>=1210 && touchY<78))toggleTheme();
-            }
-            if(touching && sliderTracking)value=1+(int(touch.touches[0].x)-x+50)/100;
-            if(!touching && sliderTracking){sliderTracking=false;saveSettings();}
-            value=std::clamp(value,1,5);
-            if(value!=appSettings.parallelDownloads){
-                appSettings.parallelDownloads=value;downloads.setParallelDownloads(value);
-                if(!sliderTracking)saveSettings();
-            }
+            const int x=ntream::theme::contentX+44;
+            if((buttons&HidNpadButton_A) || (newTouch && touchX>=x && touchX<x+270 && touchY>=140 && touchY<184))toggleTheme();
             touchHeld=touching;
             ui.begin();
             ui.rect(0,0,1280,720,ntream::theme::backdrop);
-            const char* hints[]={"←/→  并发","B  返回","+  退出"};
+            const char* hints[]={"A  切换主题","B  返回"};
             const auto sum=downloads.progressSummary();
-            const SearchUi::SidebarProgress sp{true,sum.active,sum.waiting,sum.bytesPerSecond};
+            const SearchUi::SidebarProgress sp{true,sum.active,sum.waiting,sum.bytesPerSecond,sum.percent};
             ui.drawSidebar(3,Version,hints,2,&sp);
             const auto fg=ntream::theme::textPrimary, muted=ntream::theme::textSecondary, accent=ntream::theme::accent;
             ui.text(x-32,34,"设置",34,fg,480);
-            ui.roundRect(x-32,98,ntream::theme::contentW-24,254,18,ntream::theme::card);
-            ui.text(x,120,"同时下载任务数",22,fg,320);
-            ui.text(x+span+28,181,std::to_string(value)+" 项",22,accent,100);
-            ui.roundRect(x,191,span,6,3,ntream::theme::track);
-            if(value>1)ui.roundRect(x,191,100*(value-1),6,3,accent);
-            ui.roundRect(x+100*(value-1)-11,183,22,22,11,accent);
-            for(int i=0;i<5;++i)ui.text(x+100*i-4,212,std::to_string(i+1),16,muted,30);
-            ui.text(x,244,"降低上限后，已运行任务会继续完成。",17,muted,620);
-            ui.roundRect(x,278,270,44,12,ntream::theme::focus);
-            ui.text(x+12,288,ntream::theme::current()==ntream::theme::Mode::Dark?"主题 · 深色":"主题 · 浅色",19,fg,240);
-            ui.roundRect(x-32,374,ntream::theme::contentW-24,148,18,ntream::theme::card);
-            ui.text(x,396,"关于 Ntream",24,fg,450);
-            ui.text(x,438,std::string("版本 ")+Version+"   ·   Nintendo Switch",18,muted,600);
-            ui.text(x,472,"GitHub · Annihilatexv/Ntream",17,muted,600);
-            if(!settingsSaved)ui.text(x,554,"设置写入失败，请检查 SD 卡",18,accent,600);
+            ui.roundRect(x-32,98,ntream::theme::contentW-24,112,18,ntream::theme::card);
+            ui.roundRect(x,140,270,44,12,ntream::theme::focus);
+            ui.text(x+12,150,ntream::theme::current()==ntream::theme::Mode::Dark?"主题 · 深色":"主题 · 浅色",19,fg,240);
+            ui.roundRect(x-32,230,ntream::theme::contentW-24,148,18,ntream::theme::card);
+            ui.text(x,252,"关于 Ntream",24,fg,450);
+            ui.text(x,294,std::string("版本 ")+Version+"   ·   Nintendo Switch",18,muted,600);
+            ui.text(x,328,"GitHub · Annihilatexv/Ntream",17,muted,600);
+            if(!settingsSaved)ui.text(x,408,"设置写入失败，请检查 SD 卡",18,accent,600);
             ui.end();dirty=true;svcSleepThread(33000000);continue;
+        }
+        if(downloads.open() && downloads.sidebarIndex()==2 && downloads.sidebarNavigationReady() &&
+            (concurrencyOpen || (buttons&HidNpadButton_StickR) || (newTouch && touchX>=1000 && touchX<1188 && touchY>=18 && touchY<62))){
+            if(buttons&HidNpadButton_Plus)break;
+            if(!concurrencyOpen){concurrencyOpen=true;sliderTracking=false;}
+            else {
+                auto value=appSettings.parallelDownloads;
+                if(buttons&HidNpadButton_Left)--value;
+                if(buttons&HidNpadButton_Right)++value;
+                if(newTouch)sliderTracking=touchX>=525 && touchX<=955 && touchY>=312 && touchY<=383;
+                if(touching && sliderTracking)value=1+(int(touch.touches[0].x)-540+50)/100;
+                if(!touching)sliderTracking=false;
+                value=std::clamp(value,1,5);
+                if(value!=appSettings.parallelDownloads){appSettings.parallelDownloads=value;downloads.setParallelDownloads(value);}
+                if((buttons&(HidNpadButton_A|HidNpadButton_B)) ||
+                    (newTouch && touchX>=824 && touchX<=976 && touchY>=421 && touchY<472)){
+                    concurrencyOpen=false;saveSettings();
+                }
+            }
+            downloads.draw(ui,Version,concurrencyOpen,settingsSaved);
+            touchHeld=touching;svcSleepThread(33000000);continue;
         }
         if (downloads.open()) {
             if (buttons & HidNpadButton_Plus) break;
@@ -1840,7 +1841,7 @@ int main() {
             {
                 SearchUi::SidebarProgress sp;
                 const auto sum = downloads.progressSummary();
-                sp.show = true; sp.active = sum.active; sp.waiting = sum.waiting; sp.bytesPerSecond = sum.bytesPerSecond;
+                sp.show = true; sp.active = sum.active; sp.waiting = sum.waiting; sp.bytesPerSecond = sum.bytesPerSecond; sp.percent=sum.percent;
                 ui.drawSidebar(activeSidebar, Version, hints,
                     detail ? (detailPlain ? 5 : 6) : (favoritesOnly ? 4 : mode == BrowseMode::Search ? 5 : 8), &sp);
             }

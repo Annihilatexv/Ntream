@@ -455,7 +455,7 @@ void SearchUi::drawSidebar(int activeIndex, const std::string& version,
     const char* labels[]={"游戏源","我的网盘","下载任务","设置"};
     const int kinds[]={0,2,3,16};
     for(int i=0;i<4;++i){
-        const int y=132+i*56; const bool active=i==activeIndex;
+        const int y=i==3?356:132+i*56; const bool active=i==activeIndex;
         if(collapsed){
             if(active){ roundRect(6,y, w-12, 48, ntream::theme::radiusPill, ntream::theme::accent, 48); rect(6,y+12,4,24,ntream::theme::accent); }
             icon((w-30)/2, y+10, 30, kinds[i], active?ntream::theme::accent:ntream::theme::textSecondary);
@@ -463,16 +463,17 @@ void SearchUi::drawSidebar(int activeIndex, const std::string& version,
                 text(6, y+34, std::to_string(progress.active), 12, ntream::theme::accent, w-12, true);
             continue;
         }
-        if(active){ roundRect(pad-4, y, w-2*pad+8, 48, ntream::theme::radiusPill, ntream::theme::accent, 48); rect(pad-4,y+12,4,24,ntream::theme::accent); }
+        if(active || (i==2 && hasProgress)){ roundRect(pad-4, y, w-2*pad+8, i==2 && hasProgress?102:48, ntream::theme::radiusPill, active?ntream::theme::accent:ntream::theme::card,active?48:255); if(active)rect(pad-4,y+12,4,24,ntream::theme::accent); }
         icon(pad+8, y+10, 28, kinds[i], active?ntream::theme::accent:ntream::theme::textSecondary);
         if (i==2 && hasProgress) {
             text(pad+44,y+11,labels[i],20,active?ntream::theme::accent:ntream::theme::textSecondary,w-pad-52);
             const int inner=w-2*pad-16;
-            roundRect(pad,354,w-2*pad,60,12,ntream::theme::card);
             const auto rate=ntream::formatDownloadBytes(progress.bytesPerSecond)+"/s";
-            text(pad+8,360,rate,textWidth(rate,18)>inner?14:18,ntream::theme::accent,inner);
+            text(pad+8,286,rate,textWidth(rate,18)>inner?14:18,ntream::theme::accent,inner);
             const auto counts="下载 "+std::to_string(progress.active)+"   排队 "+std::to_string(progress.waiting);
-            text(pad+8,387,counts,13,ntream::theme::textSecondary,inner);
+            text(pad+8,310,counts,13,ntream::theme::textSecondary,inner);
+            roundRect(pad+8,333,inner,4,2,ntream::theme::track);
+            if(progress.percent)roundRect(pad+8,333,inner*static_cast<int>(progress.percent)/100,4,2,ntream::theme::accent);
         } else {
             text(pad+44, y+11, labels[i], 20, active?ntream::theme::accent:ntream::theme::textSecondary, w-pad-44-8);
         }
@@ -481,11 +482,11 @@ void SearchUi::drawSidebar(int activeIndex, const std::string& version,
     // Button hints are bottom-anchored above the exit row. Download progress
     // is inline in the navigation item, so it never changes this geometry.
     if (hints && hintCount) {
-        const int hintCardH = static_cast<int>(hintCount)*32 + 16;
+        const int hintCardH = static_cast<int>(hintCount)*29 + 16;
         const int hintTop = 720 - 52 - 8 - hintCardH;
         roundRect(pad, hintTop, w-2*pad, hintCardH, ntream::theme::radiusCard, ntream::theme::card);
         for(std::size_t i=0;i<hintCount;++i)
-            hintRow(pad+8, hintTop+8+static_cast<int>(i)*32, hints[i]);
+            hintRow(pad+8, hintTop+8+static_cast<int>(i)*29, hints[i]);
     }
     // Exit row.
     roundRect(pad, 720-52, w-2*pad, 44, ntream::theme::radiusCard, ntream::theme::card, 190);

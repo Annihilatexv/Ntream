@@ -58,6 +58,7 @@ public:
         unsigned active = 0;        // tasks currently transferring
         unsigned waiting = 0;       // tasks queued behind them
         std::uint64_t bytesPerSecond = 0;
+        unsigned percent=0;
     };
     void drawSidebar(int activeIndex, const std::string& version,
                      const char* const* hints = nullptr, std::size_t hintCount = 0,
