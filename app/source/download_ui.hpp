@@ -999,12 +999,16 @@ public:
                     chosen->authorizing.store(true);
                 }
                 chosen->done.store(false);chosen->sampledAt=Clock::now();chosen->sampledBytes=0;chosen->currentRate=0;chosen->idleSeconds=0;
-                // Keep the total connection budget bounded: each task gets
-                // 8/parallelDownloads lanes (default 2 tasks → 4 lanes each),
-                // matching the stable four-range configuration measured on
-                // device. Over-subscribing lanes destabilizes the Switch TLS
-                // layer and cascades back to two connections.
-                chosen->progress.rangeConnections=std::clamp(8/std::max(1,parallelDownloads),2,4);
+                // Total connection budget stays at 4 (the stable four-range
+                // config measured on device). A single queued task gets all 4
+                // lanes; several tasks share them, so two concurrent tasks run
+                // 2 lanes each instead of 8 total connections — which
+                // destabilizes the Switch TLS/socket layer and collapses
+                // throughput (single-file fast, group slow).
+                const int demand=static_cast<int>(std::count_if(tasks.begin(),tasks.end(),[](const auto& task){
+                    return (task->state==State::Running || task->state==State::Waiting) && !task->progress.pause.load();
+                }));
+                chosen->progress.rangeConnections=std::clamp(4/std::max(1,std::min(demand,parallelDownloads)),2,4);
                 const auto created=threadCreate(&slot.thread,run,chosen,nullptr,512*1024,0x2c,-2);
                 if (R_SUCCEEDED(created) && R_SUCCEEDED(threadStart(&slot.thread))) {
                     slot.task=chosen;

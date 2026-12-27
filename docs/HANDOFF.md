@@ -1046,3 +1046,11 @@ Actions #290 (52099617195) build 和 host-tests 通过，v0.2.39 已部署并回
 
 - CI run `52132758353`（提交 `3077541`）`build` 与 `host-tests` 均 success。产物 `Ntream-v0.2.42`（ID `17985228654`），NRO 4,130,268 字节，SHA-256 `5371eefd83549f1530b9636c5ee66d884cedeade14a69212b29494239f43713f`，内嵌 `Ntream/0.2.42`。
 - 已部署至 `192.168.1.171:5000`，上传/最终回读哈希一致；旧版备份 `Ntream-before-v0.2.42.nro`。待真机复测：`download-live.log` 应显示 `4 lanes`，若仍回退则 `download-fallback.log` 会给出失败原因。
+
+## v0.2.43
+
+- 真机反馈：单文件下载速度正常，按组下载明显变慢（且可能因文件大被放大）。根因：`rangeConnections = 8/parallelDownloads` 在默认 2 任务并发时每任务 4 路 = **8 个并发 TLS 连接**，Switch TLS/socket 层扛不住 8 连接（单文件只有 4 连接所以正常），吞吐反而崩溃。
+- 修复：总连接预算固定为 4（历史实测最快稳定点）。`rangeConnections = clamp(4/min(demand, parallelDownloads), 2, 4)`：单任务（demand=1）4 路；多任务（demand≥2）每任务 2 路，2 并发合计 4 连接，与单文件一致。
+- 暂停可靠性：`CURLOPT_LOW_SPEED_TIME` 从 120s 改为 0（禁用）。原来暂停（CURL_WRITEFUNC_PAUSE）会使平均速度归零，120s 后触发低速超时把暂停的任务判失败；禁用后暂停/继续可长期可靠（连接建立仍由 CONNECTTIMEOUT 守护，卡死可手动取消）。
+- 按组暂停/继续入口已存在：下载页组头按 A → 操作菜单 →「暂停整组 / 继续整组」；组头与文件行状态栏显示「已暂停」。
+- 版本号同步 0.2.43。

@@ -476,7 +476,7 @@ bool downloadRanges(CURL* base, const std::string& session, Writer& writer, std:
                         int laneRetries=0;
                         for(int i=0;i<lanes;++i)laneRetries+=retries[i];
                         const double sdSeconds=std::chrono::duration<double>(writer.rangeWriteTime-previousWriteTime).count();
-                        std::fprintf(log,"Ntream 0.2.42 | %d lanes, %d running, %d retries, %ld new connections | %.0f B/s | %s | SD writes %.1f%%\n",
+                        std::fprintf(log,"Ntream 0.2.43 | %d lanes, %d running, %d retries, %ld new connections | %.0f B/s | %s | SD writes %.1f%%\n",
                             lanes,running,laneRetries,connections,(writer.written-sampledBytes)/sampleSeconds,
                             preallocated?"direct SD writes":"segment files",100*sdSeconds/sampleSeconds);
                         std::fclose(log);
@@ -682,7 +682,12 @@ static DownloadResult transferFile(const std::string& url,const std::string& dir
         // aggregate throughput — the opposite of what range downloads want.
         if (session) option(CURLOPT_HTTP_VERSION,CURL_HTTP_VERSION_1_1);
         option(CURLOPT_LOW_SPEED_LIMIT,1L);
-        option(CURLOPT_LOW_SPEED_TIME,session ? 120L : 45L);
+        // Low-speed timeout disabled: pausing a transfer (CURL_WRITEFUNC_PAUSE)
+        // drives the average speed to zero and would otherwise trip the 120s
+        // low-speed timeout and fail paused downloads. Connection setup is
+        // still guarded by CONNECTTIMEOUT; a stalled stream is recoverable via
+        // the user's cancel button.
+        option(CURLOPT_LOW_SPEED_TIME,0L);
         option(CURLOPT_MAXFILESIZE_LARGE,static_cast<curl_off_t>(limit));
         // Match the transfer request in Piz-liu/switch-cloud-quark (MIT).
         constexpr const char* kQuarkDriveUserAgent =
@@ -693,7 +698,7 @@ static DownloadResult transferFile(const std::string& url,const std::string& dir
         const auto host = std::string_view(url).substr(8, hostEnd - 8);
         const auto isQuark = host == "quark.cn" ||
             (host.size() > 9 && host.substr(host.size() - 9) == ".quark.cn");
-        option(CURLOPT_USERAGENT,session && isQuark ? kQuarkDriveUserAgent : "Ntream/0.2.42");
+        option(CURLOPT_USERAGENT,session && isQuark ? kQuarkDriveUserAgent : "Ntream/0.2.43");
         option(CURLOPT_HEADERFUNCTION,&recordResponse);
         option(CURLOPT_HEADERDATA,&writer);
         option(CURLOPT_WRITEFUNCTION,&receive);
@@ -726,7 +731,7 @@ static DownloadResult transferFile(const std::string& url,const std::string& dir
 #ifdef NTREAM_SWITCH
                 if(session && tryRange){
                     if(auto* log=std::fopen("sdmc:/switch/Ntream/download-live.log","w")){
-                        std::fputs("Ntream 0.2.42 | switched to single connection\n",log);
+                        std::fputs("Ntream 0.2.43 | switched to single connection\n",log);
                         std::fclose(log);
                     }
                 }
@@ -762,7 +767,7 @@ static DownloadResult transferFile(const std::string& url,const std::string& dir
 #ifdef NTREAM_SWITCH
     if (session && !progress.cancel.load() && (error.empty() || tryRange)) {
         if (auto* log = std::fopen("sdmc:/switch/Ntream/download-speed.log", "w")) {
-            std::fprintf(log, "Ntream 0.2.42\nMode: %s\nCompleted: %d\nRanges: %d\n",
+            std::fprintf(log, "Ntream 0.2.43\nMode: %s\nCompleted: %d\nRanges: %d\n",
                 ranged ? (speeds.lanes == 8 ? "eight ranges" : speeds.lanes == 6 ? "six ranges" : speeds.lanes == 4 ? "four ranges" : "two ranges") :
                     tryRange ? "single fallback" : "single",
                 error.empty() ? 1 : 0, speeds.lanes);
@@ -788,7 +793,7 @@ static DownloadResult transferFile(const std::string& url,const std::string& dir
 #ifdef NTREAM_SWITCH
             // Keep only the latest failed transfer. Never write request headers or URLs.
             if (auto* log = std::fopen("sdmc:/switch/Ntream/download-diagnostic.log", "w")) {
-                std::fprintf(log, "Ntream 0.2.42%s\nResponse statuses:", summary.c_str());
+                std::fprintf(log, "Ntream 0.2.43%s\nResponse statuses:", summary.c_str());
                 for (std::size_t i = 0; i < writer.responseCount; ++i)
                     std::fprintf(log, " %ld", writer.responses[i]);
                 std::fprintf(log, "\nExpected bytes: %llu\nWritten bytes: %llu\n",
