@@ -131,6 +131,22 @@ int main(int argc, char** argv) {
     forceSegments = true;
     check(ntream::downloadAuthorizedHttps(base+"range",dir,"collision.bin",transfer,scoped,rangeFixture.size(),ca).ok(),
           "orphan segments do not force fallback");
+    constexpr std::size_t largeSize = 49 * 1024 * 1024 + 7;
+    for (bool segments : {true,false}) {
+        forceSegments = segments;
+        const std::string filename = segments ? "windows-seg.bin" : "windows-direct.bin";
+        check(ntream::downloadAuthorizedHttps(base+"windows",dir,filename,transfer,scoped,largeSize,ca).ok(),
+              "bounded HTTP windows without fallback");
+        std::ifstream stream(dir+"/"+filename,std::ios::binary);
+        std::size_t offset = 0;
+        char buffer[16384];
+        bool correct = true;
+        while (stream.read(buffer,sizeof(buffer)) || stream.gcount()) {
+            for (std::streamsize j=0;j<stream.gcount();++j)
+                if (static_cast<unsigned char>(buffer[j]) != (offset++ % 256)) correct = false;
+        }
+        check(correct && offset==largeSize && transfer.received.load()==largeSize,"window boundaries and progress");
+    }
     forceSegments = false;
     std::ifstream merged(dir+"/collision.bin",std::ios::binary);
     check(std::string(std::istreambuf_iterator<char>(merged),{}) == rangeFixture, "exact merged bytes");

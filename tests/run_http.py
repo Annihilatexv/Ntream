@@ -15,6 +15,28 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if self.headers.get('Cookie'):
             self.send_error(403)
             return
+        if self.path == '/windows':
+            total = 49 * 1024 * 1024 + 7
+            value = self.headers.get('Range')
+            if not value:
+                self.send_error(400)
+                return
+            start, end = map(int, value.removeprefix('bytes=').split('-'))
+            length = end - start + 1
+            if length > 16 * 1024 * 1024 or end >= total:
+                self.send_error(416)
+                return
+            self.send_response(206)
+            self.send_header('Content-Range', f'bytes {start}-{end}/{total}')
+            self.send_header('Content-Length', str(length))
+            self.end_headers()
+            block = bytes(range(256)) * 257
+            while length:
+                n = min(length, 65536)
+                self.wfile.write(block[start % 256:start % 256 + n])
+                start += n
+                length -= n
+            return
         if self.path == '/requires-referer' and self.headers.get('Referer') != 'https://pan.quark.cn/':
             self.send_error(403)
             return
