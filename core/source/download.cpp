@@ -573,7 +573,7 @@ static DownloadResult transferFile(const std::string& url,const std::string& dir
         return {"Cannot create temporary file (SD error " + std::to_string(openError) + ")"};
     }
     if (fd < 0) return {"Too many temporary files for this download"};
-    Writer writer{fd,progress,session?expected:limit,0,{},0,false,false,false,false,0,0,0,0,{},0};
+    Writer writer{fd,progress,session?expected:limit};
     writer.expectedKnown=session!=nullptr;
     CURL* curl = curl_easy_init();
     CURLcode code = CURLE_FAILED_INIT;
