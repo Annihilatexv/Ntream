@@ -455,15 +455,15 @@ void SearchUi::drawSidebar(int activeIndex, const std::string& version,
     const char* labels[]={"游戏源","我的网盘","下载任务","设置"};
     const int kinds[]={0,2,3,16};
     for(int i=0;i<4;++i){
-        const int y=i==3?356:132+i*56; const bool active=i==activeIndex;
+        const int y=i==3?668:132+i*56; const bool active=i==activeIndex;
         if(collapsed){
-            if(active){ roundRect(6,y, w-12, 48, ntream::theme::radiusPill, ntream::theme::accent, 48); rect(6,y+12,4,24,ntream::theme::accent); }
+            if(active){ roundRect(6,y, w-12, 48, i==2?12:ntream::theme::radiusPill, ntream::theme::accent, 48); rect(6,y+12,4,24,ntream::theme::accent); }
             icon((w-30)/2, y+10, 30, kinds[i], active?ntream::theme::accent:ntream::theme::textSecondary);
             if (i==2 && hasProgress)
                 text(6, y+34, std::to_string(progress.active), 12, ntream::theme::accent, w-12, true);
             continue;
         }
-        if(active || (i==2 && hasProgress)){ roundRect(pad-4, y, w-2*pad+8, i==2 && hasProgress?102:48, ntream::theme::radiusPill, active?ntream::theme::accent:ntream::theme::card,active?48:255); if(active)rect(pad-4,y+12,4,24,ntream::theme::accent); }
+        if(active || (i==2 && hasProgress)){ roundRect(pad-4, y, w-2*pad+8, i==2 && hasProgress?102:48, i>=2?12:ntream::theme::radiusPill, active?ntream::theme::focus:ntream::theme::card,255); if(active)rect(pad-4,y+12,4,24,ntream::theme::accent); }
         icon(pad+8, y+10, 28, kinds[i], active?ntream::theme::accent:ntream::theme::textSecondary);
         if (i==2 && hasProgress) {
             text(pad+44,y+11,labels[i],20,active?ntream::theme::accent:ntream::theme::textSecondary,w-pad-52);
@@ -479,19 +479,12 @@ void SearchUi::drawSidebar(int activeIndex, const std::string& version,
         }
     }
     if(collapsed) return;
-    // Button hints are bottom-anchored above the exit row. Download progress
-    // is inline in the navigation item, so it never changes this geometry.
-    if (hints && hintCount) {
-        const int hintCardH = static_cast<int>(hintCount)*29 + 16;
-        const int hintTop = 720 - 52 - 8 - hintCardH;
-        roundRect(pad, hintTop, w-2*pad, hintCardH, ntream::theme::radiusCard, ntream::theme::card);
-        for(std::size_t i=0;i<hintCount;++i)
-            hintRow(pad+8, hintTop+8+static_cast<int>(i)*29, hints[i]);
-    }
-    // Exit row.
-    roundRect(pad, 720-52, w-2*pad, 44, ntream::theme::radiusCard, ntream::theme::card, 190);
-    text(pad+14, 720-41, "+", 22, ntream::theme::textTertiary, 22);
-    text(pad+40, 720-40, "退出", 16, ntream::theme::textTertiary, w-pad-40-8);
+    const int hintCardH=static_cast<int>(hintCount+1)*28+12;
+    const int hintTop=658-hintCardH;
+    roundRect(pad,hintTop,w-2*pad,hintCardH,ntream::theme::radiusCard,ntream::theme::card);
+    for(std::size_t i=0;hints && i<hintCount;++i)
+        hintRow(pad+8,hintTop+6+static_cast<int>(i)*28,hints[i]);
+    hintRow(pad+8,hintTop+6+static_cast<int>(hintCount)*28,"+  退出");
 }
 void SearchUi::themedIcon(int x, int y, int kind, std::uint32_t color) {
     icon(x, y, ntream::icons::Size, kind, color);

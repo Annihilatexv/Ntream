@@ -29,7 +29,7 @@
 
 namespace {
 using namespace ntream;
-constexpr const char* Version = "0.2.38";
+constexpr const char* Version = "0.2.39";
 std::string readFile(const std::string& path, std::size_t limit) {
     std::ifstream file(path, std::ios::binary);
     if (!file) throw std::runtime_error("Cannot open configuration/resource file");
@@ -326,7 +326,7 @@ int main() {
     if (!ui.initialize()) {
         ui.close();
         consoleInit(nullptr);
-        std::printf("Ntream v0.2.38: graphics/shared font initialization failed. Press + to exit.\n");
+        std::printf("Ntream v0.2.39: graphics/shared font initialization failed. Press + to exit.\n");
         padConfigureInput(1, HidNpadStyleSet_NpadStandard);
         PadState fallbackPad;
         padInitializeDefault(&fallbackPad);
@@ -997,8 +997,8 @@ int main() {
         // eventually makes the sidebar stop responding.
         if (newTouch && !concurrencyOpen && !screenshotViewer && !loginOpen && !pageJumpOpen &&
             !(shareMenuOpen || shareActionOpen || shareDirOpen) &&
-            touchX < ntream::theme::sidebarWidth && touchY >= 132 && touchY < 404) {
-            const int tab=touchY>=356?3:std::min(2,(touchY-132)/56);
+            touchX < ntream::theme::sidebarWidth && ((touchY>=132 && touchY<346) || (touchY>=668 && touchY<716))) {
+            const int tab=touchY>=668?3:std::min(2,(touchY-132)/56);
             switchSidebarTab(tab);
             touchHeld = touching;
             if (downloads.open()) { downloads.draw(ui, Version); svcSleepThread(16000000); continue; }

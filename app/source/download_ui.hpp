@@ -1000,7 +1000,10 @@ public:
                 }
                 chosen->done.store(false);chosen->sampledAt=Clock::now();chosen->sampledBytes=0;chosen->currentRate=0;chosen->idleSeconds=0;
                 // libnx retains this address until the worker exits.
-                chosen->progress.rangeConnections=std::clamp(16/parallelDownloads,2,8);
+                const int demand=static_cast<int>(std::count_if(tasks.begin(),tasks.end(),[](const auto& task){
+                    return (task->state==State::Running || task->state==State::Waiting) && !task->progress.pause.load();
+                }));
+                chosen->progress.rangeConnections=std::clamp(16/std::max(1,std::min(demand,parallelDownloads)),2,8);
                 const auto created=threadCreate(&slot.thread,run,chosen,nullptr,512*1024,0x2c,-2);
                 if (R_SUCCEEDED(created) && R_SUCCEEDED(threadStart(&slot.thread))) {
                     slot.task=chosen;
@@ -1366,8 +1369,8 @@ public:
             if (total) {
                 const auto percent=static_cast<int>(std::min(100.0,100.0*received/total));
                 const int trackW=1252-textX;
-                ui.roundRect(textX,y+53,trackW,4,2,ntream::theme::track);
-                if (percent) ui.roundRect(textX,y+53,trackW*percent/100,4,2,accent);
+                ui.roundRect(textX,y+51,trackW,6,3,ntream::theme::track);
+                if (percent) ui.roundRect(textX,y+51,std::max(3,trackW*percent/100),6,3,statusColor);
             }
         }
         if(rows.empty())ui.text(ntream::theme::contentX+26,285,"暂无任务。请从「我的网盘」选择要下载的文件。",23,muted,920);
@@ -1382,6 +1385,21 @@ public:
             ui.text(ntream::theme::contentX+6,650,historyError ? "下载历史保存失败，请检查 SD 卡" : notice,16,muted,950);
         }
         ui.roundRect(ntream::theme::contentX,668,ntream::theme::contentW,44,ntream::theme::radiusSmall,ntream::theme::sidebar,230);
+        if(!rows.empty()){
+            const auto key=gameOf(*tasks[rows[current].index]);
+            std::uint64_t groupBytes=0,groupReceived=0;
+            for(const auto& member:tasks)if(gameOf(*member)==key){
+                const auto size=member->progress.total.load();
+                groupBytes+=size;
+                groupReceived+=std::min(size,member->progress.received.load());
+            }
+            if(groupBytes){
+                const int barWidth=width-28;
+                ui.roundRect(left+14,709,barWidth,3,1,ntream::theme::track);
+                const int fill=static_cast<int>(barWidth*groupReceived/groupBytes);
+                if(fill)ui.roundRect(left+14,709,fill,3,1,accent);
+            }
+        }
         ui.text(left+14,679,expandedGames.empty()?"B  返回":"B  收起",17,muted,150);
         if(!rows.empty()){
             ui.text(446,679,"X  勾选",17,white,130);
