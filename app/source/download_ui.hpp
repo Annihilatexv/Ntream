@@ -42,6 +42,7 @@ class DownloadCenter {
         State state = State::Waiting;
         Clock::time_point sampledAt{};
         std::uint64_t sampledBytes = 0, currentRate = 0;
+        double idleSeconds=0;
     };
     static constexpr const char* root = "sdmc:/downloads";
     static bool validRelativeDirectory(const std::string& value) {
@@ -507,33 +508,39 @@ class DownloadCenter {
         for(std::size_t i=0;i<index;++i) if(gameOf(*tasks[i])==key) return false;
         return true;
     }
-    std::vector<std::size_t> visibleTaskRows() const {
-        std::vector<std::size_t> rows;
+    struct TaskRow { std::size_t index; bool group; };
+    bool selectedGroupRow=true;
+    std::vector<TaskRow> visibleTaskRows() const {
+        std::vector<TaskRow> rows;
         std::set<std::string> seen;
         for(std::size_t i=0;i<tasks.size();++i) {
             const auto key=gameOf(*tasks[i]);
             if(!seen.insert(key).second)continue;
-            rows.push_back(i);
-            if(groupCount(key)>1 && gameExpanded(key))
-                for(std::size_t j=i+1;j<tasks.size();++j)
-                    if(gameOf(*tasks[j])==key)rows.push_back(j);
+            const bool group=isGroupHeader(i);
+            rows.push_back({i,group});
+            if(group && gameExpanded(key))
+                for(std::size_t j=i;j<tasks.size();++j)
+                    if(gameOf(*tasks[j])==key)rows.push_back({j,false});
         }
         return rows;
     }
-    std::size_t selectedRow(const std::vector<std::size_t>& rows) const {
-        for(std::size_t i=0;i<rows.size();++i) if(rows[i]==taskSelected) return i;
+    std::size_t selectedRow(const std::vector<TaskRow>& rows) const {
+        for(std::size_t i=0;i<rows.size();++i)
+            if(rows[i].index==taskSelected && rows[i].group==selectedGroupRow)return i;
+        for(std::size_t i=0;i<rows.size();++i)if(rows[i].index==taskSelected)return i;
         if(taskSelected<tasks.size()){
             const auto key=gameOf(*tasks[taskSelected]);
-            for(std::size_t i=0;i<rows.size();++i) if(gameOf(*tasks[rows[i]])==key) return i;
+            for(std::size_t i=0;i<rows.size();++i)if(gameOf(*tasks[rows[i].index])==key)return i;
         }
         return 0;
     }
-    // A collapsed group must select its visible header, not leave a hidden
-    // child as the action target. Rendering and input both use this mapping.
-    void normalizeSelectedTask(const std::vector<std::size_t>& rows) {
-        if(rows.empty()) { taskSelected=0; return; }
-        const auto pos=selectedRow(rows);
-        taskSelected=rows[std::min(pos,rows.size()-1)];
+    void selectRow(const TaskRow& row) {
+        taskSelected=row.index;
+        selectedGroupRow=row.group;
+    }
+    void normalizeSelectedTask(const std::vector<TaskRow>& rows) {
+        if(rows.empty()){taskSelected=0;selectedGroupRow=true;return;}
+        selectRow(rows[selectedRow(rows)]);
     }
     int menuTop() const {
         const auto selected = selectedRow(visibleTaskRows());
@@ -554,20 +561,20 @@ class DownloadCenter {
     std::string selectedGroup() const {
         if(taskSelected>=tasks.size())return {};
         const auto key=gameOf(*tasks[taskSelected]);
-        return groupCount(key)>1 && isGroupHeader(taskSelected) ? key : std::string();
+        return selectedGroupRow && isGroupHeader(taskSelected) ? key : std::string();
     }
-    bool rowMarked(std::size_t index) const {
+    bool rowMarked(std::size_t index,bool group) const {
         if(index>=tasks.size())return false;
-        if(!isGroupHeader(index))return markedTasks.count(index)!=0;
+        if(!group)return markedTasks.count(index)!=0;
         const auto key=gameOf(*tasks[index]);
         for(std::size_t i=0;i<tasks.size();++i)
             if(gameOf(*tasks[i])==key && !markedTasks.count(i))return false;
         return true;
     }
-    void toggleMark(std::size_t index) {
+    void toggleMark(std::size_t index,bool group) {
         if(index>=tasks.size())return;
         std::vector<std::size_t> indices{index};
-        if(isGroupHeader(index)) {
+        if(group) {
             const auto key=gameOf(*tasks[index]);indices.clear();
             for(std::size_t i=0;i<tasks.size();++i)if(gameOf(*tasks[i])==key)indices.push_back(i);
         }
@@ -575,7 +582,7 @@ class DownloadCenter {
         for(auto i:indices)if(all)markedTasks.erase(i);else markedTasks.insert(i);
         notice="已选择 "+std::to_string(markedTasks.size())+" 项";
     }
-    void toggleMarkAll(const std::vector<std::size_t>&) {
+    void toggleMarkAll() {
         const bool all=markedTasks.size()==tasks.size();
         markedTasks.clear();
         if(!all)for(std::size_t i=0;i<tasks.size();++i)markedTasks.insert(i);
@@ -981,7 +988,7 @@ public:
                     if(chosen->session.empty()){chosen->state=State::Failed;chosen->error="网盘会话已失效，请重新添加";saveHistory();changed=true;continue;}
                     chosen->authorizing.store(true);
                 }
-                chosen->done.store(false);chosen->sampledAt=Clock::now();chosen->sampledBytes=0;chosen->currentRate=0;
+                chosen->done.store(false);chosen->sampledAt=Clock::now();chosen->sampledBytes=0;chosen->currentRate=0;chosen->idleSeconds=0;
                 // libnx retains this address until the worker exits.
                 const auto created=threadCreate(&slot.thread,run,chosen,nullptr,512*1024,0x2c,-2);
                 if (R_SUCCEEDED(created) && R_SUCCEEDED(threadStart(&slot.thread))) {
@@ -1000,9 +1007,19 @@ public:
         for (auto& w : workers) if (w.task) {
             const auto received=w.task->progress.received.load();
             const double elapsed=std::chrono::duration<double>(now-w.task->sampledAt).count();
-            if (w.task->progress.pause.load() || received < w.task->sampledBytes || elapsed >= 0.8) {
-                w.task->currentRate=(!w.task->progress.pause.load() && received>=w.task->sampledBytes && elapsed>0) ?
-                    static_cast<std::uint64_t>((received-w.task->sampledBytes)/elapsed) : 0;
+            const bool reset=w.task->progress.pause.load() || received<w.task->sampledBytes;
+            if(reset || elapsed>=1.0){
+                if(reset){
+                    w.task->currentRate=0;
+                    w.task->idleSeconds=0;
+                }else{
+                    const auto delta=received-w.task->sampledBytes;
+                    w.task->idleSeconds=delta?0:w.task->idleSeconds+elapsed;
+                    const double fresh=delta/elapsed;
+                    const double weight=elapsed/(3.0+elapsed);
+                    w.task->currentRate=w.task->idleSeconds>=4.0?0:
+                        static_cast<std::uint64_t>(w.task->currentRate*(1.0-weight)+fresh*weight);
+                }
                 w.task->sampledAt=now;
                 w.task->sampledBytes=received;
             }
@@ -1125,9 +1142,9 @@ public:
                 const auto index=rowSelection/7*7+row;
                 if (index<rows.size()) {
                     rowSelection=index;
-                    const bool header=isGroupHeader(rows[index]);
-                    if(header && x>=1150) buttons|=gameExpanded(gameOf(*tasks[rows[index]]))?HidNpadButton_Left:HidNpadButton_Right;
-                    else if(x<ntream::theme::contentX+((!header && gameExpanded(gameOf(*tasks[rows[index]])))?72:36))buttons|=HidNpadButton_X;
+                    const bool header=rows[index].group;
+                    if(header && x>=1150) buttons|=gameExpanded(gameOf(*tasks[rows[index].index]))?HidNpadButton_Left:HidNpadButton_Right;
+                    else if(x<ntream::theme::contentX+((!header && gameExpanded(gameOf(*tasks[rows[index].index])))?72:36))buttons|=HidNpadButton_X;
                     else buttons|=HidNpadButton_A;
                 }
             } else if (y>=674) {
@@ -1152,13 +1169,13 @@ public:
             rowSelection=std::min(rowSelection+7,rows.size()-1);
         if ((buttons & HidNpadButton_Up) && rowSelection>0) --rowSelection;
         if ((buttons & HidNpadButton_Down) && rowSelection+1<rows.size()) ++rowSelection;
-        taskSelected=rows[rowSelection];
-        if (buttons & HidNpadButton_X) { toggleMark(taskSelected); return; }
-        if (buttons & HidNpadButton_Y) { toggleMarkAll(rows); return; }
-        if((buttons&HidNpadButton_Right) && isGroupHeader(taskSelected)) {
+        selectRow(rows[rowSelection]);
+        if (buttons & HidNpadButton_X) { toggleMark(taskSelected,selectedGroupRow); return; }
+        if (buttons & HidNpadButton_Y) { toggleMarkAll(); return; }
+        if((buttons&HidNpadButton_Right) && selectedGroupRow && isGroupHeader(taskSelected)) {
             expandedGames.insert(gameOf(*tasks[taskSelected]));return;
         }
-        if((buttons&HidNpadButton_Left) && isGroupHeader(taskSelected)) {
+        if((buttons&HidNpadButton_Left) && selectedGroupRow && isGroupHeader(taskSelected)) {
             expandedGames.erase(gameOf(*tasks[taskSelected]));normalizeSelectedTask(visibleTaskRows());return;
         }
         if (buttons & HidNpadButton_A) {
@@ -1166,7 +1183,7 @@ public:
             // rowSelection is the canonical visible-row position. Resolve the
             // real task index again after navigation so a hidden child cannot
             // receive a group-header action after collapse.
-            taskSelected=rows[rowSelection];
+            selectRow(rows[rowSelection]);
             openActionMenu();
         }
     }
@@ -1246,9 +1263,9 @@ public:
         }
         const auto base=current/7*7;
         for(std::size_t i=base;i<std::min(base+7,rows.size());++i) {
-            const auto& t=*tasks[rows[i]];const int y=184+static_cast<int>(i-base)*66;
+            const auto& t=*tasks[rows[i].index];const int y=184+static_cast<int>(i-base)*66;
             const auto key=gameOf(t);
-            const bool header=isGroupHeader(rows[i]);
+            const bool header=rows[i].group;
             if(header) {
                 unsigned count=0, done=0;
                 std::uint64_t groupReceived=0,groupTotal=0,groupRate=0;
@@ -1270,7 +1287,7 @@ public:
                 ui.roundRect(L,y,ntream::theme::contentW,62,ntream::theme::radiusSmall,expanded?accent:ntream::theme::cardBorder);
                 ui.roundRect(L+1,y+1,ntream::theme::contentW-2,60,ntream::theme::radiusSmall-1,
                     i==current?ntream::theme::cardFocused:(expanded?ntream::theme::cardElevated:ntream::theme::card));
-                ui.checkBox(L+12,y+22,18,rowMarked(rows[i]),accent);
+                ui.checkBox(L+12,y+22,18,rowMarked(rows[i].index,header),accent);
                 ui.themedIcon(L+38,y+19,2,ntream::theme::gold);
                 ui.filename(L+74,y+5,key,20,white,880-L);
                 ui.text(924,y+10,std::to_string(done)+"/"+std::to_string(count)+"  "+std::to_string(pct)+"%",16,accent,242,true);
@@ -1308,11 +1325,11 @@ public:
             const int nameW=960-textX, statusW=nameW;
             const auto received=t.progress.received.load(), total=t.progress.total.load();
             const bool completed=t.state==State::Complete;
-            ui.checkBox(checkX,y+(child?23:22),18,rowMarked(rows[i]),accent);
+            ui.checkBox(checkX,y+(child?23:22),18,rowMarked(rows[i].index,header),accent);
             const auto fmt=ntream::gamePackageFormat(t.name);
             const int iconKind=fmt!=ntream::GamePackageFormat::Unsupported?1:ntream::isNroName(t.name)?2:3;
             ui.themedIcon(iconX,y+(child?20:19),iconKind==1?14:iconKind==2?13:12,i==current?accent:ntream::theme::textSecondary);
-            ui.filename(textX,y+(completed?18:5),t.name,child?19:20,markedTasks.count(rows[i])?accent:white,nameW);
+            ui.filename(textX,y+(completed?18:5),t.name,child?19:20,markedTasks.count(rows[i].index)?accent:white,nameW);
             if (completed) {
                 std::tm finished{};
                 const auto date=hasToday && t.completedAt>0 && localtime_r(&t.completedAt,&finished)
