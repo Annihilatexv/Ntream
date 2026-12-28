@@ -618,12 +618,12 @@ public:
     bool input(u64 buttons,bool touched,int x,int y,const Enqueue& enqueue) {
         if(job && !job->operation.empty())return true;
         if(menu!=Menu::None)return menuInput(buttons,touched,x,y,enqueue);
-        if(!job && connected && loaded && !choosingDestination){
+        if(!job && connected && !choosingDestination){
             const bool header=touched&&y>=154&&y<202&&x>=ntream::theme::contentX&&x<ntream::theme::contentRight;
             if((buttons&HidNpadButton_StickR)||(header&&(x<ntream::theme::contentRight-370||x>=ntream::theme::contentRight-220))){
                 sortMode=header?(x<ntream::theme::contentRight-220?(sortMode==0?1:0):(sortMode==2?3:2)):(sortMode+1)%4;
                 page=1;selected=restoreSelected=0;scrollY=0;
-                entries.clear();loaded=false;hasNext=false;request();
+                entries.clear();loaded=false;hasNext=false;editReport.clear();request();
                 return true;
             }
             if(touched&&y>=102&&y<150&&x>=ntream::theme::contentX&&x<ntream::theme::contentRight-259){
@@ -785,7 +785,15 @@ public:
                 ui.text(right-214,y+19,e.directory?"—":sizeText(e.bytes),18,muted,194,true);
             }
             ui.resetClip();
-            if(entries.empty())ui.text(ntream::theme::contentX+26,280,job?"正在加载…":loaded?"当前目录为空":
+            if(entries.empty() && job && connected){
+                for(int i=0;i<7;++i){
+                    const int y=202+i*RowPitch;
+                    ui.roundRect(left,y,width,60,ntream::theme::radiusSmall,panel);
+                    ui.roundRect(left+55,y+17,26,26,6,ntream::theme::separator);
+                    ui.roundRect(left+98,y+23,width*(3+i%3)/12,13,6,ntream::theme::separator);
+                    ui.roundRect(right-122,y+23,100,13,6,ntream::theme::separator);
+                }
+            }else if(entries.empty())ui.text(ntream::theme::contentX+26,280,job?"正在加载…":loaded?"当前目录为空":
                 session.empty()?"按 X 使用夸克 App 扫码登录":"尚未取得目录",24,muted,910);
         }
         if(connected){

@@ -29,7 +29,7 @@
 
 namespace {
 using namespace ntream;
-constexpr const char* Version = "0.3.1";
+constexpr const char* Version = "0.3.2";
 std::string readFile(const std::string& path, std::size_t limit) {
     std::ifstream file(path, std::ios::binary);
     if (!file) throw std::runtime_error("Cannot open configuration/resource file");
@@ -326,7 +326,7 @@ int main() {
     if (!ui.initialize()) {
         ui.close();
         consoleInit(nullptr);
-        std::printf("Ntream v0.3.1: graphics/shared font initialization failed. Press + to exit.\n");
+        std::printf("Ntream v0.3.2: graphics/shared font initialization failed. Press + to exit.\n");
         padConfigureInput(1, HidNpadStyleSet_NpadStandard);
         PadState fallbackPad;
         padInitializeDefault(&fallbackPad);
@@ -971,7 +971,8 @@ int main() {
             const auto r=httpsGet("https://api.github.com/repos/Annihilatexv/Ntream/actions/workflows/build.yml/runs?branch=main&status=success&event=push&per_page=1",{},131072,false,&job.cancel);
             if(r.ok()){
                 const auto json=nlohmann::json::parse(r.body);
-                auto title=json.at("workflow_runs").at(0).at("display_title").get<std::string>();
+                auto title=json.at("workflow_runs").at(0).at("head_commit").at("message").get<std::string>();
+                title=title.substr(0,title.find_first_of("\r\n"));
                 const auto pos=title.rfind(" in v");
                 if(pos!=title.npos){
                     const auto available=title.substr(pos+5);
