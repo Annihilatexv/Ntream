@@ -80,6 +80,32 @@ int main(int argc, char** argv) {
     finished.tm_year--;
     check(ntream::formatDownloadDate(finished,today)=="2025-12-23", "previous-year completion date");
     const std::string dir=argv[3];
+    static_assert(!ntream::requiresBigFile(0xffffffffULL) && ntream::requiresBigFile(1ULL<<32)
+                  && ntream::requiresBigFile(11688841028ULL));
+    {
+        ntream::DownloadProgress p;
+        p.sourceId="fixture";
+        p.total.store(10);
+        const auto base=ntream::downloadPartialPath(dir,"merge.bin",p.sourceId);
+        std::ofstream(base+".resume")<<"ntream-resume-v1 10 3 0 0 0\n";
+        std::ofstream(base)<<"stale";
+        std::ofstream(base+".seg0")<<"abc";
+        std::ofstream(base+".seg1")<<"def";
+        std::ofstream(base+".seg2")<<"ghi";
+        check(!ntream::finishSegments(dir,"merge.bin",p).ok(),"reject truncated segment");
+        std::ofstream(base+".seg2")<<"ghij";
+        p.cancel.store(true);
+        check(!ntream::finishSegments(dir,"merge.bin",p).ok(),"respect cancellation");
+        p.cancel.store(false);
+        std::ofstream(dir+"/merge.bin")<<"keep";
+        check(!ntream::finishSegments(dir,"merge.bin",p).ok(),"protect existing target");
+        std::remove((dir+"/merge.bin").c_str());
+        check(ntream::completeSegments(base,10) && ntream::finishSegments(dir,"merge.bin",p).ok(),"offline merge");
+        std::string result;
+        std::ifstream(dir+"/merge.bin")>>result;
+        check(result=="abcdefghij" && p.merged.load()==10 && !std::ifstream(base+".seg0") &&
+              !std::ifstream(base+".resume"),"exact output and cleanup");
+    }
     ntream::DownloadProgress transfer;
     auto exists=[&](const std::string& name){struct stat s{};return stat((dir+"/"+name).c_str(),&s)==0;};
     check(ntream::compatibleDownloadDirectory("[尼尔 机械纪元 年度版]NieR Automata The End of YoRHa Edition")==

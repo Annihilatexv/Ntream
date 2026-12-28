@@ -52,7 +52,8 @@ class DownloadCenter {
     using Clock = std::chrono::steady_clock;
     enum class State { Waiting, Running, Complete, Failed, Cancelled, Interrupted };
     struct Task {
-        bool reserveMerge=false,waitingSpace=false;
+        bool reserveMerge=false,waitingSpace=false,localMerge=false;
+        std::uint64_t reusableScratch=0;
         std::string name, error, session, relativeDirectory;
         DownloadGame game;
         ntream::CloudEntry cloudFile;
@@ -73,6 +74,15 @@ class DownloadCenter {
         double idleSeconds=0;
     };
     static constexpr const char* root = "sdmc:/downloads";
+    static bool localReady(const Task& t){
+        const auto total=t.progress.total.load();
+        return t.fromCloud && total && t.progress.received.load()==total &&
+            ntream::completeSegments(ntream::downloadPartialPath(taskDirectory(t.relativeDirectory),
+                t.name,t.progress.sourceId),total);
+    }
+    static bool pendingMerge(const Task& t){
+        return t.localMerge && (t.state==State::Interrupted||t.state==State::Failed||t.state==State::Waiting);
+    }
     static bool validRelativeDirectory(const std::string& value) {
         if(value.size()>512 || (!value.empty() && value.back()=='/'))return false;
         for(std::size_t start=0;start<value.size();) {
@@ -268,6 +278,7 @@ class DownloadCenter {
                 else if (status == "cancelled") task->state = State::Cancelled;
                 else if (status == "interrupted") task->state = State::Interrupted;
                 else return false;
+                if(task->state!=State::Complete)task->localMerge=localReady(*task);
                 restored.push_back(std::move(task));
             }
             tasks = std::move(restored);
@@ -442,18 +453,22 @@ class DownloadCenter {
     static void run(void* opaque) {
         auto& t = *static_cast<Task*>(opaque);
         try {
+            if(t.localMerge)t.result=ntream::finishSegments(taskDirectory(t.relativeDirectory),t.name,t.progress);
+            else {
             t.progress.total.store(t.cloudFile.bytes);
             auto grant=ntream::requestQuarkDownload(t.session,t.cloudFile,&t.progress.cancel);
             t.authorizing.store(false);
             if(!grant.ok())t.result.error=grant.error;
             else t.result=ntream::downloadAuthorizedHttps(grant.url,taskDirectory(t.relativeDirectory),t.name,t.progress,grant.session,t.cloudFile.bytes);
             for(std::size_t i=0;i<grant.session.size();++i)static_cast<volatile char*>(&grant.session[0])[i]=0;
+            }
         }catch(...){t.result.error="Download worker failed";}
         for(std::size_t i=0;i<t.session.size();++i)static_cast<volatile char*>(&t.session[0])[i]=0;
         t.session.clear();t.authorizing.store(false);
         t.done.store(true,std::memory_order_release);
     }
     static std::string transferStatus(const Task& task, std::uint64_t received, std::uint64_t total) {
+        if(task.progress.merging.load())return "正在写入 SD 卡";
         if (task.authorizing.load()) return "获取下载地址";
         if (task.progress.pause.load()) return "已暂停";
         const auto rate = task.currentRate;
@@ -488,7 +503,10 @@ class DownloadCenter {
             }
             if(e.bytes>ntream::MaxDownloadBytes){message="所选文件超过单文件上限 64 GiB";return false;}
             auto outputKey=[&]{return foldName(taskDirectory(e.relativeDirectory)+"/"+e.name);};
-            if(names.count(outputKey())){++skipped;continue;}
+            if(names.count(outputKey()) || std::any_of(tasks.begin(),tasks.end(),[&](const auto& t){
+                return (t->state==State::Interrupted||t->state==State::Failed) && t->cloudFile.id==e.id &&
+                    foldName(taskDirectory(t->relativeDirectory)+"/"+t->name)==outputKey();
+            })){++skipped;continue;}
             struct stat st{};
             if(stat((taskDirectory(e.relativeDirectory)+"/"+e.name).c_str(),&st)==0){
                 if(!downloadAgain){++skipped;continue;}
@@ -511,8 +529,8 @@ class DownloadCenter {
             accepted.push_back(e);
         }
         if(accepted.empty()){
-            message="所选文件均已存在或已在下载队列中（跳过 "+std::to_string(skipped)+" 项）";
-            notice=message;return !downloadAgain;
+            message="文件已存在或已有任务，请检查下载管理（跳过 "+std::to_string(skipped)+" 项）";
+            notice=message;return false;
         }
         if(accepted.size()>32-tasks.size()){message="任务上限 32，请先清理已结束任务";return false;}
         if(autoInstall){
@@ -957,22 +975,24 @@ class DownloadCenter {
     bool retryTask(Task& t) {
         if (t.state!=State::Failed && t.state!=State::Cancelled && t.state!=State::Interrupted) return false;
         installNotice.clear();
-        if(!ready){notice="网络不可用，请检查网络连接";return false;}
-        if (t.historyOnly) {
+        t.localMerge=localReady(t);
+        if(!ready&&!t.localMerge){notice="网络不可用，请检查网络连接";return false;}
+        if (t.historyOnly && !t.localMerge) {
             if (!t.fromCloud || t.cloudFile.id.empty()) {
                 notice = t.fromCloud ? "历史记录缺少文件 ID，请从我的网盘重新添加" : "旧版直链记录无法续传，请重新添加";
                 return false;
             }
         }
-        if(t.fromCloud && !cloud.prepareDownloadSession()){
+        if(!t.localMerge && t.fromCloud && !cloud.prepareDownloadSession()){
             notice=cloud.hasSavedSession()?"无法连接网盘，请检查网络后重试":"请先在「我的网盘」登录夸克";
             return false;
         }
-        if(!t.historyOnly && t.fromCloud && t.accountEpoch!=cloud.accountGeneration()){
+        if(!t.localMerge && !t.historyOnly && t.fromCloud && t.accountEpoch!=cloud.accountGeneration()){
             notice="账号会话已切换，请从网盘重新添加文件";
             return false;
         }
-        t.cancelRequested=false;
+        t.cancelRequested=false;t.waitingSpace=false;t.reusableScratch=0;
+        t.progress.merging.store(false);t.progress.merged.store(0);
         t.progress.pause.store(false);
         if(t.fromCloud) {
             t.accountEpoch=cloud.accountGeneration();
@@ -981,7 +1001,7 @@ class DownloadCenter {
         t.progress.cancel.store(false);
         t.progress.total.store(t.fromCloud?(t.cloudFile.bytes?t.cloudFile.bytes:t.progress.total.load()):0);
         t.done.store(false);t.error.clear();t.state=State::Waiting;
-        notice=cloud.sessionCheckPending()?"正在连接夸克网盘…":"已加入下载队列";
+        notice=t.localMerge?"分段已齐全，准备本地合并":cloud.sessionCheckPending()?"正在连接夸克网盘…":"已加入下载队列";
         return true;
     }
     void retry() {
@@ -1110,7 +1130,7 @@ public:
         }
         // Account session changed: cancel cloud workers tied to the old epoch.
         for (auto& w : workers)
-            if (w.task && w.task->fromCloud && w.task->accountEpoch != cloud.accountGeneration())
+            if (w.task && !w.task->localMerge && w.task->fromCloud && w.task->accountEpoch != cloud.accountGeneration())
                 w.task->progress.cancel.store(true);
         // Reap completed workers.
         for (auto& w : workers) {
@@ -1124,6 +1144,8 @@ public:
             t->state=t->result.ok()?State::Complete:
                 t->result.error=="Download cancelled"?State::Cancelled:
                 t->progress.received.load()>0?State::Interrupted:State::Failed;
+            t->progress.merging.store(false);
+            t->localMerge=!t->result.ok() && !t->cancelRequested && localReady(*t);
             if (t->cancelRequested && t->result.ok() &&
                 deleteLocal(taskDirectory(t->relativeDirectory)+"/"+t->name, true))
                 t->state=State::Cancelled;
@@ -1157,7 +1179,7 @@ public:
             changed=true;
         }
         // Launch up to kMaxConcurrentDownloads tasks in parallel.
-        if (ready) {
+        {
             int active=static_cast<int>(std::count_if(workers.begin(),workers.end(),[](const auto& slot){return slot.task!=nullptr;}));
             for (auto& slot : workers) {
                 if(active>=parallelDownloads)break;
@@ -1166,7 +1188,7 @@ public:
                 for (auto& t:tasks) {
                     if(t->state!=State::Waiting || t->progress.pause.load() ||
                        (!pendingGameGroupDeletion.empty() && gameOf(*t)==pendingGameGroupDeletion)) continue;
-                    if(t->fromCloud && cloud.sessionCheckPending())continue;
+                    if(!t->localMerge && (!ready || (t->fromCloud && cloud.sessionCheckPending())))continue;
                     chosen=t.get();
                     break;
                 }
@@ -1177,12 +1199,14 @@ public:
                     const auto base=ntream::downloadPartialPath(taskDirectory(chosen->relativeDirectory),
                                                                 chosen->name,chosen->progress.sourceId);
                     struct stat st{};
+                    if(chosen->localMerge && stat(base.c_str(),&st)==0 && S_ISREG(st.st_mode) && st.st_size>0 &&
+                       std::uint64_t(st.st_size)<=size)chosen->reusableScratch=st.st_size;
                     if(stat(base.c_str(),&st)==0 && st.st_size>0 &&
                        access((base+".resume").c_str(),F_OK)!=0 && errno==ENOENT &&
                        access((base+".seg0").c_str(),F_OK)!=0 && errno==ENOENT)
                         chosen->reserveMerge=false;
                 }
-                const auto needed=spaceFor(*chosen);
+                const auto needed=ntream::remainingSpace(spaceFor(*chosen),chosen->reusableScratch);
                 const auto freeBytes=sdAvailableBytes(active==0);
                 if(freeBytes>=0){
                     auto budget=static_cast<std::uint64_t>(freeBytes);
@@ -1210,7 +1234,7 @@ public:
                     notice=chosen->error;
                     saveHistory();changed=true;continue;
                 }
-                if(chosen->fromCloud){
+                if(chosen->fromCloud&&!chosen->localMerge){
                     chosen->session=cloud.sessionFor(chosen->accountEpoch);
                     if(chosen->session.empty()){
                         chosen->state=State::Interrupted;
@@ -1223,6 +1247,7 @@ public:
                     if(notice=="正在连接夸克网盘…") notice="已连接夸克网盘";
                     chosen->authorizing.store(true);
                 }
+                chosen->progress.merging.store(chosen->localMerge);chosen->progress.merged.store(0);
                 chosen->done.store(false);chosen->sampledAt=Clock::now();chosen->sampledBytes=chosen->progress.received.load();chosen->currentRate=0;chosen->idleSeconds=0;
                 const int waiting=static_cast<int>(std::count_if(tasks.begin(),tasks.end(),[](const auto& t){
                     return t->state==State::Waiting && !t->progress.pause.load();
@@ -1246,7 +1271,7 @@ public:
         for (auto& w : workers) if (w.task) {
             const auto received=w.task->progress.received.load();
             const double elapsed=std::chrono::duration<double>(now-w.task->sampledAt).count();
-            const bool reset=w.task->progress.pause.load() || received<w.task->sampledBytes;
+            const bool reset=w.task->progress.pause.load() || w.task->progress.merging.load() || received<w.task->sampledBytes;
             if(reset || elapsed>=1.0){
                 if(reset){
                     w.task->currentRate=0;
@@ -1503,7 +1528,15 @@ public:
         const auto summary=progressSummary();
         ui.text(left+6,24,"下载管理",ntream::theme::titleSize,white,200);
         if(!markedTasks.empty())ui.text(left+170,33,"已选 "+std::to_string(markedTasks.size())+" 项",17,accent,180);
-        else if(summary.active)ui.text(left+170,33,std::to_string(summary.active)+" 个任务正在下载",17,muted,230);
+        else if(!tasks.empty()){
+            unsigned waiting=0,attention=0;
+            for(const auto& t:tasks){
+                waiting+=t->state==State::Waiting;
+                attention+=t->state==State::Interrupted||t->state==State::Failed;
+            }
+            ui.text(left+170,33,std::to_string(tasks.size())+" 项  ·  排队 "+std::to_string(waiting)+
+                "  ·  待处理 "+std::to_string(attention),16,attention?ntream::theme::gold:muted,260);
+        }
         if(summary.bytesPerSecond)ui.text(690,27,ntream::formatDownloadBytes(summary.bytesPerSecond)+"/s",24,accent,280,true);
         ui.roundRect(1000,18,188,44,12,focus);
         ui.text(1014,30,"R3  同时下载 "+std::to_string(parallelDownloads),18,accent,162);
@@ -1543,6 +1576,7 @@ public:
             const bool header=rows[i].group;
             const bool hovered=mouseX>=left&&mouseX<left+width&&mouseY>=y&&mouseY<y+74&&!actionMenu;
             if(header) {
+                bool combining=false,needsMerge=false;
                 unsigned count=0, done=0;
                 bool running=false,waiting=false,paused=false,interrupted=false,authorizing=false;
                 std::uint64_t groupReceived=0,groupTotal=0,groupRate=0;
@@ -1559,6 +1593,8 @@ public:
                         ++done;
                         latestComplete=std::max(latestComplete,member->completedAt);
                     }
+                    combining|=member->progress.merging.load();
+                    needsMerge|=pendingMerge(*member);
                     groupReceived+=member->progress.received.load();
                     groupTotal+=member->progress.total.load();
                     if(member->state==State::Running)groupRate+=member->currentRate;
@@ -1584,7 +1620,7 @@ public:
                     line="已完成  ·  "+ntream::formatDownloadBytes(groupTotal);
                     if(!date.empty())line+="  ·  "+date;
                 }else{
-                    line=running?"下载中":authorizing?"获取下载地址":waiting?
+                    line=combining?"合并中":running?"下载中":needsMerge?"待合并":authorizing?"获取下载地址":waiting?
                         (cloud.sessionCheckPending()?"连接网盘":"等待下载"):paused?"已暂停":interrupted?"已中断":"已取消";
                     line+="  ·  "+ntream::formatDownloadBytes(groupReceived)+" / "+ntream::formatDownloadBytes(groupTotal);
                 }
@@ -1611,7 +1647,8 @@ public:
             if(i==current)ui.selection(2,L+inset,y,74);
             const int checkX=L+inset+12, iconX=L+inset+41, textX=hasGame?L+161:L+inset+82;
             const int nameW=960-textX, statusW=nameW;
-            const auto received=t.progress.received.load(), total=t.progress.total.load();
+            const bool merging=t.progress.merging.load();
+            const auto received=merging?t.progress.merged.load():t.progress.received.load(), total=t.progress.total.load();
             const bool completed=t.state==State::Complete;
             ui.checkBox(checkX,rowY+21,18,rowMarked(rows[i].index,header),accent);
             const auto fmt=ntream::gamePackageFormat(t.name);
@@ -1631,14 +1668,15 @@ public:
             }
             const auto status=t.progress.pause.load() && (t.state==State::Running || t.state==State::Waiting) ? "已暂停" :
                 t.state==State::Waiting && t.waitingSpace?"等待释放空间":
-                t.authorizing.load() ? "正在获取下载地址" : t.state==State::Waiting && cloud.sessionCheckPending()?"正在连接网盘":stateText(t.state);
-            const auto statusColor = t.state==State::Failed || t.state==State::Interrupted ?
+                merging?"正在合并":pendingMerge(t)?"待合并":t.authorizing.load() ? "正在获取下载地址" : t.state==State::Waiting && cloud.sessionCheckPending()?"正在连接网盘":stateText(t.state);
+            const auto statusColor = pendingMerge(t)?ntream::theme::gold:t.state==State::Failed || t.state==State::Interrupted ?
                 ntream::theme::danger : t.progress.pause.load()?ntream::theme::gold:t.state==State::Running ? accent : muted;
             ui.filename(textX,rowY+30,t.error.empty()?std::string(status)+(total?"   "+std::to_string(std::min<std::uint64_t>(100,received*100/total))+"%":"")+(hasGame?"   ·   "+t.name:""):t.error,15,statusColor,statusW);
             auto size=ntream::formatDownloadBytes(received);
             if (total) size+=" / "+ntream::formatDownloadBytes(total);
             ui.text(990,rowY+5,size,17,white,262,true);
-            if (t.state==State::Running && !t.progress.pause.load() && !t.authorizing.load())
+            if(pendingMerge(t)&&t.state!=State::Waiting)ui.text(990,rowY+33,"A  合并文件",16,statusColor,262,true);
+            else if (t.state==State::Running && !t.progress.pause.load() && !t.authorizing.load())
                 ui.text(990,rowY+33,transferStatus(t,received,total),16,statusColor,262,true);
             if (total) {
                 ui.progress(i-base,t.relativeDirectory+"/"+t.name,textX,rowY+56,1252-textX,double(received)/total,statusColor);
@@ -1676,13 +1714,13 @@ public:
             ui.dialogTitle(444,168,680,"下载详情",3);
             const auto elapsed=std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now()-detailOpened).count();
             nameScrolling=ui.scrollingFilename(444,222,t.name,22,white,680,elapsed);
-            ui.text(444,270,std::string("状态：")+(t.progress.pause.load() && t.state==State::Running ? "已暂停" : t.authorizing.load()?"获取授权":stateText(t.state)),20,accent,680);
-            ui.text(444,310,"进度："+ntream::formatDownloadBytes(t.progress.received.load())+" / "+ntream::formatDownloadBytes(t.progress.total.load()),20,muted,680);
+            ui.text(444,270,std::string("状态：")+(t.progress.pause.load() && t.state==State::Running ? "已暂停" : t.progress.merging.load()?"正在合并":pendingMerge(t)?"待合并":t.authorizing.load()?"获取授权":stateText(t.state)),20,accent,680);
+            ui.text(444,310,"进度："+ntream::formatDownloadBytes(t.progress.merging.load()?t.progress.merged.load():t.progress.received.load())+" / "+ntream::formatDownloadBytes(t.progress.total.load()),20,muted,680);
             ui.filename(444,350,"保存位置：SD:/downloads/"+t.relativeDirectory,20,muted,680);
             if(t.state == State::Running)
-                ui.text(444,392,"当前速度  "+transferStatus(t,t.progress.received.load(),t.progress.total.load()),19,muted,680);
+                ui.text(444,392,transferStatus(t,t.progress.received.load(),t.progress.total.load()),19,muted,680);
             if(t.historyOnly && t.state != State::Complete && t.error.empty())
-                ui.text(444,392,t.fromCloud?(!t.cloudFile.id.empty()?"在任务菜单选择「继续下载」即可恢复进度":"历史记录缺少文件 ID · 请从网盘重新添加"):"历史记录 · 旧版直链记录，仅可查看或删除",18,muted,680);
+                ui.text(444,392,pendingMerge(t)?"本地分段已齐全，选择「合并文件」即可完成":t.fromCloud?(!t.cloudFile.id.empty()?"在任务菜单选择「继续下载」即可恢复进度":"历史记录缺少文件 ID · 请从网盘重新添加"):"历史记录 · 旧版直链记录，仅可查看或删除",18,muted,680);
             if(!t.error.empty()){
                 ui.filename(444,392,t.error,19,ntream::theme::danger,680);
                 if(t.error.find("23018")!=std::string::npos)
@@ -1720,7 +1758,7 @@ public:
                      action==DownloadAction::Pause?"暂停全部":
                      action==DownloadAction::ResumeBatch?"继续全部":"删除任务组及文件") :
                     action==DownloadAction::Details?"任务详情":
-                    action==DownloadAction::Retry?(tasks[taskSelected]->state==State::Failed?"重试":tasks[taskSelected]->state==State::Cancelled?"重新下载":"继续下载"):
+                    action==DownloadAction::Retry?(pendingMerge(*tasks[taskSelected])?"合并文件":tasks[taskSelected]->state==State::Failed?"重试":tasks[taskSelected]->state==State::Cancelled?"重新下载":"继续下载"):
                     action==DownloadAction::Install?
                         (ntream::isGamePackageName(tasks[taskSelected]->name)?"安装游戏":"安装 NRO"):
                     action==DownloadAction::InspectPackage?"检查安装包":

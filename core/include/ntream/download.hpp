@@ -4,8 +4,8 @@
 #include <string>
 
 namespace ntream {
-// Single-file ceiling for exFAT SD cards (Switch with Atmosphere).
-// Ranged downloads use 64-bit offsets; no split-file assembly is performed.
+// Switch SD storage exposes concatenation files as a single logical file.
+constexpr bool requiresBigFile(std::uint64_t bytes){return bytes>0xffffffffULL;}
 constexpr std::uint64_t MaxDownloadBytes = 64ULL * 1024 * 1024 * 1024;
 // Task slots are independent of file size and batch. Prefer three ranges
 // for a lone transfer, and share the initial connections across a busy queue.
@@ -29,12 +29,15 @@ struct DownloadProgress {
     std::string sourceId{};
     int rangeConnections=4;
     std::atomic<std::uint64_t> received{0}, total{0};
-    std::atomic<bool> cancel{false}, pause{false};
+    std::atomic<bool> cancel{false}, pause{false}, merging{false};
+    std::atomic<std::uint64_t> merged{0};
 };
 struct DownloadResult {
     std::string error;
     bool ok() const { return error.empty(); }
 };
+bool completeSegments(const std::string& base,std::uint64_t expected);
+DownloadResult finishSegments(const std::string& directory,const std::string& name,DownloadProgress& progress);
 std::string compatibleDownloadDirectory(const std::string& relative);
 bool validDownloadName(const std::string& name);
 bool validDownloadUrl(const std::string& url);

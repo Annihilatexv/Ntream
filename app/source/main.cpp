@@ -29,7 +29,7 @@
 
 namespace {
 using namespace ntream;
-constexpr const char* Version = "0.4.1";
+constexpr const char* Version = "0.4.2";
 std::string readFile(const std::string& path, std::size_t limit) {
     std::ifstream file(path, std::ios::binary);
     if (!file) throw std::runtime_error("Cannot open configuration/resource file");
@@ -326,7 +326,7 @@ int main() {
     if (!ui.initialize()) {
         ui.close();
         consoleInit(nullptr);
-        std::printf("Ntream v0.4.1: graphics/shared font initialization failed. Press + to exit.\n");
+        std::printf("Ntream v0.4.2: graphics/shared font initialization failed. Press + to exit.\n");
         padConfigureInput(1, HidNpadStyleSet_NpadStandard);
         PadState fallbackPad;
         padInitializeDefault(&fallbackPad);
@@ -1840,17 +1840,13 @@ int main() {
                 shareJob.status.clear();
             } else if(!shareJob.downloadFiles.empty()) {
                 std::string queueMessage;
-                const bool wantInstall = shareJob.mode==ShareSaveMode::SaveAndDownload &&
-                    std::all_of(shareJob.downloadFiles.begin(),shareJob.downloadFiles.end(),
-                        [](const ntream::CloudEntry& e){
-                            return ntream::isNroName(e.name) || ntream::isGamePackageName(e.name);
-                        });
-                if(downloads.enqueueCloud(shareJob.downloadFiles,shareJob.accountEpoch,queueMessage,wantInstall,false,shareGame)) {
+                // Installation requires a separate explicit action in Downloads.
+                if(downloads.enqueueCloud(shareJob.downloadFiles,shareJob.accountEpoch,queueMessage,false,false,shareGame)) {
                     downloads.showQueuedDownloads(queueMessage);
                     message=queueMessage;
                     shareMenuOpen=false;shareActionOpen=false;
                 } else {
-                    shareJob.status="文件已保存，下载入队失败："+queueMessage;
+                    shareJob.status="已转存，未新增下载："+queueMessage;
                     message=shareHint=shareJob.status;
                 }
                 shareJob.downloadFiles.clear();
@@ -2454,20 +2450,33 @@ int main() {
                 // Shared icons and checkbox are drawn via SearchUi::fileIcon/checkBox.
                 ui.dialog({400,106,620,526});
                 const auto session=downloads.quarkSession();
+                std::size_t count=0;
+                std::uint64_t bytes=0;
+                bool unknown=false;
+                if(!shareJob.active){
+                    for(std::size_t i=0;i<shareJob.selected.size()&&i<shareJob.preview.nodes.size();++i){
+                        if(!shareJob.selected[i])continue;
+                        const auto& node=shareJob.preview.nodes[i];
+                        if(node.entry.directory&&node.expanded)continue;
+                        ++count;
+                        if(node.entry.directory||!node.entry.bytes)unknown=true;
+                        else bytes+=node.entry.bytes;
+                    }
+                }
+                const auto selection=count?"已选 "+std::to_string(count)+" 项  ·  "+
+                    (unknown?"大小待确认":ntream::formatDownloadBytes(bytes)):std::string("请选择文件");
                 if(confirmShareSave) {
-                    const auto picked=[&]{std::size_t n=0;for(std::size_t i=0;i<shareJob.selected.size();++i)
-                        if(shareJob.selected[i] && i<shareJob.preview.nodes.size() && !shareJob.preview.nodes[i].entry.directory)++n;return n;}();
                     const bool existing=!shareJob.result.conflictName.empty();
                     ui.dialogTitle(426,124,570,existing?"网盘已有同名内容":"确认保存",existing?3:2);
                     ui.roundRect(418,222,584,124,14,theme::cardElevated);
-                    ui.text(426,179,existing?"直接下载网盘副本？本地同名文件会保留。":confirmedShareMode==ShareSaveMode::SaveOnly?"保存所选项":"保存并下载所选项",theme::bodySize,accent,570);
+                    ui.text(426,179,existing?"直接下载网盘副本？本地同名文件会保留。":confirmedShareMode==ShareSaveMode::SaveOnly?"仅转存至网盘":"转存到网盘并下载到 SD 卡",theme::bodySize,accent,570);
                     if(existing)ui.filename(442,243,shareJob.result.conflictName,20,white,534);
-                    else ui.text(442,243,"已选 "+std::to_string(picked)+" 项",20,white,534);
+                    else ui.text(442,243,selection,20,white,534);
                     ui.filename(442,294,"保存目录  "+saveTarget.name,18,muted,534);
                     ui.text(426,385,existing?"直接下载会使用网盘中的现有文件。":
-                        confirmedShareMode==ShareSaveMode::SaveOnly?"仅保存至网盘，不占用 SD 卡空间。":"保存成功后，所选文件会加入下载队列。",17,muted,568);
+                        confirmedShareMode==ShareSaveMode::SaveOnly?"仅保存至网盘，不占用 SD 卡空间。":"转存成功后加入下载队列，完成后可手动安装。",17,muted,568);
                     ui.button(controls::shareBack,"B  返回选择");
-                    ui.button(controls::shareNext,existing?"A  直接下载":confirmedShareMode==ShareSaveMode::SaveOnly?"A  确认保存":"A  保存并下载",ButtonTone::Primary);
+                    ui.button(controls::shareNext,existing?"A  直接下载":confirmedShareMode==ShareSaveMode::SaveOnly?"A  确认转存":"A  转存并下载",ButtonTone::Primary);
                 } else if(shareDirOpen){
                     // Header section
                     ui.roundRect(414,116,592,86,ntream::theme::radiusSmall,card);
@@ -2502,7 +2511,7 @@ int main() {
                     ui.button(controls::folderSelect,"Y  选择当前目录",shareDirLoaded&&!dirJob.active?ButtonTone::Primary:ButtonTone::Disabled);
                     ui.text(426,580,"↑/↓ 选择   A 进入文件夹   B 返回",16,muted,560);
                 } else if(shareActionOpen){
-                    ui.dialogTitle(426,119,570,"保存到夸克网盘",2);
+                    ui.dialogTitle(426,119,570,"分享文件",2);
                     // Save target card (not an option row, so never scrolls)
                     ui.roundRect(418,162,588,50,ntream::theme::radiusSmall,card);
                     ui.rect(418,162,4,50,accent);
@@ -2512,11 +2521,10 @@ int main() {
                     ui.filename(434,175,pathText,19,white,430);
 
                     // Folder / toolbar card
-                    const auto count=[&]{std::size_t n=0;for(std::size_t i=0;i<shareJob.selected.size();++i)
-                        if(shareJob.selected[i] && i<shareJob.preview.nodes.size() && !shareJob.preview.nodes[i].entry.directory)++n;return n;}();
+                    const bool all=count&&std::all_of(shareJob.selected.begin(),shareJob.selected.end(),[](bool b){return b;});
                     ui.roundRect(418,218,588,50,ntream::theme::radiusSmall,cardAlt);
-                    ui.text(714,232,"已选 "+std::to_string(count),16,muted,100);
-                    ui.button(controls::shareAll,"Y  全选 / 清空",shareJob.active||shareJob.selected.empty()?ButtonTone::Disabled:ButtonTone::Neutral);
+                    ui.text(646,128,selection,17,count?accent:muted,348,true);
+                    ui.button(controls::shareAll,all?"Y  清空选择":"Y  全选分享",shareJob.active||shareJob.selected.empty()?ButtonTone::Disabled:ButtonTone::Neutral);
                     if(shareJob.active)ui.text(434,232,shareJob.previewOnly?"正在读取分享列表…":"正在转存，请稍候…",17,muted,268);
                     else if(!shareJob.preview.error.empty())ui.filename(434,232,"A 重试 · "+shareJob.preview.error,17,theme::danger,268);
                     else if(downloads.quarkSessionPending())ui.text(434,232,"正在验证夸克登录…",19,muted,380);
@@ -2525,7 +2533,7 @@ int main() {
                         const auto rows=previewRows();
                         const auto folder=previewDirectory==ntream::QuarkShareRoot?"分享目录":shareJob.preview.nodes[previewDirectory].entry.name;
                         const auto folderLabel=(shareLinks.size()>1?folder+"（ZR 切换 "+std::to_string(shareChoice+1)+"/"+std::to_string(shareLinks.size())+"）":folder);
-                        ui.filename(434,232,folderLabel,17,white,270);
+                        ui.filename(434,232,folderLabel,17,white,370);
 
                         // File list card with separators and accent bar on focus row
                         ui.roundRect(418,274,588,232,ntream::theme::radiusSmall,card);
@@ -2563,10 +2571,10 @@ int main() {
                         if(previewNames.end<rows.size()){ui.text(860,498,"下一页",15,accent,100);ui.icon(964,498,18,22,accent);}
                     }
                     const bool ready=count && !shareJob.active;
-                    ui.button(controls::shareBack,"L  保存所选项",ready?ButtonTone::Neutral:ButtonTone::Disabled);
-                    ui.button(controls::shareNext,"R  保存并下载",ready?ButtonTone::Primary:ButtonTone::Disabled);
+                    ui.button(controls::shareBack,"L  仅转存",ready?ButtonTone::Neutral:ButtonTone::Disabled);
+                    ui.button(controls::shareNext,"R  转存并下载",ready?ButtonTone::Primary:ButtonTone::Disabled);
                     if(!shareHint.empty()) ui.filename(426,580,shareHint,17,theme::danger,560);
-                    else ui.text(426,580,"↑/↓ 选择   X 勾选   A 打开   B 返回",16,muted,560);
+                    else ui.text(426,580,"↑/↓ 移动    X 勾选    A 打开 / 选择    B 返回",16,muted,560);
                 } else {
                     ui.dialogTitle(426,119,570,"保存到夸克网盘",2);
                     ui.filename(426,170,"保存目录  "+saveTarget.name,18,white,570);

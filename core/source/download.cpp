@@ -19,6 +19,7 @@
 #include <fstream>
 #ifdef NTREAM_SWITCH
 #include <sys/socket.h>
+#include <switch/services/fs.h>
 // newlib hides ftruncate behind _POSIX_C_SOURCE even though libnx's devoptab
 // implements ftruncate_r via fsFileSetSize. Declare it explicitly for Switch.
 extern "C" int ftruncate(int fd, off_t length);
@@ -359,28 +360,62 @@ inline int lanesForBytes(std::uint64_t bytes) {
 // Merge downloaded segment files into the single target fd, in order. Each
 // segment is read sequentially and appended, so the target is written
 // contiguously and never seeks beyond EOF (safe for exFAT/FAT32).
-static bool mergeSegmentFiles(int outFd, const std::vector<RangePart>& parts, Writer& writer) {
+static int openDownloadFile(const std::string& path,int flags,std::uint64_t capacity){
+#ifdef NTREAM_SWITCH
+    if(requiresBigFile(capacity)){
+        struct stat st{};
+        if(stat(path.c_str(),&st)!=0){
+            if(errno!=ENOENT || path.rfind("sdmc:/",0)!=0)return -1;
+            FsFileSystem sd{};
+            if(R_FAILED(fsOpenSdCardFileSystem(&sd))){errno=EIO;return -1;}
+            const auto result=fsFsCreateFile(&sd,path.c_str()+5,0,FsCreateOption_BigFile);
+            fsFsClose(&sd);
+            if(R_FAILED(result)){errno=EIO;return -1;}
+        }
+        return open(path.c_str(),flags);
+    }
+#else
+    (void)capacity;
+#endif
+    return open(path.c_str(),flags|O_CREAT,0600);
+}
+
+static bool mergeSegmentFiles(int outFd,const std::string& base,int lanes,Writer& writer){
+    writer.progress.merged.store(0);
+    writer.progress.merging.store(true);
+    std::uint64_t copied=0;
     if (lseek(outFd, 0, SEEK_SET) != 0) { writer.ioFailed = true; writer.ioError = errno; return false; }
     std::vector<char> buf(256 * 1024);
-    for (const auto& part : parts) {
-        const int in = open(part.partPath.c_str(), O_RDONLY);
+    for(int i=0;i<lanes;++i){
+        const auto path=base+".seg"+std::to_string(i);
+        const int in=open(path.c_str(),O_RDONLY);
         if (in < 0) { writer.ioFailed = true; writer.ioError = errno; return false; }
         bool ok = true;
         ssize_t n;
         while ((n = read(in, buf.data(), buf.size())) > 0) {
-            if (writer.progress.cancel.load()) { close(in); return false; }
+            while(writer.progress.pause.load()&&!writer.progress.cancel.load())usleep(60000);
+            if(writer.progress.cancel.load()){close(in);return false;}
+            if(static_cast<std::uint64_t>(n)>writer.limit-copied){
+                close(in);writer.ioFailed=true;writer.ioError=EINVAL;return false;
+            }
             std::size_t off = 0;
             while (off < static_cast<std::size_t>(n)) {
                 const ssize_t w = write(outFd, buf.data() + off, static_cast<std::size_t>(n) - off);
                 if (w < 0 && errno == EINTR) continue;
                 if (w <= 0) { writer.ioFailed = true; writer.ioError = w < 0 ? errno : EIO; ok = false; break; }
                 off += static_cast<std::size_t>(w);
+                copied+=static_cast<std::uint64_t>(w);writer.progress.merged.store(copied);
             }
             if (!ok) break;
         }
         if (n < 0 && ok) { writer.ioFailed = true; writer.ioError = errno; ok = false; }
         close(in);
-        if (!ok) return false;
+        if(!ok)return false;
+        if(copied!=writer.limit*(i+1)/lanes){writer.ioFailed=true;writer.ioError=EIO;return false;}
+    }
+    struct stat output{};
+    if(fstat(outFd,&output)!=0 || output.st_size<0 || std::uint64_t(output.st_size)!=writer.limit){
+        writer.ioFailed=true;writer.ioError=EIO;return false;
     }
     return true;
 }
@@ -553,7 +588,7 @@ bool downloadRanges(CURL* base, const std::string& session, Writer& writer, std:
             part.laneEnd = sliceStart + sliceLen - 1;
             {
                 part.partPath = partialBase + ".seg" + std::to_string(i);
-                part.fd = open(part.partPath.c_str(), O_RDWR | O_CREAT, 0600);
+                part.fd = openDownloadFile(part.partPath,O_RDWR,sliceLen);
                 if (part.fd < 0) {
                     writer.ioError = errno;
                     writer.ioFailed = true;
@@ -640,7 +675,7 @@ bool downloadRanges(CURL* base, const std::string& session, Writer& writer, std:
                         int laneRetries=0;
                         for(int i=0;i<lanes;++i)laneRetries+=retries[i];
                         const double sdSeconds=std::chrono::duration<double>(writer.rangeWriteTime-previousWriteTime).count();
-                        std::fprintf(log,"Ntream 0.4.1 | %d lanes, %d running, %d retries, %ld new connections | %.0f B/s | %s | SD writes %.1f%%\n",
+                        std::fprintf(log,"Ntream 0.4.2 | %d lanes, %d running, %d retries, %ld new connections | %.0f B/s | %s | SD writes %.1f%%\n",
                             lanes,running,laneRetries,connections,(writer.written-sampledBytes)/sampleSeconds,
                             "segment files",100*sdSeconds/sampleSeconds);
                         std::fprintf(log,"file=%llu bytes | elapsed=%.1fs | window=16 MiB | lane B/s:",
@@ -740,7 +775,7 @@ bool downloadRanges(CURL* base, const std::string& session, Writer& writer, std:
         closePartsKeep(parts);
         // Keep the segments until the merged output has actually been published.
         if (!allComplete || writer.ioFailed || writer.progress.cancel.load() ||
-            !mergeSegmentFiles(writer.fd,parts,writer)) return false;
+            !mergeSegmentFiles(writer.fd,partialBase,lanes,writer)) return false;
         for (int i = 0; i < lanes; ++i) {
             const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now()-started).count();
             speeds.parts[i] = seconds > 0 ? (parts[i].written-initial[i]) / seconds : 0;
@@ -799,9 +834,55 @@ std::uint64_t savedDownloadBytes(const std::string& partial,std::uint64_t total)
         return static_cast<std::uint64_t>(st.st_size);
     return 0;
 }
+static bool verifiedLayout(const std::string& base,std::uint64_t expected,ResumePlan& plan){
+    if(!expected || expected>MaxDownloadBytes || !readResumeMeta(base,plan) || plan.totalBytes!=expected)return false;
+    for(int i=0;i<plan.lanes;++i){
+        struct stat st{};
+        const auto len=expected*(i+1)/plan.lanes-expected*i/plan.lanes;
+        if(!len || stat((base+".seg"+std::to_string(i)).c_str(),&st)!=0 ||
+           !S_ISREG(st.st_mode) || st.st_size<0 || std::uint64_t(st.st_size)!=len)return false;
+    }
+    return true;
+}
+bool completeSegments(const std::string& base,std::uint64_t expected){
+    ResumePlan plan;
+    return verifiedLayout(base,expected,plan);
+}
+DownloadResult finishSegments(const std::string& directory,const std::string& name,DownloadProgress& progress){
+    if(!validDownloadName(name)||directory.empty())return {"文件名或目录无效"};
+    const auto total=progress.total.load();
+    const auto base=downloadPartialPath(directory,name,progress.sourceId);
+    const auto target=directory+"/"+name;
+    ResumePlan plan;
+    if(!verifiedLayout(base,total,plan))return {"分段不完整，请重新检查下载进度"};
+    if(!absent(target))return {"目标文件已存在或不可访问，已保留分段"};
+    if(progress.cancel.load())return {"Download cancelled"};
+    // An earlier failed merge may have left a plain FAT32 output. Rebuild
+    // only that scratch file after validating every input, never the segments.
+    struct stat old{};
+    if(stat(base.c_str(),&old)==0){
+        if(!S_ISREG(old.st_mode)||old.st_size<0||std::uint64_t(old.st_size)>total||
+           std::remove(base.c_str())!=0)return {"无法重建临时输出，已保留分段"};
+    }else if(errno!=ENOENT)return {"无法访问临时输出，已保留分段"};
+    const int fd=openDownloadFile(base,O_WRONLY,total);
+    if(fd<0)return {"无法创建大文件，已保留分段（SD "+std::to_string(errno)+"）"};
+    progress.received.store(total);
+    Writer output{fd,progress,total};
+    bool ok=false;
+    try{ok=mergeSegmentFiles(fd,base,plan.lanes,output);}
+    catch(...){close(fd);throw;}
+    if(close(fd)!=0){output.ioError=errno;ok=false;}
+    if(progress.cancel.load())return {"Download cancelled"};
+    if(!ok)return {"合并失败，分段已保留（SD "+std::to_string(output.ioError)+"）"};
+    if(!absent(target)||std::rename(base.c_str(),target.c_str())!=0)
+        return {"无法保存最终文件，已保留分段"};
+    removeResumeFiles(base,plan.lanes);
+    return {};
+}
 static DownloadResult transferFile(const std::string& url,const std::string& directory,
     const std::string& name,DownloadProgress& progress,const std::string& caFile,std::uint64_t limit,
     const std::string* session,std::uint64_t expected) {
+    progress.merging.store(false);progress.merged.store(0);
     progress.total.store(session?expected:0);
     if (progress.cancel.load()) return {"Download cancelled"};
     if (!validDownloadUrl(url) || !validDownloadName(name) || directory.empty() ||
@@ -826,8 +907,10 @@ static DownloadResult transferFile(const std::string& url,const std::string& dir
     // .part / .seg files instead of starting from slot zero every time.
     const auto partial=downloadPartialPath(directory,name,progress.sourceId);
     progress.received.store(savedDownloadBytes(partial,expected));
-    int fd = open(partial.c_str(), O_WRONLY | O_CREAT, 0600);
-    if (fd < 0) return {"Too many temporary files for this download"};
+    if(session && expected && progress.received.load()==expected && completeSegments(partial,expected))
+        return finishSegments(directory,name,progress);
+    int fd = openDownloadFile(partial,O_WRONLY,expected);
+    if (fd < 0) return {"无法创建 SD 卡临时文件（错误 "+std::to_string(errno)+"）"};
     Writer writer{fd,progress,session?expected:limit};
     writer.expectedKnown=session!=nullptr;
     CURL* curl = curl_easy_init();
@@ -906,7 +989,7 @@ static DownloadResult transferFile(const std::string& url,const std::string& dir
         const auto host = std::string_view(url).substr(8, hostEnd - 8);
         const auto isQuark = host == "quark.cn" ||
             (host.size() > 9 && host.substr(host.size() - 9) == ".quark.cn");
-        option(CURLOPT_USERAGENT,session && isQuark ? kQuarkDriveUserAgent : "Ntream/0.4.1");
+        option(CURLOPT_USERAGENT,session && isQuark ? kQuarkDriveUserAgent : "Ntream/0.4.2");
         option(CURLOPT_HEADERFUNCTION,&recordResponse);
         option(CURLOPT_HEADERDATA,&writer);
         option(CURLOPT_WRITEFUNCTION,&receive);
@@ -993,7 +1076,7 @@ static DownloadResult transferFile(const std::string& url,const std::string& dir
     if (progress.cancel.load()) error = "Download cancelled";
     else if (writer.tooLarge) error = session?"Download exceeds expected file size":"File exceeds FAT32-compatible limit";
     else if (code == CURLE_FILESIZE_EXCEEDED) error = "File exceeds FAT32-compatible limit";
-    else if (writer.ioFailed) error = "SD write failed (error " + std::to_string(writer.ioError) + ")";
+    else if (writer.ioFailed) error = std::string(progress.merging.load()?"合并失败，分段已保留":"SD 卡写入失败")+"（错误 "+std::to_string(writer.ioError)+"）";
     else if (status != 0 && status != 200) error = "HTTP " + std::to_string(status);
     else if (code != CURLE_OK) error = curl_easy_strerror(code);
     else if (status != 200) error = "Unexpected HTTP response";
@@ -1006,7 +1089,7 @@ static DownloadResult transferFile(const std::string& url,const std::string& dir
 #ifdef NTREAM_SWITCH
     if (session && !progress.cancel.load() && (error.empty() || tryRange)) {
         if (auto* log = std::fopen("sdmc:/switch/Ntream/download-speed.log", "w")) {
-            std::fprintf(log, "Ntream 0.4.1\nMode: %s\nCompleted: %d\nRanges: %d\n",
+            std::fprintf(log, "Ntream 0.4.2\nMode: %s\nCompleted: %d\nRanges: %d\n",
                 ranged ? (speeds.lanes == 3 ? "three ranges" : speeds.lanes == 2 ? "two ranges" : "one range") :
                     tryRange ? "single fallback" : "single",
                 error.empty() ? 1 : 0, speeds.lanes);
@@ -1040,7 +1123,7 @@ static DownloadResult transferFile(const std::string& url,const std::string& dir
 #ifdef NTREAM_SWITCH
             // Keep only the latest failed transfer. Never write request headers or URLs.
             if (auto* log = std::fopen("sdmc:/switch/Ntream/download-diagnostic.log", "w")) {
-                std::fprintf(log, "Ntream 0.4.1%s\nResponse statuses:", summary.c_str());
+                std::fprintf(log, "Ntream 0.4.2%s\nResponse statuses:", summary.c_str());
                 for (std::size_t i = 0; i < writer.responseCount; ++i)
                     std::fprintf(log, " %ld", writer.responses[i]);
                 std::fprintf(log, "\nExpected bytes: %llu\nWritten bytes: %llu\n",
