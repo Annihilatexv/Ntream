@@ -20,6 +20,7 @@
 #ifdef NTREAM_SWITCH
 #include <sys/socket.h>
 #include <switch/services/fs.h>
+#include <switch/kernel/svc.h>
 // newlib hides ftruncate behind _POSIX_C_SOURCE even though libnx's devoptab
 // implements ftruncate_r via fsFileSetSize. Declare it explicitly for Switch.
 extern "C" int ftruncate(int fd, off_t length);
@@ -393,7 +394,13 @@ static bool mergeSegmentFiles(int outFd,const std::string& base,int lanes,Writer
         bool ok = true;
         ssize_t n;
         while ((n = read(in, buf.data(), buf.size())) > 0) {
-            while(writer.progress.pause.load()&&!writer.progress.cancel.load())usleep(60000);
+            while(writer.progress.pause.load()&&!writer.progress.cancel.load()){
+#ifdef NTREAM_SWITCH
+                svcSleepThread(60000000);
+#else
+                usleep(60000);
+#endif
+            }
             if(writer.progress.cancel.load()){close(in);return false;}
             if(static_cast<std::uint64_t>(n)>writer.limit-copied){
                 close(in);writer.ioFailed=true;writer.ioError=EINVAL;return false;
