@@ -29,7 +29,7 @@
 
 namespace {
 using namespace ntream;
-constexpr const char* Version = "0.3.0";
+constexpr const char* Version = "0.3.1";
 std::string readFile(const std::string& path, std::size_t limit) {
     std::ifstream file(path, std::ios::binary);
     if (!file) throw std::runtime_error("Cannot open configuration/resource file");
@@ -326,7 +326,7 @@ int main() {
     if (!ui.initialize()) {
         ui.close();
         consoleInit(nullptr);
-        std::printf("Ntream v0.3.0: graphics/shared font initialization failed. Press + to exit.\n");
+        std::printf("Ntream v0.3.1: graphics/shared font initialization failed. Press + to exit.\n");
         padConfigureInput(1, HidNpadStyleSet_NpadStandard);
         PadState fallbackPad;
         padInitializeDefault(&fallbackPad);
@@ -2191,7 +2191,7 @@ int main() {
                         const auto label=link.label.empty() || link.label.find("://")!=std::string::npos ?
                             "下载链接 "+std::to_string(i+1):link.label;
                         ui.filename(rx+14,ry+7,label,17,white,rw-120);
-                        ui.text(rx+14,ry+31,transferable?"夸克网盘 · 选择文件后转存":"暂不支持自动转存",14,muted,rw-120);
+                        ui.filename(rx+14,ry+31,link.url,14,muted,rw-120);
                         const int px = x + w - heroPad - 96, pw = 84, py = ry + (rowH-32)/2;
                         ui.roundRect(px, py, pw, 32, ntream::theme::radiusPill,
                             transferable ? ntream::theme::accent : ntream::theme::card, 42);
@@ -2258,6 +2258,16 @@ int main() {
             } else {
             const int cellW=browseCellW(), cellH=browseCellH();
             const int coverW=cellW, coverH=std::max(44,cellH-46);
+            if(games.empty() && busy() && !favoritesOnly){
+                for(std::size_t slot=0;slot<kBrowsePageSize;++slot){
+                    const int x=browseGridX()+(slot%kBrowseColumns)*browsePitchX();
+                    const int y=browseGridTop()+(slot/kBrowseColumns)*browsePitchY();
+                    ui.roundRect(x,y,cellW,cellH,theme::radiusCard,theme::card);
+                    ui.roundRect(x+2,y+2,cellW-4,coverH-2,theme::radiusCard,theme::cardElevated);
+                    ui.roundRect(x+12,y+coverH+9,cellW*3/4,9,4,theme::separator);
+                    ui.roundRect(x+12,y+coverH+26,cellW/2,7,3,theme::separator);
+                }
+            }
             for (auto i = firstCard; i < std::min(firstCard + kBrowsePageSize, games.size()); ++i) {
                     const int slot=static_cast<int>(i-firstCard);
                     const int x = browseGridX() + (slot%kBrowseColumns)*browsePitchX();
@@ -2274,7 +2284,9 @@ int main() {
                         ui.coverCropped(x+2,y+2,coverW-4,coverH-2,ntream::theme::radiusCard,image->second);
                     else {
                         ui.coverCropped(x+2,y+2,coverW-4,coverH-2,ntream::theme::radiusCard,Cover{});
-                        ui.text(x+12,y+coverH/2-8,url.empty() ? "来源未提供封面" : image == cache.end() ? "加载封面中" : image->second.error,14,muted,coverW-20);
+                        if(!url.empty() && image==cache.end())
+                            ui.roundRect(x+2,y+2,coverW-4,coverH-2,theme::radiusCard,theme::cardElevated);
+                        else ui.text(x+12,y+coverH/2-8,url.empty()?"来源未提供封面":image->second.error,14,muted,coverW-20);
                     }
                     if (ntream::favorites::has(favoriteGames,games[i])) ui.themedIcon(x+8,y+8,15,ntream::theme::gold);
                     const auto& raw=games[i].title;
@@ -2293,7 +2305,7 @@ int main() {
                 }
                 if (games.empty() && (!busy() || favoritesOnly)) {
                     ui.text(ntream::theme::contentX+26, 300, favoritesOnly ? "暂无收藏" : "暂无结果", 28, white, 900);
-                    ui.text(ntream::theme::contentX+26, 350, favoritesOnly ? "打开游戏详情，点击收藏或按下左摇杆" : !loaded.empty() && !loaded.front().error.empty() ?
+                    ui.text(ntream::theme::contentX+26, 350, favoritesOnly ? "打开游戏详情，点击收藏或按下右摇杆 R3" : !loaded.empty() && !loaded.front().error.empty() ?
                         loaded.front().error : page>1 ? "本页暂无结果，按 L 返回上一页" : "请检查来源状态或修改筛选", 21, muted, 900);
                 }
             }

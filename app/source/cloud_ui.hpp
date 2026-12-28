@@ -2,6 +2,8 @@
 #include "nro_install.hpp"
 #include "package_inspect.hpp"
 #include "ui.hpp"
+#include "cover.hpp"
+#include <ntream/http.hpp>
 #include <ntream/cloud.hpp>
 #include <ntream/cloud_auth.hpp>
 #include <ntream/share_save.hpp>
@@ -24,6 +26,7 @@ class CloudBrowser {
     using Enqueue=std::function<bool(const std::vector<ntream::CloudEntry>&,std::uint64_t,std::string&,bool)>;
     struct Crumb { std::string id,name; unsigned returnPage=1; std::size_t returnSelected=0; };
     struct Job {
+        int sort=0;
         std::string session,id,error,operation,destination;
         std::vector<std::string> names;
         unsigned page=1;
@@ -45,7 +48,7 @@ class CloudBrowser {
     bool sessionLoaded=false;
     struct CacheItem { ntream::CloudPage page; std::chrono::steady_clock::time_point saved; };
     std::map<std::string,CacheItem> cache;
-    static std::string cacheKey(const std::string& id,unsigned p){return id+":"+std::to_string(p);}
+    std::string cacheKey(const std::string& id,unsigned p){return std::to_string(sortMode)+":"+id+":"+std::to_string(p);}
     void putCache(const std::string& id,unsigned p,const ntream::CloudPage& pg){
         cache[cacheKey(id,p)]={pg,std::chrono::steady_clock::now()};
         if(cache.size()>48){
@@ -55,11 +58,11 @@ class CloudBrowser {
         }
     }
     // Lightweight background prefetch for next page and first subfolder.
-    struct PrefetchJob { std::string session,id,key; unsigned page=1; Thread thread{}; std::atomic<bool> done{false},cancel{false}; ntream::CloudPage result; bool active=false; };
+    struct PrefetchJob { int sort=0; std::string session,id,key; unsigned page=1; Thread thread{}; std::atomic<bool> done{false},cancel{false}; ntream::CloudPage result; bool active=false; };
     std::vector<std::unique_ptr<PrefetchJob>> prefetches;
     static void prefetchWork(void* opaque){
         auto* p=static_cast<PrefetchJob*>(opaque);
-        p->result=ntream::listQuarkFolder(p->session,p->id,p->page,&p->cancel);
+        p->result=ntream::listQuarkFolder(p->session,p->id,p->page,&p->cancel,p->sort);
         erase(p->session);p->done.store(true,std::memory_order_release);
     }
     void collectPrefetches(){
@@ -81,7 +84,7 @@ class CloudBrowser {
             if(prefetches.size()>=2)break;
             if(cache.count(key)||std::any_of(prefetches.begin(),prefetches.end(),[&](const auto& p){return p->key==key;}))continue;
             auto jobp=std::make_unique<PrefetchJob>();
-            jobp->session=session;jobp->id=id;jobp->key=key;jobp->page=pg;
+            jobp->sort=sortMode;jobp->session=session;jobp->id=id;jobp->key=key;jobp->page=pg;
             if(R_FAILED(threadCreate(&jobp->thread,prefetchWork,jobp.get(),nullptr,256*1024,0x2c,-2)))continue;
             if(R_FAILED(threadStart(&jobp->thread))){threadClose(&jobp->thread);continue;}
             jobp->active=true;prefetches.push_back(std::move(jobp));
@@ -199,13 +202,13 @@ class CloudBrowser {
                 }else j.error=login.error.empty()?"登录已取消":login.error;
                 erase(login.session);
             }else{
-                j.result=ntream::listQuarkFolder(j.session,j.id,j.page,&j.cancel);
+                j.result=ntream::listQuarkFolder(j.session,j.id,j.page,&j.cancel,j.sort);
                 erase(j.session);
             }
         }catch(...){j.error="网盘后台任务失败";}
         j.done.store(true,std::memory_order_release);
     }
-    void reset(){choosingDestination=false;editItems.clear();editReport.clear();closeMenu();marked.clear();path={{"0","根目录"}};page=1;entries.clear();selected=0;restoreSelected=0;loaded=false;hasNext=false;silentLoading=false;}
+    void reset(){sortMode=0;profile={};avatar={};profilePending=true;profileJob.cancel.store(true);cache.clear();for(auto& p:prefetches)p->cancel.store(true);choosingDestination=false;editItems.clear();editReport.clear();closeMenu();marked.clear();path={{"0","根目录"}};page=1;entries.clear();selected=0;restoreSelected=0;loaded=false;hasNext=false;silentLoading=false;}
     // forceRefresh=true (Y button) ignores fresh cache and re-reads from server.
     void start(bool login,bool forceRefresh=false) {
         if(job)return;
@@ -219,7 +222,7 @@ class CloudBrowser {
                 const auto age=std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now()-it->second.saved).count();
                 if(forceRefresh||age<120000){
                     freshCache=true;
-                    entries=it->second.page.entries;hasNext=it->second.page.hasNext;loaded=true;connected=true;sortPage();
+                    entries=it->second.page.entries;hasNext=it->second.page.hasNext;loaded=true;connected=true;
                     selected=entries.empty()?0:std::min(restoreSelected,entries.size()-1);restoreSelected=0;revealSelection();
                     if(freshCache){
                         notice="目录已就绪（缓存，Y 强制刷新）";
@@ -233,7 +236,7 @@ class CloudBrowser {
         const bool keepView=!login&&loaded&&!entries.empty();
         silentLoading=keepView;
         auto next=std::make_unique<Job>();
-        next->login=login;
+        next->sort=sortMode;next->login=login;
         if(!login)next->session=session;
         next->id=path.back().id;next->page=page;
         if(R_FAILED(threadCreate(&worker,work,next.get(),nullptr,384*1024,0x2c,-2))){
@@ -286,6 +289,10 @@ class CloudBrowser {
         notice=removeSession()?"已退出账号；按 X 重新扫码":"已清除内存会话，但 SD 会话删除失败";
     }
     static std::string sizeText(std::uint64_t n) {
+        for(int shift:{40,30})if(n>=(1ULL<<shift)){
+            auto tenths=(n>>(shift-10))*10/1024;
+            return std::to_string(tenths/10)+"."+std::to_string(tenths%10)+(shift==40?" TiB":" GiB");
+        }
         if(n>=1024ULL*1024)return std::to_string(n/(1024ULL*1024))+" MiB";
         if(n>=1024)return std::to_string(n/1024)+" KiB";
         return std::to_string(n)+" B";
@@ -321,6 +328,7 @@ public:
     }
     bool tick(const Enqueue& enqueue={}) {
         collectPrefetches();
+        if(tickProfile())return true;
         if(!job)return false;
         if(!job->done.load(std::memory_order_acquire)){
             if(!qrDrawn&&job->qrReady.load(std::memory_order_acquire)){qrDrawn=true;return true;}
@@ -329,7 +337,7 @@ public:
         threadWaitForExit(&worker);threadClose(&worker);
         if(!job->operation.empty()){
             editReport=job->error.empty()?"夸克已接受操作，请核对目录":"操作未全部完成："+job->error;
-            job.reset();cache.clear();for(auto& p:prefetches)p->cancel.store(true);
+            job.reset();profilePending=true;cache.clear();for(auto& p:prefetches)p->cancel.store(true);
             start(false,true);return true;
         }
         if(job->expand){
@@ -346,7 +354,7 @@ public:
             if(job->error.empty()&&result.ok()){
                 if(job->login)session.swap(job->session);
                 putCache(job->id,job->page,result);
-                entries=std::move(result.entries);hasNext=result.hasNext;connected=true;loaded=true;sortPage();
+                entries=std::move(result.entries);hasNext=result.hasNext;connected=true;loaded=true;
                 selected=entries.empty()?0:std::min(restoreSelected,entries.size()-1);restoreSelected=0;revealSelection();
                 notice=silentLoading?"远程目录已同步":(page==ntream::CloudMaxPage?"已到本版分页上限":"远程目录已读取");
                 silentLoading=false;
@@ -364,6 +372,10 @@ public:
         erase(job->session);job.reset();return true;
     }
     void stop() {
+        if(profileJob.active){
+            profileJob.cancel.store(true);threadWaitForExit(&profileJob.thread);
+            threadClose(&profileJob.thread);profileJob.active=false;
+        }
         for(auto& p:prefetches){p->cancel.store(true);threadWaitForExit(&p->thread);threadClose(&p->thread);erase(p->session);}
         prefetches.clear();
         if(job){job->cancel.store(true);threadWaitForExit(&worker);threadClose(&worker);erase(job->session);job.reset();}
@@ -501,7 +513,7 @@ public:
     }
     // Touch gesture support: drag moves the selection / turns pages; only a tap
     // (no drag) triggers open / mark / menu actions.
-    static constexpr int RowPitch=66;
+    static constexpr int RowPitch=63;
     void revealSelection(){
         const int top=static_cast<int>(selected)*RowPitch;
         const int bottom=top+RowPitch;
@@ -525,7 +537,7 @@ public:
         }
         // Keep the highlight inside the visible window while scrolling.
         const std::size_t b=static_cast<std::size_t>(scrollY/RowPitch);
-        selected=std::clamp<std::size_t>(selected,b,b+6u);
+        selected=std::clamp<std::size_t>(selected,(scrollY+RowPitch/2)/RowPitch,b+6u);
         return scrollY!=before;
     }
     bool touchDrag(int step) {
@@ -540,25 +552,62 @@ public:
         return true;
     }
     int sortMode=0;
-    void sortPage(){
-        if(!sortMode)return;
-        std::stable_sort(entries.begin(),entries.end(),[&](const auto& a,const auto& b){
-            if(a.directory!=b.directory)return a.directory;
-            if(sortMode==2 && a.bytes!=b.bytes)return a.bytes>b.bytes;
-            return a.name<b.name;
-        });
+    ntream::CloudProfile profile;
+    Cover avatar;
+    bool profilePending=true;
+    struct ProfileJob {
+        std::string session;
+        Thread thread{};
+        bool active=false;
+        std::atomic<bool> cancel{false},done{false};
+        ntream::CloudProfile data;
+        Cover picture;
+    } profileJob;
+    static void readProfile(void* param){
+        auto& p=*static_cast<ProfileJob*>(param);
+        try{
+            p.data=ntream::loadCloudProfile(p.session,&p.cancel);
+            erase(p.session);
+            if(!p.data.avatar.empty()&&!p.cancel.load()){
+                auto image=ntream::httpsGet(p.data.avatar,{},512*1024,false,&p.cancel);
+                if(image.ok()&&!p.cancel.load())decodeCover(p.picture,image.body);
+            }
+        }catch(...){}
+        erase(p.session);
+        p.done.store(true,std::memory_order_release);
+    }
+    bool tickProfile(){
+        auto& p=profileJob;
+        if(p.active){
+            if(!p.done.load(std::memory_order_acquire))return false;
+            threadWaitForExit(&p.thread);threadClose(&p.thread);p.active=false;
+            if(!p.cancel.load()&&connected){
+                profile=std::move(p.data);avatar=std::move(p.picture);
+            }
+            return true;
+        }
+        if(opened&&connected&&profilePending){
+            profilePending=false;p.done.store(false);p.cancel.store(false);
+            p.session=session;p.data={};p.picture={};
+            if(R_SUCCEEDED(threadCreate(&p.thread,readProfile,&p,nullptr,384*1024,0x2c,-2))){
+                p.active=R_SUCCEEDED(threadStart(&p.thread));
+                if(!p.active)threadClose(&p.thread);
+            }
+            if(!p.active)erase(p.session);
+        }
+        return false;
     }
     void touchTap(int x,int y,u64& buttons) {
         if(menu!=Menu::None)return;
-        if(y>=116&&y<160&&x>=ntream::theme::contentRight-259){
+        if(y>=102&&y<150&&x>=ntream::theme::contentRight-259){
             if(connected&&loaded&&!job){
                 if(!marked.empty())openMenu(Menu::Batch);
                 else if(selected<entries.size())openMenu(Menu::File);
                 return;
             }
-            buttons|=HidNpadButton_X;
-        }else if(y>=184&&y<646&&loaded){
-            auto i=static_cast<std::size_t>((y-184+scrollY)/RowPitch);
+            if(!connected)buttons|=HidNpadButton_X;
+        }else if(y>=202&&y<643&&loaded){
+            auto i=static_cast<std::size_t>((y-202+scrollY)/RowPitch);
             if(i<entries.size()){
                 selected=i;
                 if(x<ntream::theme::contentX+52)buttons|=HidNpadButton_X;
@@ -570,13 +619,14 @@ public:
         if(job && !job->operation.empty())return true;
         if(menu!=Menu::None)return menuInput(buttons,touched,x,y,enqueue);
         if(!job && connected && loaded && !choosingDestination){
-            if((buttons&HidNpadButton_StickR)||(touched&&x>=932&&x<1190&&y>=26&&y<82)){
-                sortMode=(sortMode+1)%3;
-                if(!sortMode){restoreSelected=0;start(false,true);}
-                else {sortPage();scrollY=0;selected=restoreSelected=0;}
+            const bool header=touched&&y>=154&&y<202&&x>=ntream::theme::contentX&&x<ntream::theme::contentRight;
+            if((buttons&HidNpadButton_StickR)||(header&&(x<ntream::theme::contentRight-370||x>=ntream::theme::contentRight-220))){
+                sortMode=header?(x<ntream::theme::contentRight-220?(sortMode==0?1:0):(sortMode==2?3:2)):(sortMode+1)%4;
+                page=1;selected=restoreSelected=0;scrollY=0;
+                entries.clear();loaded=false;hasNext=false;request();
                 return true;
             }
-            if(touched&&y>=116&&y<160&&x>=ntream::theme::contentX&&x<ntream::theme::contentRight-259){
+            if(touched&&y>=102&&y<150&&x>=ntream::theme::contentX&&x<ntream::theme::contentRight-259){
                 if(path.size()>1)goParent();
                 return true;
             }
@@ -588,7 +638,7 @@ public:
             }
         }
         if(choosingDestination){
-            if(touched && y>=116 && y<165 && x>=985)buttons|=HidNpadButton_Y;
+            if(touched && y>=102 && y<150 && x>=985)buttons|=HidNpadButton_Y;
             else if(touched)touchTap(x,y,buttons);
             if(job)return true;
             if(buttons&HidNpadButton_X){choosingDestination=false;return true;}
@@ -621,7 +671,7 @@ public:
         if(buttons&HidNpadButton_Y){
             if(session.empty()){login();return true;}
             if(job){job->cancel.store(true);threadWaitForExit(&worker);threadClose(&worker);erase(job->session);job.reset();}
-            restoreSelected=selected;start(false,true);return true;
+            editReport.clear();profilePending=true;restoreSelected=selected;start(false,true);return true;
         }
         if(job){
             if((buttons&HidNpadButton_Up)&&selected>0){--selected;revealSelection();}
@@ -694,18 +744,15 @@ public:
         const std::uint32_t white=ntream::theme::textPrimary,muted=ntream::theme::textSecondary,
             accent=ntream::theme::accent,mint=ntream::theme::mint,
             panel=ntream::theme::card,focus=ntream::theme::focus;
-        ui.rect(ntream::theme::contentX,16,ntream::theme::contentW,92,ntream::theme::sidebar);ui.rect(ntream::theme::contentX,108,ntream::theme::contentW,1,ntream::theme::separator);
-        ui.text(ntream::theme::contentX+6,26,"我的网盘 / 夸克",26,white,940);
-        ui.text(ntream::theme::contentX+6,72,job?(job->login?"扫码登录进行中":(silentLoading?"后台正在更新目录…":"正在读取目录…")):
-            connected?"已连接":"未连接 · 使用夸克 App 扫码",15,connected?accent:muted,940);
-        if(connected && !choosingDestination){
-            ui.roundRect(932,26,244,52,12,focus);
-            ui.text(948,40,sortMode==1?"R3  本页 · 名称 ↑":sortMode==2?"R3  本页 · 大小 ↓":"R3  本页 · 默认排序",18,accent,220);
-        }
+        const int left=ntream::theme::contentX,right=ntream::theme::contentRight,width=right-left;
+        ui.text(left+6,20,"我的网盘",30,white,400);
+        ui.text(left+6,66,job?(job->login?"扫码登录进行中":"正在更新目录…"):
+            connected?"夸克网盘   ·   第 "+std::to_string(page)+" 页   ·   "+std::to_string(entries.size())+" 项":"使用夸克 App 扫码登录",17,muted,720);
+        if(connected&&!choosingDestination)ui.text(right-380,52,"R3  切换排序",17,muted,260,true);
         std::string breadcrumb;
         for(const auto& p:path){if(!breadcrumb.empty())breadcrumb+=" / ";breadcrumb+=p.name;}
-        ui.roundRect(ntream::theme::contentX,116,ntream::theme::contentW,44,ntream::theme::radiusSmall,ntream::theme::sidebar);ui.filename(ntream::theme::contentX+12,124,(path.size()>1?"‹  ":"")+breadcrumb,19,white,740);
-        ui.roundRect(ntream::theme::contentRight-259,116,259,44,ntream::theme::radiusSmall,focus);ui.text(ntream::theme::contentRight-246,124,connected&&loaded?(marked.empty()?"文件操作":"批量操作"):"X 扫码登录",20,mint,240);
+        ui.roundRect(ntream::theme::contentX,102,ntream::theme::contentW,48,ntream::theme::radiusSmall,ntream::theme::sidebar);ui.filename(ntream::theme::contentX+12,114,(path.size()>1?"‹  ":"")+breadcrumb,19,white,width-290);
+        ui.roundRect(ntream::theme::contentRight-259,102,259,48,ntream::theme::radiusSmall,focus);ui.text(ntream::theme::contentRight-246,114,connected?(choosingDestination?"移到此处":marked.empty()?"文件操作":"批量操作"):"X 扫码登录",20,mint,240);
         if(job&&job->login&&!job->cancel.load()&&job->qrReady.load(std::memory_order_acquire)){
             const auto& qr=*job->qr;const int n=qr.getSize(),scale=std::min(8,352/(n+8));
             const int side=(n+8)*scale,x=440,y=186;
@@ -717,11 +764,12 @@ public:
             ui.text(820,325,"确认后自动验证网盘目录",19,muted,400);
             ui.text(820,365,"二维码最长有效 5 分钟",19,muted,400);
         }else{
-            ui.text(ntream::theme::contentX+12,164,"远程目录  ·  第 "+std::to_string(page)+" 页  ·  "+std::to_string(entries.size())+" 项  ·  已选 "+std::to_string(marked.size()),16,muted,910);
+
+            ui.clipVertical(202,643);
             const auto base=scrollY/RowPitch;
             for(std::size_t i=base;i<std::min<std::size_t>(base+8,entries.size());++i){
-                const auto& e=entries[i];const int y=184+static_cast<int>(i)*RowPitch-scrollY;
-                if(y<170||y>640)continue;
+                const auto& e=entries[i];const int y=202+static_cast<int>(i)*RowPitch-scrollY;
+                if(y<143||y>641)continue;
                 ui.roundRect(ntream::theme::contentX,y,ntream::theme::contentW,60,ntream::theme::radiusSmall,i==selected?focus:panel);
                 if(i==selected) ui.rect(ntream::theme::contentX,y,4,60,ntream::theme::accent);
                 ui.checkBox(ntream::theme::contentX+16,y+20,19,marked.count(e.id)!=0,accent);
@@ -732,25 +780,44 @@ public:
                     ui.icon(iconX,y+16,28,ntream::isGamePackageName(e.name)?14:ntream::isNroName(e.name)?13:12,i==selected?accent:muted);
 
                 }
-                ui.filename(iconX+44,y+19,e.name,20,marked.count(e.id)?accent:white,675);
-                if(e.directory) ui.icon(ntream::theme::contentRight-40,y+18,22,22,muted); else ui.text(ntream::theme::contentRight-214,y+19,sizeText(e.bytes),18,muted,194,true);
+                ui.filename(iconX+44,y+19,e.name,20,marked.count(e.id)?accent:white,width-475);
+                ui.text(right-350,y+19,e.directory?"文件夹":ntream::isGamePackageName(e.name)?"游戏包":ntream::isNroName(e.name)?"应用":"文件",17,muted,122);
+                ui.text(right-214,y+19,e.directory?"—":sizeText(e.bytes),18,muted,194,true);
             }
+            ui.resetClip();
             if(entries.empty())ui.text(ntream::theme::contentX+26,280,job?"正在加载…":loaded?"当前目录为空":
                 session.empty()?"按 X 使用夸克 App 扫码登录":"尚未取得目录",24,muted,910);
         }
-        // Bottom bar: replaces the blank area under the list. Idle state shows
-        // selection info and key hints; the notice line only appears while a
-        // task is running or an error occurred.
-        ui.roundRect(ntream::theme::contentX,648,ntream::theme::contentW,56,ntream::theme::radiusCard,ntream::theme::card,230);
-        ui.rect(ntream::theme::contentX,648,4,56,ntream::theme::accent);
-        const bool busyNotice = job || notice.find("失败")!=std::string::npos || notice.find("正在")==0;
+        if(connected){
+            ui.rect(left,150,width,52,ntream::theme::backdrop);
+            ui.rect(left,200,width,1,ntream::theme::separator);
+            ui.text(left+54,165,sortMode==0?"名称  ↑":sortMode==1?"名称  ↓":"名称",18,sortMode<2?accent:muted,210);
+            ui.text(right-350,165,"类型",18,muted,122);
+            ui.text(right-214,165,sortMode==2?"大小  ↓":sortMode==3?"大小  ↑":"大小",18,sortMode>=2?accent:muted,194,true);
+        }
+        ui.rect(left,643,width,77,ntream::theme::backdrop);
+        ui.rect(left,647,width,1,ntream::theme::separator);
+        const bool busyNotice = !connected || (!job && (notice.find("失败")!=std::string::npos || notice.find("正在")==0 || !loaded));
         if(choosingDestination)ui.text(ntream::theme::contentX+18,664,"A 进入目录   B 上一级   Y 移到此处   X 退出",17,ntream::theme::accent,600);
         else if(!editReport.empty())ui.filename(ntream::theme::contentX+18,664,editReport,17,ntream::theme::accent,600);
         else if(busyNotice) ui.text(ntream::theme::contentX+18,664,notice,17,ntream::theme::textSecondary,600);
         else {
             if(marked.empty()){
-                ui.text(ntream::theme::contentX+18,664,"第 "+std::to_string(page)+" 页   ·   "+std::to_string(entries.size())+" 项",18,muted,420);
-                ui.text(940,664,"A 操作     X 多选",17,muted,300,true);
+                const std::string name=profile.name.empty()?"夸克网盘":profile.name;
+                if(!avatar.pixels.empty())ui.coverCropped(left+10,660,42,42,21,avatar);
+                else{
+                    ui.roundRect(left+10,660,42,42,21,focus);
+                    size_t end=1;
+                    while(end<name.size()&&(name[end]&0xc0)==0x80)++end;
+                    ui.text(left+21,668,name.substr(0,end),20,accent,26);
+                }
+                ui.filename(left+66,668,name,20,white,width-584);
+                if(profile.total){
+                    ui.text(right-476,655,"已用  "+sizeText(profile.used)+"  /  "+sizeText(profile.total),17,muted,456,true);
+                    ui.roundRect(right-418,688,398,6,3,ntream::theme::separator);
+                    int filled=static_cast<int>(398.0*profile.used/profile.total);
+                    if(filled>0)ui.roundRect(right-418,688,filled,6,std::min(3,filled/2),filled>378?ntream::theme::danger:accent);
+                }else ui.text(right-420,668,profileJob.active?"正在读取容量…":"容量暂不可用",17,muted,400,true);
             }else{
                 ui.text(ntream::theme::contentX+18,664,"已选 "+std::to_string(marked.size())+" 项",18,accent,340);
                 const char* labels[]={"下载","移动","重命名","删除","取消选择"};

@@ -31,8 +31,14 @@ CloudDownloadGrant requestQuarkDownload(const std::string& session,const CloudEn
                                         const std::atomic<bool>* cancel=nullptr);
 bool validCloudCookie(const std::string& cookie);
 bool validCloudId(const std::string& id);
-std::string quarkListUrl(const std::string& id, unsigned page);
+struct CloudProfile {
+    std::string name,avatar;
+    std::uint64_t used=0,total=0;
+};
+CloudProfile parseCloudProfile(const std::string& info,const std::string& capacity);
+CloudProfile loadCloudProfile(const std::string& session,const std::atomic<bool>* cancel);
+std::string quarkListUrl(const std::string& id, unsigned page,int sort=0);
 CloudPage parseQuarkPage(const std::string& body, unsigned page);
 CloudPage listQuarkFolder(const std::string& session, const std::string& id, unsigned page,
-                          const std::atomic<bool>* cancel = nullptr);
+                          const std::atomic<bool>* cancel = nullptr,int sort=0);
 }

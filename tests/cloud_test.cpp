@@ -11,6 +11,14 @@ int main() {
     assert(!validCloudCookie(std::string(8193,'a')));
     assert(validCloudId("0") && validCloudId("abc-def_123"));
     assert(!validCloudId("a&x=1") && !validCloudId("../a"));
+    assert(quarkListUrl("0",2,1).find("file_name%3Adesc")!=std::string::npos);
+    assert(quarkListUrl("0",2,2).find("size%3Adesc")!=std::string::npos);
+    assert(quarkListUrl("0",3,3).find("size%3Aasc")!=std::string::npos);
+    assert(quarkListUrl("0",2,-1).empty());
+    const auto profile=parseCloudProfile(R"({"data":{"nickname":"alice","avatar":"https://img.quark.cn/a.jpg"}})",R"({"data":{"total_capacity":9000000000,"use_capacity":123}})");
+    assert(profile.name=="alice" && !profile.avatar.empty() && profile.total==9000000000 && profile.used==123);
+    assert(parseCloudProfile(R"({"data":{"avatar":"https://img.quark.cn.evil.com/a.jpg"}})","").avatar.empty());
+    assert(!parseCloudProfile("",R"({"data":{"total_capacity":1,"use_capacity":2}})").total);
     assert(quarkListUrl("abc",2).find("pdir_fid=abc&_page=2")!=std::string::npos);
     assert(quarkListUrl("a&x=1",1).empty());
     assert(quarkListUrl("0",0).empty() && quarkListUrl("0",51).empty());

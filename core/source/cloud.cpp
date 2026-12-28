@@ -78,11 +78,13 @@ bool validCloudId(const std::string& id) {
 }
 // Endpoint/field layout observed in switch-cloud-quark (Piz, MIT, pinned commit
 // 992ca330c2d99729abedbfeef9f672c40e8d14fa). No browser impersonation or TLS downgrade.
-std::string quarkListUrl(const std::string& id, unsigned page) {
+std::string quarkListUrl(const std::string& id, unsigned page,int sort) {
+    static const char* order[]={"file_name%3Aasc","file_name%3Adesc","size%3Adesc","size%3Aasc"};
+    if(sort<0 || sort>3)return {};
     if (!validCloudId(id) || !page || page > CloudMaxPage) return {};
     return "https://drive-pc.quark.cn/1/clouddrive/file/sort?pr=ucpro&fr=pc&uc_param_str=&pdir_fid="+id+
         "&_page="+std::to_string(page)+"&_size="+std::to_string(CloudPageSize)+
-        "&_fetch_total=1&_fetch_sub_dirs=0&_sort=file_type%3Aasc%2Cfile_name%3Aasc";
+        "&_fetch_total=1&_fetch_sub_dirs=0&_sort=file_type%3Aasc%2C"+order[sort];
 }
 CloudPage parseQuarkPage(const std::string& body, unsigned page) {
     if (!page || page > CloudMaxPage || body.size() > responseLimit) return failed("Invalid directory response");
@@ -136,9 +138,8 @@ CloudPage parseQuarkPage(const std::string& body, unsigned page) {
         return out;
     } catch (...) { return failed("Invalid directory response"); }
 }
-CloudPage listQuarkFolder(const std::string& session, const std::string& id, unsigned page,
-                          const std::atomic<bool>* cancel) {
-    const auto url=quarkListUrl(id,page);
+static CloudPage readCloud(const std::string& session,const std::string& url,
+                           const std::atomic<bool>* cancel,std::string& body){
     if (url.empty() || !validQuarkSession(session)) return failed("Invalid session or directory");
     if (cancel && cancel->load()) return failed("Request cancelled");
     CURL* h=curl_easy_init();
@@ -163,7 +164,7 @@ CloudPage listQuarkFolder(const std::string& session, const std::string& id, uns
     option(CURLOPT_SSL_VERIFYPEER,1L);option(CURLOPT_SSL_VERIFYHOST,2L);
     option(CURLOPT_FOLLOWLOCATION,0L);option(CURLOPT_CONNECTTIMEOUT,10L);option(CURLOPT_TIMEOUT,20L);
     option(CURLOPT_NOSIGNAL,1L);option(CURLOPT_ACCEPT_ENCODING,"");
-    option(CURLOPT_USERAGENT,"Ntream/0.3.0");
+    option(CURLOPT_USERAGENT,"Ntream/0.3.1");
     option(CURLOPT_WRITEFUNCTION,&receive);option(CURLOPT_WRITEDATA,&b);
     if(cancel){option(CURLOPT_NOPROGRESS,0L);option(CURLOPT_XFERINFOFUNCTION,&progress);
         option(CURLOPT_XFERINFODATA,const_cast<std::atomic<bool>*>(cancel));}
@@ -174,7 +175,40 @@ CloudPage listQuarkFolder(const std::string& session, const std::string& id, uns
     if (result!=CURLE_OK) return failed(b.exceeded?"Directory response too large":"HTTPS directory request failed");
     if (status==401 || status==403) return failed("Account authorization rejected",true);
     if (status!=200) return failed("Directory HTTP request rejected");
-    return parseQuarkPage(b.data,page);
+    body=std::move(b.data);return {};
+}
+CloudPage listQuarkFolder(const std::string& session,const std::string& id,unsigned page,
+                          const std::atomic<bool>* cancel,int sort){
+    std::string body;
+    auto response=readCloud(session,quarkListUrl(id,page,sort),cancel,body);
+    return response.ok()?parseQuarkPage(body,page):response;
+}
+CloudProfile loadCloudProfile(const std::string& session,const std::atomic<bool>* cancel){
+    std::string info,capacity;
+    readCloud(session,"https://pan.quark.cn/1/clouddrive/member?pr=ucpro&fr=pc",cancel,capacity);
+    readCloud(session,"https://pan.quark.cn/account/info?fr=pc&platform=pc",cancel,info);
+    return parseCloudProfile(info,capacity);
+}
+CloudProfile parseCloudProfile(const std::string& info,const std::string& capacity){
+    CloudProfile out;
+    for(const auto* body:{&info,&capacity}){
+        const auto root=Json::parse(*body,nullptr,false);
+        if(!root.is_object()||!root.contains("data")||!root["data"].is_object())continue;
+        const auto& d=root["data"];
+        std::string value;
+        if(stringField(d,"nickname",value)&&validName(value))out.name=value;
+        for(auto key:{"avatar_url","avatar","iconUrl","icon_url","avatarUrl"}){
+            if(!stringField(d,key,value)||value.size()>1024||value.find_first_of("@\\\r\n ")!=value.npos)continue;
+            if(value.rfind("https://",0)!=0)continue;
+            auto host=value.substr(8,value.find('/',8)-8);
+            for(std::string suffix:{".quark.cn",".uc.cn",".ucweb.com",".alicdn.com"})
+                if(host.size()>suffix.size() && host.compare(host.size()-suffix.size(),suffix.size(),suffix)==0)out.avatar=value;
+        }
+        std::uint64_t total=0,used=0;
+        if(d.contains("total_capacity")&&d.contains("use_capacity")&&number(d["total_capacity"],total)&&
+            number(d["use_capacity"],used)&&total&&used<=total){out.total=total;out.used=used;}
+    }
+    return out;
 }
 // Recognize only the observed numeric service code and a strictly bounded
 // numeric size-limit message. Do not surface raw server messages or URLs.
