@@ -31,6 +31,16 @@ public:
     void clipHorizontal(int left, int right);
     void resetClip();
     void end();
+    bool needsFrame() const {return moreFrames;}
+    void modal(){hasModal=true;}
+    void section(int id){scene=id;}
+    void row(int x,int y,int w,int h,bool selected,bool hover=false);
+    void toggle(int x,int y,bool enabled);
+    void emptyState(int x,int y,int width,int kind,const std::string& title,const std::string& hint);
+    void progress(int slot,const std::string& id,int x,int y,int width,double fraction,std::uint32_t color);
+    void meter(int x,int y,int w,int h,double fraction,std::uint32_t color);
+    void selection(int id,int x,int y,int height);
+
     void rect(int x, int y, int width, int height, std::uint32_t color);
     void blendRect(int x, int y, int width, int height, std::uint32_t color, unsigned int alpha = 255);
     void roundRect(int x, int y, int width, int height, int radius, std::uint32_t color, unsigned int alpha = 255);
@@ -75,6 +85,10 @@ private:
     int labelWidth(const std::string& value, int size);
     int layoutText(int x, int y, std::string_view value, int size, std::uint32_t color,
                    int width, bool alignRight, bool measure, int scroll);
+    bool hasModal=false,lastModal=false,moreFrames=false;
+    int scene=0,oldScene=-1,oldRail=0,fade=0,railFade=0,dialogFade=0;
+    struct Bar {std::string id;double value=0;} bars[8];
+    int markerId=-1,markerY=0;
     Framebuffer framebuffer{};
     std::vector<std::uint32_t> blurCache;
     std::string blurCacheKey;

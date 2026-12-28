@@ -24,6 +24,7 @@
 #include <nlohmann/json.hpp>
 #include <ntream/cloud.hpp>
 
+inline std::int64_t sdTotalBytes=0;
 inline std::int64_t sdAvailableBytes(bool force=false){
     static std::int64_t available=-1;
     static std::chrono::steady_clock::time_point checked{};
@@ -35,6 +36,7 @@ inline std::int64_t sdAvailableBytes(bool force=false){
     available=-1;
     if(R_SUCCEEDED(fsOpenSdCardFileSystem(&sd))){
         if(R_SUCCEEDED(fsFsGetFreeSpace(&sd,"/",&bytes)))available=bytes;
+        sdTotalBytes=R_SUCCEEDED(fsFsGetTotalSpace(&sd,"/",&bytes))?bytes:0;
         fsFsClose(&sd);
     }
     return available;
@@ -1506,7 +1508,7 @@ public:
         }
         const int left=ntream::theme::contentX, width=ntream::theme::contentW;
         const auto summary=progressSummary();
-        ui.text(left+6,24,"下载管理",29,white,200);
+        ui.text(left+6,24,"下载管理",ntream::theme::titleSize,white,200);
         if(!markedTasks.empty())ui.text(left+170,33,"已选 "+std::to_string(markedTasks.size())+" 项",17,accent,180);
         else if(summary.active)ui.text(left+170,33,std::to_string(summary.active)+" 个任务正在下载",17,muted,230);
         if(summary.bytesPerSecond)ui.text(690,27,ntream::formatDownloadBytes(summary.bytesPerSecond)+"/s",24,accent,280,true);
@@ -1546,6 +1548,7 @@ public:
             const int y=rowsTop+static_cast<int>(i-base)*rowHeight();
             const auto& key=gameOf(t);
             const bool header=rows[i].group;
+            const bool hovered=mouseX>=left&&mouseX<left+width&&mouseY>=y&&mouseY<y+74&&!actionMenu;
             if(header) {
                 unsigned count=0, done=0;
                 bool running=false,waiting=false,paused=false,interrupted=false,authorizing=false;
@@ -1571,9 +1574,9 @@ public:
                     (done==count?100:0);
                 const bool expanded=gameExpanded(key);
                 const int L=ntream::theme::contentX;
-                const auto color=interrupted && !running && !waiting && !authorizing ? ntream::theme::gold : accent;
-                ui.roundRect(L,y,width,74,11,i==current?ntream::theme::cardFocused:panel);
-                if(i==current)ui.roundRect(L,y+9,4,56,2,accent);
+                const auto color=done==count?ntream::theme::mint:interrupted && !running && !waiting && !authorizing ? ntream::theme::gold : accent;
+                ui.roundRect(L,y,width,74,12,i==current?ntream::theme::focus:hovered?ntream::theme::cardElevated:panel);
+                if(i==current)ui.selection(2,L,y,74);
                 ui.checkBox(L+12,y+28,18,rowMarked(rows[i].index,true),accent);
                 const int labelX=L+161;
                 drawDownloadCover(ui,t.game,L+42,y+9);
@@ -1599,8 +1602,7 @@ public:
                     ui.text(934,y+35,speed,16,accent,261,true);
                 }
                 const int track=1195-labelX;
-                ui.roundRect(labelX,y+60,track,5,2,ntream::theme::track);
-                if(pct)ui.roundRect(labelX,y+60,track*pct/100,5,2,color);
+                ui.progress(i-base,"group:"+key,labelX,y+60,track,groupTotal?double(groupReceived)/groupTotal:pct/100.0,color);
                 continue;
             }
             const bool child=!key.empty() && gameExpanded(key);
@@ -1611,9 +1613,9 @@ public:
                 ui.rect(L+19,y,2,rowHeight(),ntream::theme::separator);
                 ui.rect(L+19,rowY+30,17,2,ntream::theme::separator);
             }
-            const int inset=child?36:0;
-            ui.roundRect(L+inset,y,width-inset,74,11,i==current?ntream::theme::cardFocused:panel);
-            if(i==current)ui.roundRect(L+inset,y+9,4,56,2,accent);
+            const int inset=child?42:0;
+            ui.roundRect(L+inset,y,width-inset,74,12,i==current?ntream::theme::cardFocused:hovered?ntream::theme::cardElevated:child?ntream::theme::sidebar:panel);
+            if(i==current)ui.selection(2,L+inset,y,74);
             const int checkX=L+inset+12, iconX=L+inset+41, textX=hasGame?L+161:L+inset+82;
             const int nameW=960-textX, statusW=nameW;
             const auto received=t.progress.received.load(), total=t.progress.total.load();
@@ -1626,6 +1628,7 @@ public:
             ui.filename(textX,rowY+(completed && !hasGame?18:2),hasGame?displayTitle(key):t.name,child?19:20,markedTasks.count(rows[i].index)?accent:white,nameW);
             if (completed) {
                 if(hasGame)ui.filename(textX,rowY+32,t.name,15,muted,statusW);
+                ui.icon(958,rowY+18,20,7,ntream::theme::mint);
                 std::tm finished{};
                 const auto date=hasToday && t.completedAt>0 && localtime_r(&t.completedAt,&finished)
                     ? ntream::formatDownloadDate(finished,today) : std::string{};
@@ -1637,7 +1640,7 @@ public:
                 t.state==State::Waiting && t.waitingSpace?"等待释放空间":
                 t.authorizing.load() ? "正在获取下载地址" : t.state==State::Waiting && cloud.sessionCheckPending()?"正在连接网盘":stateText(t.state);
             const auto statusColor = t.state==State::Failed || t.state==State::Interrupted ?
-                RGBA8_MAXALPHA(245,174,113) : t.state==State::Running ? accent : muted;
+                ntream::theme::danger : t.progress.pause.load()?ntream::theme::gold:t.state==State::Running ? accent : muted;
             ui.filename(textX,rowY+30,t.error.empty()?std::string(status)+(total?"   "+std::to_string(std::min<std::uint64_t>(100,received*100/total))+"%":"")+(hasGame?"   ·   "+t.name:""):t.error,15,statusColor,statusW);
             auto size=ntream::formatDownloadBytes(received);
             if (total) size+=" / "+ntream::formatDownloadBytes(total);
@@ -1645,16 +1648,12 @@ public:
             if (t.state==State::Running && !t.progress.pause.load() && !t.authorizing.load())
                 ui.text(990,rowY+33,transferStatus(t,received,total),16,statusColor,262,true);
             if (total) {
-                const auto percent=static_cast<int>(std::min(100.0,100.0*received/total));
-                const int trackW=1252-textX;
-                ui.roundRect(textX,rowY+56,trackW,4,3,ntream::theme::track);
-                if (percent) ui.roundRect(textX,rowY+56,std::max(3,trackW*percent/100),4,3,statusColor);
+                ui.progress(i-base,t.relativeDirectory+"/"+t.name,textX,rowY+56,1252-textX,double(received)/total,statusColor);
             }
         }
         if(rows.empty()){
-            ui.roundRect(left,rowsTop,width,170,16,panel);
-            ui.text(left+34,rowsTop+46,tasks.empty()?"暂无下载任务":"没有符合条件的任务",24,white,width-68);
-            ui.text(left+34,rowsTop+94,tasks.empty()?"从游戏详情或我的网盘添加下载任务。":"选择「全部」查看其他任务。",18,muted,width-68);
+            ui.emptyState(left,rowsTop+48,width,3,tasks.empty()?"暂无下载任务":"没有符合条件的任务",
+                          tasks.empty()?"从游戏详情或我的网盘添加下载任务":"选择「全部」查看其他任务");
         }
         if (installing) {
             drawInstallStrip(ui);
@@ -1664,8 +1663,10 @@ public:
             ui.rect(ntream::theme::contentX,632,4,46,color);
             ui.filename(ntream::theme::contentX+18,646,installNotice,17,color,936);
         } else {
-            ui.text(990,640,sdSpaceLabel(),16,muted,262,true);
-            ui.filename(ntream::theme::contentX+6,640,!settingsSaved?"设置保存失败":historyError ? "下载历史保存失败，请检查 SD 卡" : completionVisible()?completionToast:notice,16,muted,775);
+            ui.text(990,635,sdSpaceLabel(),16,muted,262,true);
+            const auto free=sdAvailableBytes();
+            if(sdTotalBytes>0&&free>=0)ui.meter(1012,658,240,5,1.0-double(free)/sdTotalBytes,free<sdTotalBytes/10?ntream::theme::danger:accent);
+            ui.filename(ntream::theme::contentX+6,640,!settingsSaved?"设置保存失败":historyError ? "下载历史保存失败，请检查 SD 卡" : completionVisible()?completionToast:notice,16,muted,980-left);
         }
         ui.roundRect(ntream::theme::contentX,668,ntream::theme::contentW,44,ntream::theme::radiusSmall,ntream::theme::sidebar,230);
         ui.text(left+14,679,expandedGames.empty()?"B  返回":"B  收起",17,muted,150);
@@ -1675,11 +1676,12 @@ public:
             ui.roundRect(1024,672,226,36,12,focus);
             ui.text(1046,679,markedTasks.empty()?"A  任务操作":"A  批量操作",17,accent,190);
         }
+        if(taskDetails||actionMenu||confirmRemoval||confirmInstall||confirmMarkedRemove||showInspection||concurrencyOpen)ui.modal();
         if(taskDetails || actionMenu || confirmRemoval || confirmInstall || confirmMarkedRemove || showInspection)ui.blendRect(0,0,1280,720,ntream::theme::scrimColor(),125);
         if(taskDetails&&taskSelected<tasks.size()){
             const auto& t=*tasks[taskSelected];
             ui.roundRect(400,130,770,470,ntream::theme::radiusCard,ntream::theme::scrimColor(),ntream::theme::scrimAlpha());
-            ui.rect(420,150,730,430,panel);
+            ui.roundRect(420,150,730,430,16,panel);
             ui.text(444,168,"下载详情",30,white,680);
             const auto elapsed=std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now()-detailOpened).count();
             nameScrolling=ui.scrollingFilename(444,222,t.name,22,white,680,elapsed);
@@ -1691,9 +1693,11 @@ public:
             if(t.historyOnly && t.state != State::Complete && t.error.empty())
                 ui.text(444,392,t.fromCloud?(!t.cloudFile.id.empty()?"在任务菜单选择「继续下载」即可恢复进度":"历史记录缺少文件 ID · 请从网盘重新添加"):"历史记录 · 旧版直链记录，仅可查看或删除",18,muted,680);
             if(!t.error.empty()){
-                ui.text(444,392,t.error,19,RGBA8_MAXALPHA(245,174,113),680);
+                ui.filename(444,392,t.error,19,ntream::theme::danger,680);
                 if(t.error.find("23018")!=std::string::npos)
                     ui.text(444,434,"请先测试较小文件，核对夸克下载权限。",18,muted,680);
+                else ui.text(444,434,t.error.find("空间")!=std::string::npos?"清理 SD 卡后，在任务操作中选择重试":
+                    t.error.find("登录")!=std::string::npos?"请前往我的网盘，重新扫码登录":"检查网络和保存目录，确认后手动继续或重试",17,muted,680);
             }
             ui.rect(444,510,680,48,focus);ui.text(466,521,"A / B 返回",22,accent,640);
         }
@@ -1711,7 +1715,7 @@ public:
             for (std::size_t i=0;i<actions.size();++i) {
                 const int y=top+61+static_cast<int>(i)*menuRowHeight;
                 const auto action=actions[i];
-                if (i==selectedAction) ui.rect(menuLeft+8,y,menuWidth-16,35,focus);
+                ui.row(menuLeft+8,y,menuWidth-16,35,i==selectedAction);
                 const bool cancel=!markedMenu && (tasks[taskSelected]->state==State::Waiting ||
                     tasks[taskSelected]->state==State::Running);
                 const char* label=action==DownloadAction::Forget?"移除已完成记录（保留文件）":markedMenu?
@@ -1730,7 +1734,10 @@ public:
                     action==DownloadAction::InspectPackage?"检查安装包":
                     action==DownloadAction::Pause?(tasks[taskSelected]->progress.pause.load()?"继续下载":"暂停下载"):
                     cancel?"取消下载":"删除任务及文件";
-                ui.text(menuLeft+16,y+6,label,18,(action==DownloadAction::Remove||action==DownloadAction::MarkedRemove)?danger:white,menuWidth-30);
+                const bool destructive=action==DownloadAction::Remove||action==DownloadAction::MarkedRemove;
+                ui.icon(menuLeft+20,y+8,19,destructive?18:action==DownloadAction::Details?12:
+                    action==DownloadAction::Forget?8:action==DownloadAction::Retry?17:16,destructive?danger:accent);
+                ui.text(menuLeft+50,y+6,label,17,destructive?danger:white,menuWidth-64);
             }
             ui.text(menuLeft+12,top+menuHeight()-27,"A 确定    B 返回",15,muted,menuWidth-24);
             }

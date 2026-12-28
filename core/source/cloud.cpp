@@ -127,6 +127,12 @@ CloudPage parseQuarkPage(const std::string& body, unsigned page) {
             if (size==item.end()) size=item.find("file_size");
             if (size!=item.end() && !number(*size,e.bytes)) return failed("Invalid file size");
             if (size==item.end() && !e.directory) return failed("File size missing");
+            for(const char* field:{"updated_at","modified_at"}){
+                std::uint64_t stamp=0;
+                if(!item.contains(field)||!number(item[field],stamp))continue;
+                if(stamp>=100000000000ULL)stamp/=1000;
+                if(stamp>=946684800 && stamp<4102444800ULL){e.modified=stamp;break;}
+            }
             out.entries.push_back(std::move(e));
         }
         out.hasNext = list->size()==CloudPageSize;
@@ -164,7 +170,7 @@ static CloudPage readCloud(const std::string& session,const std::string& url,
     option(CURLOPT_SSL_VERIFYPEER,1L);option(CURLOPT_SSL_VERIFYHOST,2L);
     option(CURLOPT_FOLLOWLOCATION,0L);option(CURLOPT_CONNECTTIMEOUT,10L);option(CURLOPT_TIMEOUT,20L);
     option(CURLOPT_NOSIGNAL,1L);option(CURLOPT_ACCEPT_ENCODING,"");
-    option(CURLOPT_USERAGENT,"Ntream/0.3.3");
+    option(CURLOPT_USERAGENT,"Ntream/0.4.0");
     option(CURLOPT_WRITEFUNCTION,&receive);option(CURLOPT_WRITEDATA,&b);
     if(cancel){option(CURLOPT_NOPROGRESS,0L);option(CURLOPT_XFERINFOFUNCTION,&progress);
         option(CURLOPT_XFERINFODATA,const_cast<std::atomic<bool>*>(cancel));}

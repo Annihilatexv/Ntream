@@ -29,7 +29,8 @@ int main() {
     assert(quarkListUrl("abc",2).find("pdir_fid=abc&_page=2")!=std::string::npos);
     assert(quarkListUrl("a&x=1",1).empty());
     assert(quarkListUrl("0",0).empty() && quarkListUrl("0",51).empty());
-    const auto good=parseQuarkPage(R"({"status":200,"code":0,"data":{"total":101,"list":[{"fid":"folder","file_name":"目录","dir":true},{"fid":"file","file_name":"demo.txt","dir":false,"size":17}]}})",1);
+    const auto good=parseQuarkPage(R"({"status":200,"code":0,"data":{"total":101,"list":[{"fid":"folder","file_name":"目录","dir":true,"modified_at":1700000000},{"fid":"file","file_name":"demo.txt","dir":false,"size":17,"updated_at":1700000000123}]}})",1);
+    assert(good.ok() && good.entries.size()==2 && good.entries[0].modified==1700000000 && good.entries[1].modified==1700000000);
     assert(good.ok() && good.entries.size()==2 && good.entries[0].directory && good.entries[1].bytes==17 && good.hasNext);
     const auto empty=parseQuarkPage(R"({"status":200,"code":0,"data":{"list":[]}})",1);
     assert(empty.ok() && empty.entries.empty() && !empty.hasNext);

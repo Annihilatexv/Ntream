@@ -29,7 +29,7 @@
 
 namespace {
 using namespace ntream;
-constexpr const char* Version = "0.3.3";
+constexpr const char* Version = "0.4.0";
 std::string readFile(const std::string& path, std::size_t limit) {
     std::ifstream file(path, std::ios::binary);
     if (!file) throw std::runtime_error("Cannot open configuration/resource file");
@@ -326,7 +326,7 @@ int main() {
     if (!ui.initialize()) {
         ui.close();
         consoleInit(nullptr);
-        std::printf("Ntream v0.3.3: graphics/shared font initialization failed. Press + to exit.\n");
+        std::printf("Ntream v0.4.0: graphics/shared font initialization failed. Press + to exit.\n");
         padConfigureInput(1, HidNpadStyleSet_NpadStandard);
         PadState fallbackPad;
         padInitializeDefault(&fallbackPad);
@@ -548,6 +548,13 @@ int main() {
         if (favoritesOnly || group >= filters.size() || detail || mode == BrowseMode::Search) return;
         filterOpen = true; filterGroup = group; filterChoice = siteFilterIndex(filters[group], prefs);
         dirty = true;
+    };
+    auto resetFilters=[&]{
+        const auto filters=currentFilters();
+        for(const auto& filter:filters)prefs.siteSelections.erase(filter.key);
+        for(const auto& filter:currentFilters())prefs.siteSelections.erase(filter.key);
+        preferenceSaveFailed=!saveBrowsePreferences(prefs);
+        filterOpen=false;page=1;requestReload();dirty=true;
     };
     auto applyFilter = [&](std::size_t group, std::size_t choice) {
         const auto filters = currentFilters();
@@ -984,7 +991,8 @@ int main() {
         job.done.store(true,std::memory_order_release);
     };
     int settingRow=0;
-    bool confirmClear=false,showLicenses=false;
+    bool confirmClear=false,showLicenses=false,confirmDefaults=false;
+    std::string settingsFeedback;
     std::string updateLabel="检查更新";
     std::uint64_t cacheBytes=0;
     bool wasSettings=false;
@@ -1085,7 +1093,7 @@ int main() {
         const bool firstDownloadFrame=downloads.sidebarIndex()==2 && !wasDownloadPage;
         wasDownloadPage=downloads.sidebarIndex()==2;
         const bool hadCompletion=downloads.completionVisible();
-        const bool downloadChanged=downloads.tick() || coverChanged || firstDownloadFrame;
+        const bool downloadChanged=downloads.tick() || ui.needsFrame() || coverChanged || firstDownloadFrame;
         if(downloadChanged && (hadCompletion || downloads.completionVisible() || shareMenuOpen || shareActionOpen || shareDirOpen)) dirty=true;
         // Keep the sidebar speed widget live while transfers run (even on the
         // browse page, which otherwise only repaints on input).
@@ -1134,26 +1142,28 @@ int main() {
             threadWaitForExit(&update.thread);threadClose(&update.thread);
             update.active=false;updateLabel=update.result;
         }
-        if(!settingsOpen){wasSettings=false;confirmClear=showLicenses=false;}
+        if(!settingsOpen){wasSettings=false;confirmDefaults=confirmClear=showLicenses=false;settingsFeedback.clear();}
         if(settingsOpen){
             if(!wasSettings){cacheBytes=manageCoverCache(coverDirectory,false);wasSettings=true;}
-            if((buttons&HidNpadButton_B) && (showLicenses||confirmClear)){
-                showLicenses=confirmClear=false;buttons=0;
+            if((buttons&HidNpadButton_B) && (showLicenses||confirmClear||confirmDefaults)){
+                confirmDefaults=showLicenses=confirmClear=false;buttons=0;
             }
             if(buttons&HidNpadButton_Plus)break;
             if(buttons&HidNpadButton_B){switchSidebarTab(0);touchHeld=touching;continue;}
             const int x=theme::contentX+14,w=theme::contentW-28;
-            const int positions[]={88,144,200,278,334,390,468,546,602};
+            const int positions[]={76,125,174,245,294,343,414,485,534,583};
             bool activate=buttons&HidNpadButton_A;
             if(showLicenses){
                 if(activate||newTouch)showLicenses=false;
             }else{
                 if(buttons&HidNpadButton_Up)settingRow=std::max(0,settingRow-1);
-                if(buttons&HidNpadButton_Down)settingRow=std::min(8,settingRow+1);
-                if(newTouch && touchX>=x && touchX<x+w)for(int i=0;i<9;++i)
-                    if(touchY>=positions[i] && touchY<positions[i]+52){settingRow=i;activate=true;}
+                if(buttons&HidNpadButton_Down)settingRow=std::min(9,settingRow+1);
+                if(newTouch && touchX>=x && touchX<x+w)for(int i=0;i<10;++i)
+                    if(touchY>=positions[i] && touchY<positions[i]+46){settingRow=i;activate=true;}
                 if(settingRow!=5)confirmClear=false;
+                if(settingRow!=9)confirmDefaults=false;
                 if(activate){
+                    settingsFeedback.clear();
                     switch(settingRow){
                     case 0:toggleTheme();break;
                     case 1:settings::motion=!settings::motion;break;
@@ -1171,7 +1181,10 @@ int main() {
                     case 5:
                         if(confirmClear){
                             for(auto& job:coverJobs)if(job.active)job.cancel.store(true);
-                            cache.clear();lastUsed.clear();cacheBytes=manageCoverCache(coverDirectory,true);
+                            cache.clear();lastUsed.clear();
+                            const auto before=cacheBytes;
+                            cacheBytes=manageCoverCache(coverDirectory,true);
+                            settingsFeedback=cacheBytes?"仍有缓存未能删除，请检查 SD 卡":"已清理 "+formatDownloadBytes(before);
                         }
                         confirmClear=!confirmClear;break;
                     case 6:settings::notify=!settings::notify;break;
@@ -1186,6 +1199,18 @@ int main() {
                         }else if(!networkReady)updateLabel="网络不可用";
                         break;
                     case 8:showLicenses=true;break;
+                    case 9:
+                        if(!confirmDefaults){confirmDefaults=true;break;}
+                        confirmDefaults=false;
+                        if(!settings::hd){
+                            for(auto& job:coverJobs)if(job.active)job.cancel.store(true);
+                            cache.clear();lastUsed.clear();
+                        }
+                        settings::motion=settings::notify=settings::hd=true;
+                        settings::defaultSource.clear();settings::compact=false;
+                        appSettings={};theme::setMode(appSettings.mode);theme::applySidebarLayout(false);
+                        downloads.setParallelDownloads(appSettings.parallelDownloads);
+                        saveSettings();settingsFeedback="已恢复默认设置，收藏、账号和任务均已保留";break;
                     }
                     if(settingRow<7 && settingRow!=5)saveSettings();
                 }
@@ -1197,29 +1222,35 @@ int main() {
             const SearchUi::SidebarProgress sp{true,sum.active,sum.waiting,sum.bytesPerSecond,sum.percent};
             ui.drawSidebar(3,Version,hints,3,&sp);
             const auto fg=theme::textPrimary,muted=theme::textSecondary;
-            ui.text(x,14,"设置",30,fg,300);
+            ui.text(x,10,"设置",theme::titleSize,fg,300);
             std::string preferred="上次使用";
             for(const auto& src:sources)if(src.id==settings::defaultSource)preferred=src.name;
-            const char* names[]={"主题","界面动效","启动时折叠侧栏","启动游戏源","高清截图","清理封面缓存","下载完成提醒","Ntream  v","开源许可"};
-            const std::string values[]={theme::current()==theme::Mode::Dark?"深色":"浅色",settings::motion?"开启":"关闭",settings::compact?"开启":"关闭",preferred,settings::hd?"开启":"关闭",confirmClear?"再次确认清理":formatDownloadBytes(cacheBytes),settings::notify?"开启":"关闭",updateLabel,"查看致谢"};
+            const char* names[]={"主题","界面动效","启动时折叠侧栏","启动游戏源","高清截图","清理封面缓存","下载完成提醒","Ntream  v","关于与开源许可","恢复默认设置"};
+            const std::string values[]={theme::current()==theme::Mode::Dark?"深色":"浅色",settings::motion?"开启":"关闭",settings::compact?"开启":"关闭",preferred,settings::hd?"开启":"关闭",confirmClear?"再次确认清理":formatDownloadBytes(cacheBytes),settings::notify?"开启":"关闭",updateLabel,"查看详情",confirmDefaults?"再次确认恢复 · B 取消":"保留收藏、账号与下载任务"};
             const char* sections[]={"外观","浏览","下载","关于"};
             int section=0;
-            for(int i=0;i<9;++i){
+            for(int i=0;i<10;++i){
                 int y=positions[i];
                 if(i==0||i==3||i==6||i==7)ui.text(x+4,y-24,sections[section++],16,muted,240);
-                ui.roundRect(x,y,w,52,12,i==settingRow?theme::focus:theme::card);
-                if(i==settingRow)ui.rect(x,y+10,4,32,theme::accent);
-                ui.text(x+20,y+13,std::string(names[i])+(i==7?Version:""),19,fg,420);
-                ui.text(x+w-506,y+13,values[i],18,i==settingRow?theme::accent:muted,484,true);
+                constexpr int symbols[]={4,17,6,0,19,18,3,12,13,21};
+                ui.roundRect(x,y,w,46,10,i==settingRow?theme::focus:theme::card);
+                if(i==settingRow)ui.selection(3,x,y,46);
+                ui.icon(x+18,y+12,22,symbols[i],i==9?theme::danger:theme::accent);
+                ui.text(x+56,y+11,std::string(names[i])+(i==7?Version:""),theme::bodySize,i==9?theme::danger:fg,400);
+                if(i==1||i==2||i==4||i==6)
+                    ui.toggle(x+w-74,y+8,i==1?settings::motion:i==2?settings::compact:i==4?settings::hd:settings::notify);
+                else ui.text(x+w-506,y+12,values[i],theme::labelSize,i==settingRow?theme::accent:muted,484,true);
+                if(i==5)ui.meter(x+w-460,y+21,194,5,std::min(1.0,double(cacheBytes)/(CoverDiskSlots*CoverWidth*CoverHeight*4.0)),theme::accent);
             }
-            ui.text(x+4,672,settingsSaved?"SD:/downloads/    ·    "+sdSpaceLabel():"设置保存失败，请检查 SD 卡",17,muted,w);
+            ui.text(x+4,666,settingsSaved?settingsFeedback.empty()?"SD:/downloads/    ·    "+sdSpaceLabel():settingsFeedback:"设置保存失败，请检查 SD 卡",17,muted,w);
             if(showLicenses){
+                ui.modal();
                 ui.blendRect(0,0,1280,720,theme::scrimColor(),178);
                 ui.roundRect(340,173,820,350,16,theme::card);
-                const char* lines[]={"开源组件与致谢","libnx   ·   FreeType   ·   libcurl   ·   zlib   ·   libwebp","nlohmann/json   ·   stb_image   ·   zstd   ·   quirc   ·   qrcodegen","switch-cloud-quark   ·   OpenCLI","完整许可和版权声明见构建包 third_party 目录","A / B   返回"};
+                const std::string lines[]={std::string("Ntream  v")+Version+"    ·    Nintendo Switch","libnx   ·   FreeType   ·   libcurl   ·   zlib   ·   libwebp","nlohmann/json   ·   stb_image   ·   zstd   ·   quirc   ·   qrcodegen","switch-cloud-quark   ·   OpenCLI","完整许可和版权声明见构建包 third_party 目录","A / B   返回"};
                 for(int i=0;i<6;++i)ui.text(370,200+i*50,lines[i],i?18:24,i?muted:fg,760);
             }
-            if(!showLicenses && !confirmClear)downloads.drawCompletion(ui);
+            if(!showLicenses && !confirmClear && !confirmDefaults)downloads.drawCompletion(ui);
             ui.end();dirty=true;svcSleepThread(33000000);continue;
         }
         if(downloads.open() && downloads.sidebarIndex()==2 && downloads.sidebarNavigationReady() &&
@@ -1319,19 +1350,22 @@ int main() {
         if (screenshotViewer) {
             const auto n=detailData.screenshots.size();
             if(buttons & (HidNpadButton_A|HidNpadButton_B)) {screenshotViewer=false;dirty=true;}
-            else if((buttons & HidNpadButton_Left) && n) {moveShot(-1);dirty=true;}
-            else if((buttons & HidNpadButton_Right) && n) {moveShot(1);dirty=true;}
+            else if((buttons & HidNpadButton_Left) && n) {moveShot(-1);viewerDrag=settings::motion?-380:0;dirty=true;}
+            else if((buttons & HidNpadButton_Right) && n) {moveShot(1);viewerDrag=settings::motion?380:0;dirty=true;}
             else if(newTouch) {viewerStart=touchX;viewerDrag=0;}
             else if(touching && viewerStart>=0) {
                 viewerDrag=int(touch.touches[0].x)-viewerStart;
                 dirty=true;
             } else if(!touching && touchHeld && viewerStart>=0) {
-                if(std::abs(viewerDrag)>70) moveShot(viewerDrag<0?1:-1);
+                if(n>1 && std::abs(viewerDrag)>70){
+                    const int step=viewerDrag<0?1:-1;
+                    moveShot(step);viewerDrag+=1280*step;
+                }
                 else if(std::abs(viewerDrag)<12){
                     if(viewerStart<300 || viewerStart>980) moveShot(viewerStart<300?-1:1);
                     else screenshotViewer=false;
                 }
-                viewerStart=-1;viewerDrag=0;dirty=true;
+                viewerStart=-1;if(!settings::motion||n<2)viewerDrag=0;dirty=true;
             }
             if(!screenshotViewer){viewerStart=-1;viewerDrag=0;}
             buttons=0;
@@ -1490,7 +1524,8 @@ int main() {
                     } else if (y>=footer && y<footer+40 && x>=filterX && x<filterX+filterW) {
                         if (x<filterX+180 && base>0) filterChoice=base-filterPageSize;
                         else if (x>filterX+filterW-180 && base+filterPageSize<count) filterChoice=base+filterPageSize;
-                        else if (x>=filterX+180 && x<=filterX+filterW-180) filterOpen=false;
+                        else if(x>=filterX+180 && x<filterX+320)resetFilters();
+                        else if (x>=filterX+320 && x<=filterX+filterW-180) filterOpen=false;
                         dirty=true;
                     } else if (x<filterX || x>=filterX+filterW || y<filterY || y>=footer+44) { filterOpen=false; dirty=true; }
                 }
@@ -1710,7 +1745,8 @@ int main() {
                 if ((buttons & HidNpadButton_Down) && filterChoice+4<n) filterChoice+=4;
                 if (buttons & HidNpadButton_L) openFilter((filterGroup+filters.size()-1)%filters.size());
                 if (buttons & HidNpadButton_R) openFilter((filterGroup+1)%filters.size());
-                if (buttons & HidNpadButton_A) applyFilter(filterGroup,filterChoice);
+                if(buttons&HidNpadButton_Y) resetFilters();
+                else if (buttons & HidNpadButton_A) applyFilter(filterGroup,filterChoice);
                 else if (buttons & (HidNpadButton_B | HidNpadButton_X)) filterOpen = false;
                 if (buttons) dirty = true;
             }
@@ -1991,7 +2027,8 @@ int main() {
                 auto bgIt=cache.find(wantedCover);
                 if(bgIt!=cache.end() && !bgIt->second.pixels.empty()) {
                     ui.blurredCover(ntream::theme::sidebarWidth,0,1280-ntream::theme::sidebarWidth,720,bgIt->second);
-                    ui.blendRect(ntream::theme::sidebarWidth,0,1280-ntream::theme::sidebarWidth,720,ntream::theme::backdrop,170);
+                    for(int band=0;band<90;++band)
+                        ui.blendRect(theme::sidebarWidth,band*8,1280-theme::sidebarWidth,8,theme::backdrop,122+band);
                 }
             }
             const int activeSidebar = downloads.sidebarIndex();
@@ -2013,6 +2050,8 @@ int main() {
                 ui.drawSidebar(activeSidebar, Version, hints,
                     detail ? (detailPlain ? 6 : 7) : (favoritesOnly ? 4 : mode == BrowseMode::Search ? 5 : 8), &sp);
             }
+            if(detail)ui.section(screenshotViewer?5:4);
+            if(pageJumpOpen||loginOpen||shareMenuOpen||shareActionOpen||shareDirOpen)ui.modal();
             // Top area: sources at the very top, theme toggle at right, then filters + page.
             if (detail) {
                 const int left=ntream::theme::sidebarWidth;
@@ -2096,33 +2135,34 @@ int main() {
                 for (std::size_t i = 0; i < sources.size(); ++i) {
                     const int w = i==current ? activeW : compactW;
                     const bool activeSource = !favoritesOnly && i == current;
-                    if (activeSource && sourceFocus) ui.roundRect(px, 16, w, 40, ntream::theme::radiusPill, accent);
-                    ui.roundRect(px, 16, w, 40, ntream::theme::radiusPill, activeSource ?
-                        RGBA8_MAXALPHA(10,132,255) : ntream::theme::card, activeSource?210:220);
-                    ui.text(px + 12, 24, sources[i].name, 18, activeSource ? white : muted, w-24);
+                    if(activeSource && sourceFocus)ui.roundRect(px,14,w,44,theme::radiusSmall,theme::focus);
+                    if(activeSource)ui.roundRect(px+10,54,w-20,3,1,accent);
+                    ui.filename(px+10,22,sources[i].name,activeSource?20:17,activeSource?accent:muted,w-18);
                     px += w + pillGap;
                 }
                 // Search pill (right cluster, always visible in both modes).
                 const bool searchActive = !favoritesOnly && mode == BrowseMode::Search;
-                ui.roundRect(searchX2, 16, searchW, 40, ntream::theme::radiusPill, searchActive ?
-                    RGBA8_MAXALPHA(10,132,255) : ntream::theme::card, searchActive?210:220);
+                ui.roundRect(searchX2, 16, searchW, 40, ntream::theme::radiusSmall, searchActive ?
+                    theme::focus : theme::card, 255);
                 ui.themedIcon(searchX2+10, 26, 1, searchActive ? white : muted);
                 ui.text(searchX2+36, 24, "搜索", 18, searchActive ? white : muted, 52);
                 {
                     // 收藏 pill (before 筛选), opens the independent collection.
-                    ui.roundRect(favX2, 16, favW, 40, ntream::theme::radiusPill, favoritesOnly ?
+                    ui.roundRect(favX2, 16, favW, 40, ntream::theme::radiusSmall, favoritesOnly ?
                         ntream::theme::focus : ntream::theme::card, 220);
                     ui.themedIcon(favX2+10, 26, 15, favoritesOnly ? white : ntream::theme::gold);
                     ui.text(favX2+34, 24, "收藏", 18, favoritesOnly ? white : ntream::theme::gold, 52);
                     if (mode != BrowseMode::Search || favoritesOnly) {
                     // Single 筛选 pill opens the grouped filter popover.
-                    const bool filterActive = filterOpen && !favoritesOnly;
-                    ui.roundRect(filterX2, 16, filterW, 40, ntream::theme::radiusPill, filterActive ?
+                    int applied=0;
+                    if(!favoritesOnly)for(const auto& filter:currentFilters())if(siteFilterIndex(filter,prefs))++applied;
+                    const bool filterActive = (filterOpen||applied) && !favoritesOnly;
+                    ui.roundRect(filterX2, 16, filterW, 40, ntream::theme::radiusSmall, filterActive ?
                         ntream::theme::focus : ntream::theme::card, 220);
                     ui.themedIcon(filterX2+10, 26, 20, favoritesOnly ? muted : filterActive ? white : mint);
-                    ui.text(filterX2+34, 24, "筛选", 18, favoritesOnly ? muted : filterActive ? white : mint, 52);
+                    ui.text(filterX2+32, 24, applied?"筛选 "+std::to_string(applied):"筛选", 17, favoritesOnly ? muted : filterActive ? white : mint, 52);
                     // Page indicator pill, tap to jump. M = furthest known page.
-                    ui.roundRect(pageX, 16, pageW, 40, ntream::theme::radiusPill,
+                    ui.roundRect(pageX, 16, pageW, 40, ntream::theme::radiusSmall,
                         pageJumpOpen ? ntream::theme::focus : ntream::theme::card, 220);
                     ui.text(pageX+12, 24, favoritesOnly ?
                         std::to_string(selected/kBrowsePageSize+1)+"/"+std::to_string(std::max<std::size_t>(1,(games.size()+kBrowsePageSize-1)/kBrowsePageSize))+" 页" :
@@ -2140,7 +2180,7 @@ int main() {
                 const auto imagePanel=ntream::theme::imageAlpha;
                 const auto intro=detailLines(!detailData.introduction.empty()?detailData.introduction:
                     !listing.summary.empty()?listing.summary:
-                    detailLoading?"正在读取游戏介绍…":"来源未提供可识别的游戏介绍",78);
+                    detailLoading?"正在读取游戏介绍…":"来源未提供可识别的游戏介绍",std::max(48,(w-50)/12));
                 const bool accountAvailable=!siteAccountPage(listing).empty();
                 accountButtonTop=-1000;
                 const bool diagnostic=!accountAvailable && listing.sourceId=="gamer520" && !detailLoading && detailData.links.empty();
@@ -2153,7 +2193,7 @@ int main() {
                 const int rowsH=diagnostic?quickRows*24:quickRows?quickRows*(rowH+rowGap)-rowGap:28;
                 const int summaryH=34;
                 const int heroH=std::max(196, 2*heroPad+summaryH+rowsH+(accountAvailable?48:0));
-                const int introH=static_cast<int>(intro.size())*29+20;
+                const int introH=static_cast<int>(intro.size())*34+32;
                 const int totalH=heroH+16+36+galPanelH+20+36+introH+16;
                 detailMaxScroll = std::max(0, totalH - (bottom - top));
                 detailScroll = std::clamp(detailScroll, 0, detailMaxScroll);
@@ -2193,12 +2233,17 @@ int main() {
                         ui.roundRect(rx, ry, rw, rowH, ntream::theme::radiusSmall, ntream::theme::cardElevated);
                         const auto label=link.label.empty() || link.label.find("://")!=std::string::npos ?
                             "下载链接 "+std::to_string(i+1):link.label;
-                        ui.filename(rx+14,ry+7,label,17,white,rw-120);
-                        ui.filename(rx+14,ry+31,link.url,14,muted,rw-120);
+                        const bool quark=link.url.find("pan.quark.cn/")!=std::string::npos;
+                        const bool baidu=link.url.find("pan.baidu.com/")!=std::string::npos;
+                        ui.roundRect(rx+10,ry+12,36,36,10,theme::focus);
+                        if(quark||baidu)ui.text(rx+19,ry+18,quark?"夸":"百",18,quark?accent:mint,22);
+                        else ui.icon(rx+17,ry+19,22,12,muted);
+                        ui.filename(rx+56,ry+6,label,theme::labelSize,white,rw-176);
+                        ui.filename(rx+56,ry+31,link.url,14,muted,rw-176);
                         const int px = x + w - heroPad - 96, pw = 84, py = ry + (rowH-32)/2;
-                        ui.roundRect(px, py, pw, 32, ntream::theme::radiusPill,
+                        ui.roundRect(px, py, pw, 32, theme::radiusSmall,
                             transferable ? ntream::theme::accent : ntream::theme::card, 42);
-                        ui.text(px, py+7, transferable?"获取游戏":"仅查看", 16, transferable?mint:muted, pw);
+                        ui.text(px+(transferable?10:18), py+6, transferable?"获取游戏":"仅查看", 16, transferable?mint:muted, pw);
                         if(transferable) {
                             const auto found=std::find(shareLinks.begin(), shareLinks.end(), link.url);
                             if(found!=shareLinks.end())
@@ -2210,7 +2255,7 @@ int main() {
                 if(accountAvailable){
                     const int ay = y + heroH - heroPad - 40;
                     accountButtonTop = ay;
-                    ui.roundRect(rx, ay, rw, 40, ntream::theme::radiusPill, ntream::theme::focus);
+                    ui.roundRect(rx, ay, rw, 40, ntream::theme::radiusSmall, ntream::theme::focus);
                     ui.text(rx+14, ay+9, "A  微信验证码登录", 17, accent, rw-28);
                 }
 
@@ -2230,6 +2275,7 @@ int main() {
                         const int xx=x+(w-thumbW)/2+k*shotStep+shotOffset;
                         if(xx+thumbW<=viewL || xx>=viewR) continue;
                         const auto i=(screenshotIndex+2*n+k)%n;
+                        if(!k)ui.roundRect(xx-3,ty-3,thumbW+6,thumbH+6,13,accent);
                         drawImage(xx,ty,thumbW,thumbH,detailData.screenshots[i],true);
                         const auto number=std::to_string(i+1);
                         const int labelX=xx+(thumbW-ui.textWidth(number,16))/2;
@@ -2247,11 +2293,12 @@ int main() {
                 }
 
                 y=py+galPanelH+20;
-                ui.text(x+12, y+2, "游戏介绍", 22, white, 600);
+                ui.text(x+12, y+2, "游戏介绍", theme::headingSize, white, 600);
                 y += 36;
                 ui.roundRect(x, y, w, introH, ntream::theme::radiusCard, panel);
                 for(std::size_t i=0; i<intro.size(); ++i)
-                    ui.text(x+16, y+10+static_cast<int>(i)*29, intro[i], 20, white, w-32);
+                    if(const int lineY=y+16+static_cast<int>(i)*34;lineY<bottom&&lineY+28>top)
+                        ui.text(x+22,lineY,intro[i],theme::bodySize,white,w-44);
                 ui.resetClip();
                 if(detailMaxScroll>0){
                     const int track=bottom-top, thumb=std::max(25, track*track/(track+detailMaxScroll));
@@ -2284,22 +2331,42 @@ int main() {
                     const auto& url = bestCover(games[i]);
                     auto image = cache.find(url);
                     if (image != cache.end() && !image->second.pixels.empty())
-                        ui.coverCropped(x+2,y+2,coverW-4,coverH-2,ntream::theme::radiusCard,image->second);
+                        {
+                            const int grow=focused && settings::motion?(animating?int(elapsed/55):2):0;
+                            ui.coverCropped(x+2-grow,y+2-grow,coverW-4+2*grow,coverH-2+grow,theme::radiusCard,image->second);
+                        }
                     else {
                         ui.coverCropped(x+2,y+2,coverW-4,coverH-2,ntream::theme::radiusCard,Cover{});
                         if(!url.empty() && image==cache.end())
                             ui.roundRect(x+2,y+2,coverW-4,coverH-2,theme::radiusCard,theme::cardElevated);
-                        else ui.text(x+12,y+coverH/2-8,url.empty()?"来源未提供封面":image->second.error,14,muted,coverW-20);
+                        else{
+                            ui.icon(x+coverW/2-12,y+coverH/2-24,24,19,muted);
+                            ui.text(x+coverW/2-35,y+coverH/2+5,url.empty()?"暂无封面":"加载失败",16,muted,92);
+                        }
                     }
                     if (ntream::favorites::has(favoriteGames,games[i])) ui.themedIcon(x+8,y+8,15,ntream::theme::gold);
                     const auto& raw=games[i].title;
+                    int tagX=x+coverW-7;
+                    auto tag=[&](const std::string& label){
+                        if(label.empty()||label.size()>24)return;
+                        const int tagW=ui.textWidth(label,13)+12;
+                        if(tagX-tagW<x+36)return;
+                        tagX-=tagW;
+                        ui.roundRect(tagX,y+coverH-25,tagW,21,6,theme::sidebar,232);
+                        ui.text(tagX+6,y+coverH-23,label,13,theme::textPrimary,tagW-10);
+                        tagX-=4;
+                    };
+                    if(raw.find("DLC")!=raw.npos)tag("DLC");
+                    if(raw.find("中文")!=raw.npos||raw.find("汉化")!=raw.npos)tag("中文");
+                    tag(games[i].version);
                     const auto pipe=raw.find('|');
                     const auto title=raw.substr(0,pipe);
-                    size_t cut=0;
+                    size_t cut=0;int labelPixels=0;
                     while(cut<title.size()){
                         auto next=cut+1;
                         while(next<title.size() && (title[next]&0xc0)==0x80)++next;
-                        if(ui.textWidth(title.substr(0,next),17)>cellW-20)break;
+                        labelPixels+=ui.textWidth(title.substr(cut,next-cut),17);
+                        if(labelPixels>cellW-20)break;
                         cut=next;
                     }
                     const auto secondary=cut<title.size()?title.substr(cut):pipe!=raw.npos?raw.substr(pipe+1):"";
@@ -2307,9 +2374,8 @@ int main() {
                     ui.filename(x+10,y+coverH+24,secondary,15,cut<title.size()?textPrimary:muted,cellW-20);
                 }
                 if (games.empty() && (!busy() || favoritesOnly)) {
-                    ui.text(ntream::theme::contentX+26, 300, favoritesOnly ? "暂无收藏" : "暂无结果", 28, white, 900);
-                    ui.text(ntream::theme::contentX+26, 350, favoritesOnly ? "打开游戏详情，点击收藏或按下右摇杆 R3" : !loaded.empty() && !loaded.front().error.empty() ?
-                        loaded.front().error : page>1 ? "本页暂无结果，按 L 返回上一页" : "请检查来源状态或修改筛选", 21, muted, 900);
+                    ui.emptyState(theme::contentX+40,240,theme::contentW-80,favoritesOnly?15:1,favoritesOnly?"暂无收藏":"暂无结果",favoritesOnly ? "打开游戏详情，点击收藏或按下右摇杆 R3" : !loaded.empty() && !loaded.front().error.empty() ?
+                        loaded.front().error : page>1 ? "本页暂无结果，按 L 返回上一页" : "请检查来源状态或修改筛选");
                 }
             }
             if (!detail) ui.text(ntream::theme::contentX+6, 650, preferenceSaveFailed ? "来源选择保存失败，请检查 SD 卡；本次选择仍有效" : message, 15, muted, 950);
@@ -2335,14 +2401,17 @@ int main() {
                     const auto& filter=filters[filterGroup];
                     const auto count=filter.options.size(), base=filterChoice/filterPageSize*filterPageSize;
                     const int rows=filterRows(count-base), footer=filterY+68+rows*filterCellH;
-                    ui.blendRect(filterX+5,filterY+6,filterW,footer+44-filterY,RGBA8_MAXALPHA(9,13,22),200);
-                    ui.rect(filterX,filterY,filterW,footer+44-filterY,ntream::theme::cardElevated);
-                    ui.rect(filterX+2,filterY+2,filterW-4,footer+40-filterY,ntream::theme::card);
+                    ui.modal();
+                    ui.blendRect(0,0,1280,720,theme::scrimColor(),114);
+                    ui.roundRect(filterX,filterY,filterW,footer+44-filterY,18,theme::card);
+                    ui.rect(filterX+20,footer-5,filterW-40,1,theme::separator);
                     const int tabW=(filterW-40)/static_cast<int>(filters.size());
                     for (std::size_t i=0;i<filters.size();++i) {
                         const int x=filterX+20+static_cast<int>(i)*tabW;
                         ui.roundRect(x,filterY+12,tabW-8,36,ntream::theme::radiusSmall,i==filterGroup?ntream::theme::focus:ntream::theme::card);
-                        ui.text(x+12,filterY+17,filters[i].label,21,i==filterGroup?accent:muted,tabW-28);
+                        const auto& group=filters[i];
+                        const auto sel=siteFilterIndex(group,prefs);
+                        ui.filename(x+12,filterY+19,group.label+(sel<group.options.size()?" · "+group.options[sel].label:""),17,i==filterGroup?accent:muted,tabW-28);
                     }
                     const auto chosenIndex=siteFilterIndex(filter,prefs);
                     for (std::size_t i=base;i<std::min(base+filterPageSize,count);++i) {
@@ -2350,7 +2419,7 @@ int main() {
                         const int x=filterX+20+static_cast<int>(local%4)*filterCellW,
                                   y=filterY+60+static_cast<int>(local/4)*filterCellH;
                         const bool chosen=i==chosenIndex;
-                        if (i==filterChoice) ui.rect(x,y,filterCellW-8,38,accent);
+                        if(i==filterChoice)ui.roundRect(x,y,filterCellW-8,38,12,accent);
                         ui.roundRect(x+2,y+2,filterCellW-12,34,ntream::theme::radiusSmall,chosen?ntream::theme::focus:ntream::theme::card);
                         ui.text(x+10,y+6,filter.options[i].label,20,chosen?accent:white,filterCellW-28);
                     }
@@ -2362,7 +2431,8 @@ int main() {
                         ui.text(filterX+filterW-145,footer+6,"下一组",18,accent,105);
                         ui.themedIcon(filterX+filterW-32,footer+6,10,accent);
                     }
-                    ui.text(filterX+190,footer+6,"A 确定  L/R 筛选组  B 关闭",18,muted,440);
+                    ui.text(filterX+185,footer+6,"Y  清除筛选",17,accent,135);
+                    ui.text(filterX+330,footer+6,"A 确定   L/R 切换   B 关闭",17,muted,290);
                 }
             }
             if(loginOpen) {
@@ -2569,7 +2639,10 @@ int main() {
             if(!screenshotViewer && !shareMenuOpen && !shareActionOpen && !shareDirOpen &&
                !loginOpen && !pageJumpOpen)downloads.drawCompletion(ui);
             ui.end();
-            dirty = animating;
+            dirty = animating || ui.needsFrame();
+            if(screenshotViewer && viewerStart<0 && viewerDrag){
+                viewerDrag=settings::motion?viewerDrag*2/3:0;dirty=true;
+            }
             if(!swiping && shotOffset){
                 shotOffset=settings::motion?shotOffset*3/4:0;
                 dirty=true;

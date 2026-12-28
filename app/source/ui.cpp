@@ -2,6 +2,7 @@
 #include "ui.hpp"
 #include "theme.hpp"
 #include "icons.hpp"
+#include "settings.hpp"
 #include "download_format.hpp"
 #include <algorithm>
 #include <cmath>
@@ -38,6 +39,7 @@ void SearchUi::begin() {
     rect(0, 0, 1280, 720, ntream::theme::backdrop);
 }
 void SearchUi::beginOverlay() {
+    moreFrames=hasModal=false;scene=0;
     pixels = static_cast<std::uint32_t*>(framebufferBegin(&framebuffer, &stride));
     stride /= sizeof(std::uint32_t);
     resetClip();
@@ -45,7 +47,58 @@ void SearchUi::beginOverlay() {
 void SearchUi::clipVertical(int top,int bottom) { clipTop=std::clamp(top,0,720); clipBottom=std::clamp(bottom,clipTop,720); }
 void SearchUi::clipHorizontal(int left,int right) { clipLeft=std::clamp(left,0,1280); clipRight=std::clamp(right,clipLeft,1280); }
 void SearchUi::resetClip() { clipTop=0; clipBottom=720; clipLeft=0; clipRight=1280; }
-void SearchUi::end() { framebufferEnd(&framebuffer); pixels = nullptr; }
+void SearchUi::end() {
+    using namespace ntream;
+    resetClip();
+    if(settings::motion && oldScene>=0){
+        if(scene!=oldScene)fade=88;
+        if(oldRail!=theme::sidebarWidth)railFade=124;
+        if(lastModal!=hasModal)dialogFade=60;
+        if(fade||dialogFade)blendRect(theme::sidebarWidth,0,1280-theme::sidebarWidth,720,theme::backdrop,std::max(fade,dialogFade));
+        if(railFade)blendRect(0,0,theme::sidebarExpandedWidth,720,theme::sidebar,railFade);
+        moreFrames|=fade||railFade||dialogFade;
+        fade=std::max(0,fade-22);railFade=std::max(0,railFade-25);dialogFade=std::max(0,dialogFade-15);
+    }else fade=railFade=dialogFade=0;
+    oldScene=scene;oldRail=theme::sidebarWidth;lastModal=hasModal;
+    framebufferEnd(&framebuffer);pixels=nullptr;
+}
+void SearchUi::row(int x,int y,int w,int h,bool selected,bool hover){
+    using namespace ntream::theme;
+    roundRect(x,y,w,h,radiusMedium,selected?cardFocused:hover?cardElevated:card);
+    if(selected)roundRect(x,y+gap,4,h-gap*2,2,accent);
+}
+void SearchUi::toggle(int x,int y,bool enabled){
+    using namespace ntream::theme;
+    roundRect(x,y,54,30,15,enabled?accent:track);
+    roundRect(x+(enabled?27:3),y+3,24,24,12,enabled?backdrop:textSecondary);
+}
+void SearchUi::progress(int slot,const std::string& id,int x,int y,int width,double fraction,std::uint32_t color){
+    auto& bar=bars[std::clamp(slot,0,7)];
+    fraction=std::clamp(fraction,0.0,1.0);
+    if(!ntream::settings::motion||id!=bar.id||fraction<=bar.value||fraction>=1||
+       (fraction-bar.value)*width<1)bar.value=fraction;
+    else {bar.value+=(fraction-bar.value)*0.42;moreFrames=true;}
+    bar.id=id;meter(x,y,width,6,bar.value,color);
+}
+void SearchUi::meter(int x,int y,int w,int h,double fraction,std::uint32_t color){
+    roundRect(x,y,w,h,h/2,ntream::theme::track);
+    const int fill=std::clamp(int(w*fraction),0,w);
+    if(fill)roundRect(x,y,fill,h,std::min(h,fill)/2,color);
+}
+void SearchUi::emptyState(int x,int y,int width,int kind,const std::string& title,const std::string& hint){
+    using namespace ntream::theme;
+    roundRect(x,y,width,164,radiusCard,card);
+    roundRect(x+26,y+49,66,66,20,focus);
+    icon(x+41,y+64,36,kind,accent);
+    text(x+114,y+46,title,headingSize,textPrimary,width-138);
+    filename(x+114,y+90,hint,labelSize,textSecondary,width-138);
+}
+void SearchUi::selection(int id,int x,int y,int height){
+    if(markerId!=id || !ntream::settings::motion || std::abs(markerY-y)>height*2)markerY=y;
+    markerId=id;
+    if(markerY!=y){markerY+=(y-markerY)/2;if(std::abs(y-markerY)<2)markerY=y;moreFrames=true;}
+    roundRect(x,markerY+10,4,height-20,2,ntream::theme::accent);
+}
 void SearchUi::rect(int x, int y, int width, int height, std::uint32_t color) {
     if (!pixels) return;
     for (int row = std::max(clipTop, y); row < std::min(clipBottom, y + height); ++row)
@@ -433,6 +486,7 @@ void SearchUi::drawSidebar(int activeIndex, const std::string& version,
                            const char* const* hints, std::size_t hintCount,
                            const SidebarProgress* progressPtr) {
     const SidebarProgress progress = progressPtr ? *progressPtr : SidebarProgress{};
+    scene=activeIndex;
     const bool collapsed = ntream::theme::sidebarCollapsed;
     const int w = ntream::theme::sidebarWidth;
     const int pad = ntream::theme::pad;
