@@ -15,6 +15,8 @@ constexpr int downloadLanes(int limit,int running,int waiting) {
     if(limit==1 || waiting==1) return 3;
     return limit==2 || waiting==2 ? 2 : 1;
 }
+std::string downloadPartialPath(const std::string& directory,const std::string& name,const std::string& source);
+std::uint64_t savedDownloadBytes(const std::string& partial,std::uint64_t total);
 struct DownloadProgress {
     std::string sourceId{};
     int rangeConnections=4;

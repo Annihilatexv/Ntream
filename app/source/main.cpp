@@ -330,8 +330,7 @@ int main() {
         padConfigureInput(1, HidNpadStyleSet_NpadStandard);
         PadState fallbackPad;
         padInitializeDefault(&fallbackPad);
-        bool wasDownloadPage=false;
-    while (appletMainLoop()) {
+        while (appletMainLoop()) {
             padUpdate(&fallbackPad);
             if (padGetButtonsDown(&fallbackPad) & HidNpadButton_Plus) break;
             consoleUpdate(nullptr);
@@ -953,6 +952,7 @@ int main() {
     auto browseCellH=[&] { return std::max(88,(kBrowseBottom-browseGridTop()-(kBrowseRows-1)*kBrowseGap)/kBrowseRows); };
     auto browsePitchY=[&] { return browseCellH()+kBrowseGap; };
     load();
+    bool wasDownloadPage=false;
     while (appletMainLoop()) {
         for (auto& job : jobs) {
             if (job->started && !job->collected && job->done.load(std::memory_order_acquire)) {
