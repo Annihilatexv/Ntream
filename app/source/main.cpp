@@ -29,7 +29,7 @@
 
 namespace {
 using namespace ntream;
-constexpr const char* Version = "0.2.53";
+constexpr const char* Version = "0.2.54";
 std::string readFile(const std::string& path, std::size_t limit) {
     std::ifstream file(path, std::ios::binary);
     if (!file) throw std::runtime_error("Cannot open configuration/resource file");
@@ -326,7 +326,7 @@ int main() {
     if (!ui.initialize()) {
         ui.close();
         consoleInit(nullptr);
-        std::printf("Ntream v0.2.53: graphics/shared font initialization failed. Press + to exit.\n");
+        std::printf("Ntream v0.2.54: graphics/shared font initialization failed. Press + to exit.\n");
         padConfigureInput(1, HidNpadStyleSet_NpadStandard);
         PadState fallbackPad;
         padInitializeDefault(&fallbackPad);
@@ -342,6 +342,11 @@ int main() {
     PadState pad;
     padInitializeDefault(&pad);
     hidInitializeTouchScreen();
+    hidInitializeMouse();
+    u64 mouseSample=0;
+    u32 mouseButtons=0;
+    int pointerX=640,pointerY=360;
+    bool mouseVisible=false;
     bool touchHeld = false;
     bool sidebarStickHeld=false;
     const Result sockets = socketInitializeDefault();
@@ -990,7 +995,47 @@ int main() {
         padUpdate(&pad);
         auto buttons = padGetButtonsDown(&pad);
         HidTouchScreenState touch{};
-        const bool touching = hidGetTouchScreenStates(&touch, 1) > 0 && touch.count > 0;
+        bool touching = hidGetTouchScreenStates(&touch, 1) > 0 && touch.count > 0;
+        bool pointerChanged=false;
+        if(downloads.sidebarIndex()==2){
+            HidMouseState states[16]{};
+            const auto count=hidGetMouseStates(states,16);
+            if(touching || buttons || !count || !(states[0].attributes&HidMouseAttribute_IsConnected)){
+                mouseVisible=false;
+                mouseButtons=0;
+                if(count) mouseSample=states[0].sampling_number;
+            }else{
+                int wheel=0;
+                bool leftPressed=false;
+                // Samples are newest first. Consume each relative movement once.
+                for(std::size_t i=count;i>0;--i){
+                    const auto& m=states[i-1];
+                    if(m.sampling_number<=mouseSample)continue;
+                    mouseSample=m.sampling_number;
+                    if(m.delta_x || m.delta_y || m.buttons || m.wheel_delta_y)mouseVisible=true;
+                    pointerX=std::clamp(pointerX+int(m.delta_x),0,1266);
+                    pointerY=std::clamp(pointerY+int(m.delta_y),0,702);
+                    wheel+=m.wheel_delta_y;
+                    if((m.buttons&~mouseButtons)&HidMouseButton_Left)leftPressed=true;
+                    if((m.buttons&~mouseButtons)&HidMouseButton_Right)buttons|=HidNpadButton_B;
+                    mouseButtons=m.buttons;
+                }
+                if(mouseVisible && (leftPressed || (mouseButtons&HidMouseButton_Left))){
+                    touching=true;
+                    touch.touches[0].x=pointerX;
+                    touch.touches[0].y=pointerY;
+                }
+                pointerChanged=downloads.pointer(mouseVisible?pointerX:-1,mouseVisible?pointerY:-1);
+                if(wheel && !touching && !concurrencyOpen){
+                    if(downloads.overFilters() && downloads.sidebarNavigationReady())
+                        buttons|=wheel>0?HidNpadButton_L:HidNpadButton_R;
+                    else buttons|=wheel>0?HidNpadButton_Up:HidNpadButton_Down;
+                }
+            }
+            if(!mouseVisible)pointerChanged=downloads.pointer(-1,-1) || pointerChanged;
+        }else{
+            mouseVisible=false;mouseButtons=0;downloads.pointer(-1,-1);
+        }
         bool accountTapped=false;
         const bool newTouch=touching && !touchHeld;
         const int touchX=newTouch?touch.touches[0].x:0, touchY=newTouch?touch.touches[0].y:0;
@@ -1114,7 +1159,7 @@ int main() {
             }
             const bool cloudDrag=!touching && cloudTouch.active && cloudTouch.dragged;
             // A tap is a release that never developed into a swipe.
-            const bool releasedTap = !touching && touchHeld && !cloudTouch.dragged;
+            const bool releasedTap = !touching && touchHeld && cloudTouch.active && !cloudTouch.dragged;
             const int tapX = cloudTouch.startX, tapY = cloudTouch.startY;
             if (!touching && cloudTouch.active) cloudTouch.end();
             if (!cloudDrag && (buttons || releasedTap)) downloads.input(buttons,releasedTap,tapX,tapY);
@@ -1122,7 +1167,7 @@ int main() {
             if(downloads.sidebarIndex()==2 && (buttons || releasedTap || downloadChanged))
                 scheduleCovers(downloads.visibleCovers(),false,{});
             if (!downloads.open()) dirty=true;
-            else if (buttons || newTouch || releasedTap || downloadChanged || cloudDrag) downloads.draw(ui, Version);
+            else if (buttons || newTouch || releasedTap || downloadChanged || cloudDrag || pointerChanged) downloads.draw(ui, Version);
             svcSleepThread(16000000);
             continue;
         }

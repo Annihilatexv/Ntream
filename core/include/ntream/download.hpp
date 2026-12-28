@@ -27,6 +27,7 @@ struct DownloadResult {
     std::string error;
     bool ok() const { return error.empty(); }
 };
+std::string compatibleDownloadDirectory(const std::string& relative);
 bool validDownloadName(const std::string& name);
 bool validDownloadUrl(const std::string& url);
 // Cloud URLs come from authorized provider responses, with original cookie scopes.

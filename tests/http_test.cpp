@@ -76,6 +76,11 @@ int main(int argc, char** argv) {
     const std::string dir=argv[3];
     ntream::DownloadProgress transfer;
     auto exists=[&](const std::string& name){struct stat s{};return stat((dir+"/"+name).c_str(),&s)==0;};
+    check(ntream::compatibleDownloadDirectory("[尼尔 机械纪元 年度版]NieR Automata The End of YoRHa Edition")==
+          "NieR Automata The End of YoRHa Edition","SD directory compatibility");
+    check(ntream::compatibleDownloadDirectory("base/中文").find("base/Files-")==0 &&
+          ntream::compatibleDownloadDirectory("../bad").empty() &&
+          ntream::compatibleDownloadDirectory("ok//bad").empty(),"safe fallback components");
     check(!ntream::validDownloadName("../escape") && !ntream::validDownloadName("x.ntream.part") &&
           !ntream::validDownloadName("bad/name") && ntream::validDownloadName("sample.bin"),"safe filename");
     check(!ntream::validDownloadUrl("https://user:password@localhost/") &&
