@@ -24,11 +24,11 @@
 #include <nlohmann/json.hpp>
 #include <ntream/cloud.hpp>
 
-inline std::int64_t sdAvailableBytes(){
+inline std::int64_t sdAvailableBytes(bool force=false){
     static std::int64_t available=-1;
     static std::chrono::steady_clock::time_point checked{};
     const auto now=std::chrono::steady_clock::now();
-    if(checked.time_since_epoch().count() && now-checked<std::chrono::seconds(4))return available;
+    if(!force && checked.time_since_epoch().count() && now-checked<std::chrono::seconds(4))return available;
     checked=now;
     FsFileSystem sd{};
     s64 bytes=0;
@@ -50,6 +50,7 @@ class DownloadCenter {
     using Clock = std::chrono::steady_clock;
     enum class State { Waiting, Running, Complete, Failed, Cancelled, Interrupted };
     struct Task {
+        bool reserveMerge=false,waitingSpace=false;
         std::string name, error, session, relativeDirectory;
         DownloadGame game;
         ntream::CloudEntry cloudFile;
@@ -1019,13 +1020,31 @@ public:
     std::uint64_t accountGeneration() const { return cloud.accountGeneration(); }
     // Sidebar progress widget data: active task count and aggregate throughput.
     struct ProgressSummary { unsigned active = 0, waiting = 0; std::uint64_t bytesPerSecond = 0; unsigned percent=0; };
+    void drawPointer(SearchUi& ui) const {
+        if(mouseX>=0 && mouseY>=0){
+            for(int dy=0;dy<17;++dy){
+                const int w=dy<12?dy+1:4;
+                const int x=mouseX+(dy<12?0:5+(dy-12)/2);
+                ui.rect(x,mouseY+dy,w+2,1,RGBA8_MAXALPHA(16,24,36));
+                if(dy && dy<16)ui.rect(x+1,mouseY+dy,w,1,RGBA8_MAXALPHA(250,252,255));
+            }
+        }
+    }
+    bool completionVisible() const {return !completionToast.empty() && ntream::settings::notify;}
+    void drawCompletion(SearchUi& ui) const {
+        if(!completionVisible())return;
+        constexpr int x=410,y=635,w=620;
+        ui.roundRect(x,y,w,56,14,ntream::theme::cardElevated);
+        ui.roundRect(x+14,y+18,6,20,3,ntream::theme::mint);
+        ui.filename(x+34,y+15,completionToast,19,ntream::theme::textPrimary,w-56);
+    }
     bool pointer(int x,int y) {
         const bool moved=x!=mouseX || y!=mouseY;
         mouseX=x;mouseY=y;
         return moved;
     }
     bool overFilters() const {
-        return mouseX>=ntream::theme::contentX && mouseX<ntream::theme::contentX+filterCount*filterWidth &&
+        return !cloudPage && mouseX>=ntream::theme::contentX && mouseX<ntream::theme::contentX+filterCount*filterWidth &&
             mouseY>=filterTop && mouseY<filterTop+filterHeight;
     }
     void setParallelDownloads(int limit){parallelDownloads=std::clamp(limit,1,5);}
@@ -1069,6 +1088,9 @@ public:
     void hide() { visible=false; }
     void dismissCloudMenu() { cloud.dismissMenu(); }
     // Always call, even while showing the game browser.
+    static std::uint64_t spaceFor(const Task& task){
+        return ntream::downloadSpace(task.progress.total.load(),task.progress.received.load(),task.reserveMerge);
+    }
     bool tick() {
         const bool expired=!completionToast.empty() && Clock::now()>=toastEnd;
         if(expired)completionToast.clear();
@@ -1147,15 +1169,37 @@ public:
                     break;
                 }
                 if (!chosen) break;
-                const auto freeBytes=sdAvailableBytes();
                 const auto size=chosen->progress.total.load();
-                const auto remaining=size-std::min(size,chosen->progress.received.load());
-                const auto needed=remaining+(size>=1024*1024?size:0);
-                if(freeBytes>=0 && needed>static_cast<std::uint64_t>(freeBytes)){
-                    chosen->state=State::Failed;
-                    chosen->error="SD 卡空间不足，含分段合并预计需要 "+ntream::formatDownloadBytes(needed);
-                    notice=chosen->error;saveHistory();changed=true;continue;
+                if(!chosen->waitingSpace)chosen->reserveMerge=chosen->fromCloud && size>=1024*1024;
+                if(!chosen->waitingSpace && chosen->reserveMerge && chosen->progress.received.load()){
+                    const auto base=ntream::downloadPartialPath(taskDirectory(chosen->relativeDirectory),
+                                                                chosen->name,chosen->progress.sourceId);
+                    struct stat st{};
+                    if(stat(base.c_str(),&st)==0 && st.st_size>0 &&
+                       access((base+".resume").c_str(),F_OK)!=0 && errno==ENOENT &&
+                       access((base+".seg0").c_str(),F_OK)!=0 && errno==ENOENT)
+                        chosen->reserveMerge=false;
                 }
+                const auto needed=spaceFor(*chosen);
+                const auto freeBytes=sdAvailableBytes(active==0);
+                if(freeBytes>=0){
+                    auto budget=static_cast<std::uint64_t>(freeBytes);
+                    for(const auto& running:workers)if(running.task)
+                        budget=ntream::remainingSpace(budget,spaceFor(*running.task));
+                    if(needed>budget){
+                        if(active){
+                            if(!chosen->waitingSpace)changed=true;
+                            chosen->waitingSpace=true;
+                            break;
+                        }
+                        chosen->waitingSpace=false;
+                        chosen->state=State::Failed;
+                        chosen->error="SD 卡空间不足，需要 "+ntream::formatDownloadBytes(needed)+
+                            "，可用 "+ntream::formatDownloadBytes(freeBytes);
+                        notice=chosen->error;saveHistory();changed=true;continue;
+                    }
+                }
+                chosen->waitingSpace=false;
                 if(const int error=prepareDirectory(*chosen)){
                     chosen->state=State::Failed;
                     chosen->error=error==ENOSPC?"SD 卡空间不足":error==EROFS?"SD 卡只读":
@@ -1454,7 +1498,9 @@ public:
         ui.roundRect(1214,25,50,50,25, ntream::theme::card, 255);
         ui.themedIcon(1227, 39, dark?4:5, dark ? RGBA8_MAXALPHA(170,190,255) : RGBA8_MAXALPHA(255,200,60));
         if(cloudPage){
-            cloud.draw(ui);
+            cloud.draw(ui,mouseX,mouseY);
+            if(!installing && !cloud.modalOpen())drawCompletion(ui);
+            drawPointer(ui);
             if(installing && !cloud.modalOpen()) drawInstallStrip(ui);
             ui.end();return;
         }
@@ -1588,6 +1634,7 @@ public:
                 continue;
             }
             const auto status=t.progress.pause.load() && (t.state==State::Running || t.state==State::Waiting) ? "已暂停" :
+                t.state==State::Waiting && t.waitingSpace?"等待释放空间":
                 t.authorizing.load() ? "正在获取下载地址" : t.state==State::Waiting && cloud.sessionCheckPending()?"正在连接网盘":stateText(t.state);
             const auto statusColor = t.state==State::Failed || t.state==State::Interrupted ?
                 RGBA8_MAXALPHA(245,174,113) : t.state==State::Running ? accent : muted;
@@ -1618,7 +1665,7 @@ public:
             ui.filename(ntream::theme::contentX+18,646,installNotice,17,color,936);
         } else {
             ui.text(990,640,sdSpaceLabel(),16,muted,262,true);
-            ui.filename(ntream::theme::contentX+6,640,!settingsSaved?"设置保存失败":historyError ? "下载历史保存失败，请检查 SD 卡" : !completionToast.empty()?completionToast:notice,16,muted,775);
+            ui.filename(ntream::theme::contentX+6,640,!settingsSaved?"设置保存失败":historyError ? "下载历史保存失败，请检查 SD 卡" : completionVisible()?completionToast:notice,16,muted,775);
         }
         ui.roundRect(ntream::theme::contentX,668,ntream::theme::contentW,44,ntream::theme::radiusSmall,ntream::theme::sidebar,230);
         ui.text(left+14,679,expandedGames.empty()?"B  返回":"B  收起",17,muted,150);
@@ -1754,14 +1801,7 @@ public:
             ui.roundRect(824,421,152,51,12,focus);
             ui.text(842,436,"A / B 完成",18,accent,120);
         }
-        if(mouseX>=0 && mouseY>=0){
-            for(int dy=0;dy<17;++dy){
-                const int w=dy<12?dy+1:4;
-                const int x=mouseX+(dy<12?0:5+(dy-12)/2);
-                ui.rect(x,mouseY+dy,w+2,1,RGBA8_MAXALPHA(16,24,36));
-                if(dy && dy<16)ui.rect(x+1,mouseY+dy,w,1,RGBA8_MAXALPHA(250,252,255));
-            }
-        }
+        drawPointer(ui);
         ui.end();
     }
 };

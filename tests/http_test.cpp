@@ -16,6 +16,12 @@ extern "C" int __wrap_ftruncate(int fd, off_t size) {
     if (forceSegments && size > 0) { errno = ENOTSUP; return -1; }
     return __real_ftruncate(fd, size);
 }
+static_assert(ntream::downloadSpace(100,20,true)==180);
+static_assert(ntream::downloadSpace(100,20,false)==80);
+static_assert(ntream::downloadSpace(100,100,true)==100);
+static_assert(ntream::downloadSpace(100,101,false)==0);
+static_assert(ntream::remainingSpace(300,ntream::downloadSpace(100,0,true))==100);
+static_assert(ntream::remainingSpace(50,80)==0);
 static_assert(ntream::downloadLanes(5,0,1)==3);
 static_assert(ntream::downloadLanes(2,0,4)==2);
 static_assert(ntream::downloadLanes(2,1,3)==1);

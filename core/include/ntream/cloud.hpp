@@ -16,7 +16,7 @@ struct CloudEntry {
 struct CloudPage {
     std::vector<CloudEntry> entries;
     std::string error;
-    bool hasNext = false, authRejected = false;
+    bool hasNext = false, authRejected = false, localSizeSort = false;
     bool ok() const { return error.empty(); }
 };
 struct CloudDownloadGrant {
@@ -38,6 +38,7 @@ struct CloudProfile {
 CloudProfile parseCloudProfile(const std::string& info,const std::string& capacity);
 CloudProfile loadCloudProfile(const std::string& session,const std::atomic<bool>* cancel);
 std::string quarkListUrl(const std::string& id, unsigned page,int sort=0);
+void ensureSizeOrder(CloudPage& page,int sort);
 CloudPage parseQuarkPage(const std::string& body, unsigned page);
 CloudPage listQuarkFolder(const std::string& session, const std::string& id, unsigned page,
                           const std::atomic<bool>* cancel = nullptr,int sort=0);

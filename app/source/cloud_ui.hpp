@@ -222,7 +222,7 @@ class CloudBrowser {
                 const auto age=std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now()-it->second.saved).count();
                 if(forceRefresh||age<120000){
                     freshCache=true;
-                    entries=it->second.page.entries;hasNext=it->second.page.hasNext;loaded=true;connected=true;
+                    localSizeSort=it->second.page.localSizeSort;entries=it->second.page.entries;hasNext=it->second.page.hasNext;loaded=true;connected=true;
                     selected=entries.empty()?0:std::min(restoreSelected,entries.size()-1);restoreSelected=0;revealSelection();
                     if(freshCache){
                         notice="目录已就绪（缓存，Y 强制刷新）";
@@ -354,7 +354,7 @@ public:
             if(job->error.empty()&&result.ok()){
                 if(job->login)session.swap(job->session);
                 putCache(job->id,job->page,result);
-                entries=std::move(result.entries);hasNext=result.hasNext;connected=true;loaded=true;
+                localSizeSort=result.localSizeSort;entries=std::move(result.entries);hasNext=result.hasNext;connected=true;loaded=true;
                 selected=entries.empty()?0:std::min(restoreSelected,entries.size()-1);restoreSelected=0;revealSelection();
                 notice=silentLoading?"远程目录已同步":(page==ntream::CloudMaxPage?"已到本版分页上限":"远程目录已读取");
                 silentLoading=false;
@@ -552,6 +552,7 @@ public:
         return true;
     }
     int sortMode=0;
+    bool localSizeSort=false;
     ntream::CloudProfile profile;
     Cover avatar;
     bool profilePending=true;
@@ -594,6 +595,7 @@ public:
                 if(!p.active)threadClose(&p.thread);
             }
             if(!p.active)erase(p.session);
+            return true;
         }
         return false;
     }
@@ -619,6 +621,10 @@ public:
         if(job && !job->operation.empty())return true;
         if(menu!=Menu::None)return menuInput(buttons,touched,x,y,enqueue);
         if(!job && connected && !choosingDestination){
+            if(touched && y>=648 && y<712 && x>=ntream::theme::contentX && marked.empty() && editReport.empty()){
+                if(!profileJob.active)profilePending=true;
+                return true;
+            }
             const bool header=touched&&y>=154&&y<202&&x>=ntream::theme::contentX&&x<ntream::theme::contentRight;
             if((buttons&HidNpadButton_StickR)||(header&&(x<ntream::theme::contentRight-370||x>=ntream::theme::contentRight-220))){
                 sortMode=header?(x<ntream::theme::contentRight-220?(sortMode==0?1:0):(sortMode==2?3:2)):(sortMode+1)%4;
@@ -740,7 +746,7 @@ public:
         }
         ui.text(490,570,"A 确认    B 返回",18,muted,566);
     }
-    void draw(SearchUi& ui) {
+    void draw(SearchUi& ui,int mouseX,int mouseY) {
         const std::uint32_t white=ntream::theme::textPrimary,muted=ntream::theme::textSecondary,
             accent=ntream::theme::accent,mint=ntream::theme::mint,
             panel=ntream::theme::card,focus=ntream::theme::focus;
@@ -748,7 +754,7 @@ public:
         ui.text(left+6,20,"我的网盘",30,white,400);
         ui.text(left+6,66,job?(job->login?"扫码登录进行中":"正在更新目录…"):
             connected?"夸克网盘   ·   第 "+std::to_string(page)+" 页   ·   "+std::to_string(entries.size())+" 项":"使用夸克 App 扫码登录",17,muted,720);
-        if(connected&&!choosingDestination)ui.text(right-380,52,"R3  切换排序",17,muted,260,true);
+        if(connected&&!choosingDestination)ui.text(right-510,52,loaded && sortMode>=2 && localSizeSort?"仅本页排序   ·   R3 切换":"R3  切换排序",17,muted,390,true);
         std::string breadcrumb;
         for(const auto& p:path){if(!breadcrumb.empty())breadcrumb+=" / ";breadcrumb+=p.name;}
         ui.roundRect(ntream::theme::contentX,102,ntream::theme::contentW,48,ntream::theme::radiusSmall,ntream::theme::sidebar);ui.filename(ntream::theme::contentX+12,114,(path.size()>1?"‹  ":"")+breadcrumb,19,white,width-290);
@@ -770,7 +776,9 @@ public:
             for(std::size_t i=base;i<std::min<std::size_t>(base+8,entries.size());++i){
                 const auto& e=entries[i];const int y=202+static_cast<int>(i)*RowPitch-scrollY;
                 if(y<143||y>641)continue;
-                ui.roundRect(ntream::theme::contentX,y,ntream::theme::contentW,60,ntream::theme::radiusSmall,i==selected?focus:panel);
+                ui.roundRect(ntream::theme::contentX,y,ntream::theme::contentW,60,ntream::theme::radiusSmall,i==selected?focus:
+                    !modalOpen()&&mouseX>=left&&mouseX<right&&mouseY>=202&&mouseY<643&&mouseY>=y&&mouseY<y+60?
+                    ntream::theme::cardElevated:panel);
                 if(i==selected) ui.rect(ntream::theme::contentX,y,4,60,ntream::theme::accent);
                 ui.checkBox(ntream::theme::contentX+16,y+20,19,marked.count(e.id)!=0,accent);
                 const int iconX=ntream::theme::contentX+54;
@@ -799,6 +807,10 @@ public:
         if(connected){
             ui.rect(left,150,width,52,ntream::theme::backdrop);
             ui.rect(left,200,width,1,ntream::theme::separator);
+            if(!modalOpen()&&!job&&mouseY>=154&&mouseY<202&&mouseX>=left&&mouseX<right){
+                if(mouseX<right-370)ui.roundRect(left,154,width-370,44,8,focus);
+                if(mouseX>=right-220)ui.roundRect(right-220,154,220,44,8,focus);
+            }
             ui.text(left+54,165,sortMode==0?"名称  ↑":sortMode==1?"名称  ↓":"名称",18,sortMode<2?accent:muted,210);
             ui.text(right-350,165,"类型",18,muted,122);
             ui.text(right-214,165,sortMode==2?"大小  ↓":sortMode==3?"大小  ↑":"大小",18,sortMode>=2?accent:muted,194,true);
@@ -820,12 +832,14 @@ public:
                     ui.text(left+21,668,name.substr(0,end),20,accent,26);
                 }
                 ui.filename(left+66,668,name,20,white,width-584);
-                if(profile.total){
+                if(profileJob.active){
+                    ui.text(right-420,668,"正在更新网盘信息…",17,muted,400,true);
+                }else if(profile.total){
                     ui.text(right-476,655,"已用  "+sizeText(profile.used)+"  /  "+sizeText(profile.total),17,muted,456,true);
                     ui.roundRect(right-418,688,398,6,3,ntream::theme::separator);
                     int filled=static_cast<int>(398.0*profile.used/profile.total);
                     if(filled>0)ui.roundRect(right-418,688,filled,6,std::min(3,filled/2),filled>378?ntream::theme::danger:accent);
-                }else ui.text(right-420,668,profileJob.active?"正在读取容量…":"容量暂不可用",17,muted,400,true);
+                }else ui.text(right-420,668,"容量暂不可用 · 点击刷新",17,muted,400,true);
             }else{
                 ui.text(ntream::theme::contentX+18,664,"已选 "+std::to_string(marked.size())+" 项",18,accent,340);
                 const char* labels[]={"下载","移动","重命名","删除","取消选择"};

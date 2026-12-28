@@ -15,6 +15,13 @@ int main() {
     assert(quarkListUrl("0",2,2).find("size%3Adesc")!=std::string::npos);
     assert(quarkListUrl("0",3,3).find("size%3Aasc")!=std::string::npos);
     assert(quarkListUrl("0",2,-1).empty());
+    CloudPage sorted;
+    sorted.entries={{"a","a",4,false},{"dir","dir",0,true},{"b","b",9,false},{"c","c",4,false}};
+    ensureSizeOrder(sorted,2);
+    assert(sorted.localSizeSort && sorted.entries.front().directory && sorted.entries[1].bytes==9);
+    assert(sorted.entries[2].id=="a" && sorted.entries[3].id=="c");
+    sorted.localSizeSort=false;ensureSizeOrder(sorted,2);assert(!sorted.localSizeSort);
+    ensureSizeOrder(sorted,3);assert(sorted.entries[3].bytes==9 && sorted.entries.front().directory);
     const auto profile=parseCloudProfile(R"({"data":{"nickname":"alice","avatar":"https://img.quark.cn/a.jpg"}})",R"({"data":{"total_capacity":9000000000,"use_capacity":123}})");
     assert(profile.name=="alice" && !profile.avatar.empty() && profile.total==9000000000 && profile.used==123);
     assert(parseCloudProfile(R"({"data":{"avatar":"https://img.quark.cn.evil.com/a.jpg"}})","").avatar.empty());

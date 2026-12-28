@@ -17,6 +17,14 @@ constexpr int downloadLanes(int limit,int running,int waiting) {
 }
 std::string downloadPartialPath(const std::string& directory,const std::string& name,const std::string& source);
 std::uint64_t savedDownloadBytes(const std::string& partial,std::uint64_t total);
+// The output file coexists with all range segments until publication.
+constexpr std::uint64_t downloadSpace(std::uint64_t total,std::uint64_t saved,bool segmented){
+    if(total>MaxDownloadBytes)return UINT64_MAX;
+    return (saved<total?total-saved:0)+(segmented?total:0);
+}
+constexpr std::uint64_t remainingSpace(std::uint64_t free,std::uint64_t reserved){
+    return reserved<free?free-reserved:0;
+}
 struct DownloadProgress {
     std::string sourceId{};
     int rangeConnections=4;

@@ -29,7 +29,7 @@
 
 namespace {
 using namespace ntream;
-constexpr const char* Version = "0.3.2";
+constexpr const char* Version = "0.3.3";
 std::string readFile(const std::string& path, std::size_t limit) {
     std::ifstream file(path, std::ios::binary);
     if (!file) throw std::runtime_error("Cannot open configuration/resource file");
@@ -326,7 +326,7 @@ int main() {
     if (!ui.initialize()) {
         ui.close();
         consoleInit(nullptr);
-        std::printf("Ntream v0.3.2: graphics/shared font initialization failed. Press + to exit.\n");
+        std::printf("Ntream v0.3.3: graphics/shared font initialization failed. Press + to exit.\n");
         padConfigureInput(1, HidNpadStyleSet_NpadStandard);
         PadState fallbackPad;
         padInitializeDefault(&fallbackPad);
@@ -1028,7 +1028,7 @@ int main() {
         HidTouchScreenState touch{};
         bool touching = hidGetTouchScreenStates(&touch, 1) > 0 && touch.count > 0;
         bool pointerChanged=false;
-        if(downloads.sidebarIndex()==2){
+        if(downloads.open()){
             HidMouseState states[16]{};
             const auto count=hidGetMouseStates(states,16);
             if(touching || buttons || !count || !(states[0].attributes&HidMouseAttribute_IsConnected)){
@@ -1084,8 +1084,9 @@ int main() {
         }
         const bool firstDownloadFrame=downloads.sidebarIndex()==2 && !wasDownloadPage;
         wasDownloadPage=downloads.sidebarIndex()==2;
+        const bool hadCompletion=downloads.completionVisible();
         const bool downloadChanged=downloads.tick() || coverChanged || firstDownloadFrame;
-        if(downloadChanged && (shareMenuOpen || shareActionOpen || shareDirOpen)) dirty=true;
+        if(downloadChanged && (hadCompletion || downloads.completionVisible() || shareMenuOpen || shareActionOpen || shareDirOpen)) dirty=true;
         // Keep the sidebar speed widget live while transfers run (even on the
         // browse page, which otherwise only repaints on input).
         {
@@ -1218,6 +1219,7 @@ int main() {
                 const char* lines[]={"开源组件与致谢","libnx   ·   FreeType   ·   libcurl   ·   zlib   ·   libwebp","nlohmann/json   ·   stb_image   ·   zstd   ·   quirc   ·   qrcodegen","switch-cloud-quark   ·   OpenCLI","完整许可和版权声明见构建包 third_party 目录","A / B   返回"};
                 for(int i=0;i<6;++i)ui.text(370,200+i*50,lines[i],i?18:24,i?muted:fg,760);
             }
+            if(!showLicenses && !confirmClear)downloads.drawCompletion(ui);
             ui.end();dirty=true;svcSleepThread(33000000);continue;
         }
         if(downloads.open() && downloads.sidebarIndex()==2 && downloads.sidebarNavigationReady() &&
@@ -2564,10 +2566,12 @@ int main() {
                 ui.roundRect(1214,13,50,50,25, ntream::theme::card, 255);
                 ui.themedIcon(1227, 27, dark?4:5, iconColor);
             }
+            if(!screenshotViewer && !shareMenuOpen && !shareActionOpen && !shareDirOpen &&
+               !loginOpen && !pageJumpOpen)downloads.drawCompletion(ui);
             ui.end();
             dirty = animating;
             if(!swiping && shotOffset){
-                shotOffset=shotOffset*3/4;
+                shotOffset=settings::motion?shotOffset*3/4:0;
                 dirty=true;
             }
         }

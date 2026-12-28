@@ -164,7 +164,7 @@ static CloudPage readCloud(const std::string& session,const std::string& url,
     option(CURLOPT_SSL_VERIFYPEER,1L);option(CURLOPT_SSL_VERIFYHOST,2L);
     option(CURLOPT_FOLLOWLOCATION,0L);option(CURLOPT_CONNECTTIMEOUT,10L);option(CURLOPT_TIMEOUT,20L);
     option(CURLOPT_NOSIGNAL,1L);option(CURLOPT_ACCEPT_ENCODING,"");
-    option(CURLOPT_USERAGENT,"Ntream/0.3.2");
+    option(CURLOPT_USERAGENT,"Ntream/0.3.3");
     option(CURLOPT_WRITEFUNCTION,&receive);option(CURLOPT_WRITEDATA,&b);
     if(cancel){option(CURLOPT_NOPROGRESS,0L);option(CURLOPT_XFERINFOFUNCTION,&progress);
         option(CURLOPT_XFERINFODATA,const_cast<std::atomic<bool>*>(cancel));}
@@ -177,11 +177,25 @@ static CloudPage readCloud(const std::string& session,const std::string& url,
     if (status!=200) return failed("Directory HTTP request rejected");
     body=std::move(b.data);return {};
 }
+void ensureSizeOrder(CloudPage& page,int sort){
+    if(sort!=2 && sort!=3)return;
+    const auto before=[sort](const CloudEntry& a,const CloudEntry& b){
+        if(a.directory!=b.directory)return a.directory;
+        return !a.directory && (sort==2?a.bytes>b.bytes:a.bytes<b.bytes);
+    };
+    if(!std::is_sorted(page.entries.begin(),page.entries.end(),before)){
+        std::stable_sort(page.entries.begin(),page.entries.end(),before);
+        page.localSizeSort=true;
+    }
+}
 CloudPage listQuarkFolder(const std::string& session,const std::string& id,unsigned page,
                           const std::atomic<bool>* cancel,int sort){
     std::string body;
     auto response=readCloud(session,quarkListUrl(id,page,sort),cancel,body);
-    return response.ok()?parseQuarkPage(body,page):response;
+    if(!response.ok())return response;
+    auto result=parseQuarkPage(body,page);
+    ensureSizeOrder(result,sort);
+    return result;
 }
 CloudProfile loadCloudProfile(const std::string& session,const std::atomic<bool>* cancel){
     std::string info,capacity;
