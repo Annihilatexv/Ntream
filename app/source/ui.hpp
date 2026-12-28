@@ -10,6 +10,8 @@
 #include <utility>
 #include <vector>
 
+#include "ui_controls.hpp"
+
 class SearchUi {
 public:
     bool initialize();
@@ -33,6 +35,11 @@ public:
     void end();
     bool needsFrame() const {return moreFrames;}
     void modal(){hasModal=true;}
+    bool modalVisible() const {return hasModal;}
+    void dialog(UiBox box,bool dim=true);
+    void dialogTitle(int x,int y,int w,const std::string& label,int symbol,bool danger=false);
+    void button(UiBox box,const std::string& label,ButtonTone tone=ButtonTone::Neutral);
+    void themeButton();
     void section(int id){scene=id;}
     void row(int x,int y,int w,int h,bool selected,bool hover=false);
     void toggle(int x,int y,bool enabled);
@@ -54,7 +61,7 @@ public:
     // Shared native pixel icons for file lists (share dialog and downloads).
     // kind: 0 directory, 1 game package, 2 NRO homebrew, 3 generic file.
     void fileIcon(int x, int y, int kind, bool focused = false);
-    // Check box: unchecked draws nothing; checked draws a filled box with a check.
+    // Outlined empty box and filled check mark share one hit target.
     void shareCheckBox(int x, int y, int mark, std::uint32_t accent);
     void checkBox(int x, int y, int size, bool checked, std::uint32_t accent);
     void triangleDown(int x, int y, int size, std::uint32_t color);

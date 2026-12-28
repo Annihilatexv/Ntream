@@ -62,6 +62,37 @@ void SearchUi::end() {
     oldScene=scene;oldRail=theme::sidebarWidth;lastModal=hasModal;
     framebufferEnd(&framebuffer);pixels=nullptr;
 }
+void SearchUi::dialog(UiBox b,bool dim){
+    using namespace ntream::theme;
+    modal();
+    if(dim)blendRect(0,0,1280,720,scrimColor(),mode==Mode::Dark?160:102);
+    shadowRect(b.x,b.y,b.w,b.h,18);
+    roundRect(b.x,b.y,b.w,b.h,18,separator);
+    roundRect(b.x+1,b.y+1,b.w-2,b.h-2,17,card);
+}
+void SearchUi::dialogTitle(int x,int y,int w,const std::string& label,int symbol,bool danger){
+    using namespace ntream::theme;
+    roundRect(x,y,36,36,11,danger?rowDanger:focus);
+    icon(x+7,y+7,22,symbol,danger?ntream::theme::danger:accent);
+    filename(x+48,y+2,label,24,danger?ntream::theme::danger:textPrimary,w-48);
+}
+void SearchUi::button(UiBox box,const std::string& label,ButtonTone tone){
+    using namespace ntream::theme;
+    const bool primary=tone==ButtonTone::Primary,remove=tone==ButtonTone::Danger;
+    const auto bg=primary?accent:remove?rowDanger:tone==ButtonTone::Disabled?card:cardElevated;
+    const auto ink=primary?backdrop:remove?danger:tone==ButtonTone::Disabled?textTertiary:textPrimary;
+    const int size=box.h<42?labelSize:bodySize;
+    roundRect(box.x,box.y,box.w,box.h,radiusSmall,bg);
+    if(tone==ButtonTone::Disabled)roundRect(box.x,box.y,box.w,box.h,radiusSmall,separator,84);
+    const int space=box.w-20;
+    const int inset=std::max(10,(box.w-textWidth(label,size))/2);
+    filename(box.x+inset,box.y+(box.h-size)/2-2,label,size,ink,space);
+}
+void SearchUi::themeButton(){
+    using namespace ntream::theme;
+    roundRect(1214,13,50,50,16,card);
+    themedIcon(1227,26,mode==Mode::Dark?4:5,mode==Mode::Dark?accent:gold);
+}
 void SearchUi::row(int x,int y,int w,int h,bool selected,bool hover){
     using namespace ntream::theme;
     roundRect(x,y,w,h,radiusMedium,selected?cardFocused:hover?cardElevated:card);
@@ -341,7 +372,10 @@ void SearchUi::shareCheckBox(int x, int y, int mark, std::uint32_t accent) {
 }
 
 void SearchUi::checkBox(int x, int y, int size, bool checked, std::uint32_t accent) {
-    if(!checked)return;
+    if(!checked){
+        roundRect(x,y,size,size,5,ntream::theme::textTertiary);
+        roundRect(x+2,y+2,size-4,size-4,4,ntream::theme::card);return;
+    }
     roundRect(x,y,size,size,5,accent);
     icon(x+std::max(0,(size-20)/2),y+std::max(0,(size-20)/2),20,7,
         ntream::theme::mode==ntream::theme::Mode::Dark?RGBA8_MAXALPHA(8,18,34):RGBA8_MAXALPHA(255,255,255));

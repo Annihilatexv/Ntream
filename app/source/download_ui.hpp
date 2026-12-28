@@ -1016,7 +1016,7 @@ public:
     int sidebarIndex() const { return !visible ? 0 : cloudPage ? 1 : 2; }
     bool sidebarNavigationReady() const {
         return !visible || !(cloud.modalOpen() || taskDetails || actionMenu || markedMenu ||
-                             confirmRemoval || confirmInstall || showInspection);
+                             confirmRemoval || confirmMarkedRemove || confirmInstall || showInspection);
     }
     bool open() const { return visible; }
     std::uint64_t accountGeneration() const { return cloud.accountGeneration(); }
@@ -1297,14 +1297,14 @@ public:
         if (!installNotice.empty() && (buttons || touched)) installNotice.clear();
         if (showInspection) {
             if ((buttons&(HidNpadButton_A|HidNpadButton_B)) ||
-                (touched && x>=440 && x<1100 && y>=476 && y<532)) showInspection=false;
+                (touched && controls::inspectionBack.contains(x,y))) showInspection=false;
             return;
         }
         if (confirmInstall) {
             if(taskSelected>=tasks.size()){confirmInstall=false;actionMenu=false;return;}
-            if ((buttons&HidNpadButton_B)||(touched&&y>=476&&y<532&&x>=440&&x<750))
+            if ((buttons&HidNpadButton_B)||(touched && controls::downloadBack.contains(x,y)))
                 confirmInstall=false;
-            else if ((buttons&HidNpadButton_A)||(touched&&y>=476&&y<532&&x>=770&&x<1100)) {
+            else if ((buttons&HidNpadButton_A)||(touched && controls::downloadNext.contains(x,y))) {
                 const auto& task=*tasks[taskSelected];
                 if(outputState(task)==OutputState::Present) queueInstall(taskDirectory(task.relativeDirectory),task.name);
                 else notice="下载文件不存在或已变更";
@@ -1313,9 +1313,9 @@ public:
             return;
         }
         if (confirmMarkedRemove) {
-            if ((buttons & HidNpadButton_B) || (touched && y>=476 && y<532 && x>=440 && x<750))
+            if ((buttons & HidNpadButton_B) || (touched && controls::downloadBack.contains(x,y)))
                 confirmMarkedRemove=false;
-            else if ((buttons & HidNpadButton_A) || (touched && y>=476 && y<532 && x>=770 && x<1100))
+            else if ((buttons & HidNpadButton_A) || (touched && controls::downloadNext.contains(x,y)))
                 finishMarkedRemove();
             return;
         }
@@ -1324,9 +1324,9 @@ public:
                 (!removalTask || taskSelected>=tasks.size() || tasks[taskSelected].get()!=removalTask)) {
                 confirmRemoval=false;removalTask=nullptr;return;
             }
-            if ((buttons & HidNpadButton_B) || (touched && y>=476 && y<532 && x>=440 && x<750))
+            if ((buttons & HidNpadButton_B) || (touched && controls::downloadBack.contains(x,y)))
                 {confirmRemoval=false;removalGameGroup.clear();removalTask=nullptr;}
-            else if ((buttons & HidNpadButton_A) || (touched && y>=476 && y<532 && x>=770 && x<1100))
+            else if ((buttons & HidNpadButton_A) || (touched && controls::downloadNext.contains(x,y)))
                 finishRemoval();
             return;
         }
@@ -1355,7 +1355,7 @@ public:
         if(taskDetails){
             if(taskSelected>=tasks.size()){taskDetails=false;return;}
             if((buttons&(HidNpadButton_B|HidNpadButton_A))||
-               (touched&&(x<420||x>1150||y<150||y>580||y>=510)))taskDetails=false;
+               (touched&&(!UiBox{420,150,730,430}.contains(x,y)||controls::detailsBack.contains(x,y))))taskDetails=false;
             return;
         }
         if(cloudPage&&cloud.modalOpen()){
@@ -1459,24 +1459,20 @@ public:
     }
     void drawInstallStrip(SearchUi& ui) {
         if (!installing) return;
-        const auto accent=RGBA8_MAXALPHA(85,217,179), muted=RGBA8_MAXALPHA(153,168,193),
-            panel=RGBA8_MAXALPHA(25,35,53);
+        const auto accent=ntream::theme::accent,muted=ntream::theme::textSecondary,panel=ntream::theme::card;
+        const int left=ntream::theme::contentX,width=ntream::theme::contentW;
         const auto& p=installing->progress;
         const auto done=p.done.load(), total=p.total.load();
         const auto stage=p.stage.load();
         const char* stageText=stage==0?"解析安装包":stage==1?"写入游戏内容":
             stage==2?"提交安装信息":"完成";
-        ui.rect(ntream::theme::contentX,628,ntream::theme::contentW,52,panel);
-        ui.filename(286,634,installing->name,15,muted,946);
+        ui.roundRect(left,628,width,52,12,panel);
+        ui.filename(left+14,630,installing->name,15,muted,width-28);
         std::string status=std::string("正在安装 · ")+stageText+"  "+
             ntream::formatDownloadBytes(done)+(total?" / "+ntream::formatDownloadBytes(total):"");
         if (total) status+="  "+std::to_string(static_cast<int>(std::min<std::uint64_t>(100,done*100/total)))+"%";
-        ui.text(ntream::theme::contentX+12,652,status,15,accent,946);
-        ui.roundRect(286,672,946,4,2,ntream::theme::track);
-        if (total) {
-            const auto percent=static_cast<int>(std::min<std::uint64_t>(100,done*100/total));
-            if (percent) ui.rect(286,672,946*percent/100,4,accent);
-        }
+        ui.text(left+14,650,status,15,accent,width-28);
+        ui.meter(left+14,672,width-28,4,total?double(done)/total:0,accent);
     }
     void draw(SearchUi& ui, const std::string& version,bool concurrencyOpen=false,bool settingsSaved=true) {
         lastPaint=Clock::now();
@@ -1495,15 +1491,12 @@ public:
                           : static_cast<const char* const*>(downloadHints),
                 cloudPage ? (!cloud.connectedSession().empty() ? 6 : 4) : 6, &sp);
         }
-        // Top-right theme icon (iOS SF Symbols style): moon cool-blue, sun yellow.
-        const bool dark = ntream::theme::current()==ntream::theme::Mode::Dark;
-        ui.roundRect(1214,25,50,50,25, ntream::theme::card, 255);
-        ui.themedIcon(1227, 39, dark?4:5, dark ? RGBA8_MAXALPHA(170,190,255) : RGBA8_MAXALPHA(255,200,60));
+        if(sidebarNavigationReady()&&!concurrencyOpen)ui.themeButton();
         if(cloudPage){
             cloud.draw(ui,mouseX,mouseY);
             if(!installing && !cloud.modalOpen())drawCompletion(ui);
+            if(installing && !cloud.modalOpen())drawInstallStrip(ui);
             drawPointer(ui);
-            if(installing && !cloud.modalOpen()) drawInstallStrip(ui);
             ui.end();return;
         }
         const int left=ntream::theme::contentX, width=ntream::theme::contentW;
@@ -1676,13 +1669,11 @@ public:
             ui.roundRect(1024,672,226,36,12,focus);
             ui.text(1046,679,markedTasks.empty()?"A  任务操作":"A  批量操作",17,accent,190);
         }
-        if(taskDetails||actionMenu||confirmRemoval||confirmInstall||confirmMarkedRemove||showInspection||concurrencyOpen)ui.modal();
-        if(taskDetails || actionMenu || confirmRemoval || confirmInstall || confirmMarkedRemove || showInspection)ui.blendRect(0,0,1280,720,ntream::theme::scrimColor(),125);
+
         if(taskDetails&&taskSelected<tasks.size()){
             const auto& t=*tasks[taskSelected];
-            ui.roundRect(400,130,770,470,ntream::theme::radiusCard,ntream::theme::scrimColor(),ntream::theme::scrimAlpha());
-            ui.roundRect(420,150,730,430,16,panel);
-            ui.text(444,168,"下载详情",30,white,680);
+            ui.dialog({420,150,730,430});
+            ui.dialogTitle(444,168,680,"下载详情",3);
             const auto elapsed=std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now()-detailOpened).count();
             nameScrolling=ui.scrollingFilename(444,222,t.name,22,white,680,elapsed);
             ui.text(444,270,std::string("状态：")+(t.progress.pause.load() && t.state==State::Running ? "已暂停" : t.authorizing.load()?"获取授权":stateText(t.state)),20,accent,680);
@@ -1699,15 +1690,16 @@ public:
                 else ui.text(444,434,t.error.find("空间")!=std::string::npos?"清理 SD 卡后，在任务操作中选择重试":
                     t.error.find("登录")!=std::string::npos?"请前往我的网盘，重新扫码登录":"检查网络和保存目录，确认后手动继续或重试",17,muted,680);
             }
-            ui.rect(444,510,680,48,focus);ui.text(466,521,"A / B 返回",22,accent,640);
+            const auto total=t.progress.total.load();
+            if(total)ui.meter(444,476,680,6,double(t.progress.received.load())/total,accent);
+            ui.button(controls::detailsBack,"A / B  返回",ButtonTone::Primary);
         }
-        if (actionMenu && !confirmRemoval && !confirmInstall && !confirmMarkedRemove) {
+        if (actionMenu && !confirmRemoval && !confirmInstall && !confirmMarkedRemove && !showInspection && !taskDetails) {
             if ((!markedMenu && taskSelected>=tasks.size()) || actions.empty()) {
                 actionMenu=false;markedMenu=false;
             } else {
             const int top=menuTop();
-            ui.roundRect(menuLeft-2,top-2,menuWidth+4,menuHeight()+4,ntream::theme::radiusCard,focus);
-            ui.roundRect(menuLeft,top,menuWidth,menuHeight(),ntream::theme::radiusCard,panel);
+            ui.dialog({menuLeft,top,menuWidth,menuHeight()});
             const bool group=!selectedGroup().empty();
             ui.text(menuLeft+12,top+8,markedMenu?"批量操作":group?"任务组":"任务管理",20,white,menuWidth-24);
             ui.filename(menuLeft+12,top+34,markedMenu?("已选 "+std::to_string(markedTasks.size())+" 项"):(group?groupLabel(*tasks[taskSelected]):tasks[taskSelected]->name),16,muted,menuWidth-24);
@@ -1743,8 +1735,8 @@ public:
             }
         }
         if (showInspection) {
-            ui.roundRect(350,174,820,390,ntream::theme::radiusCard,panel);
-            ui.text(380,198,"NSP / NSZ / XCI / XCZ 结构预检",29,white,750);
+            ui.dialog({350,174,820,390});
+            ui.dialogTitle(380,194,750,"安装包结构预检",13);
             const auto format=lastInspection.format==ntream::GamePackageFormat::Nsp?"NSP":
                 lastInspection.format==ntream::GamePackageFormat::Nsz?"NSZ":
                 lastInspection.format==ntream::GamePackageFormat::Xci?"XCI":
@@ -1753,60 +1745,61 @@ public:
             ui.text(380,282,"文件大小："+ntream::formatDownloadBytes(lastInspection.bytes),19,muted,740);
             ui.text(380,317,"容器表项："+std::to_string(lastInspection.entries),19,muted,740);
             ui.text(380,356,lastInspection.valid?"结果：结构边界检查通过":"结果：结构检查失败",19,
-                lastInspection.valid?accent:RGBA8_MAXALPHA(245,174,113),740);
-            ui.text(380,390,lastInspection.summary,16,white,760);
+                lastInspection.valid?ntream::theme::mint:ntream::theme::danger,740);
+            ui.filename(380,390,lastInspection.summary,16,white,760);
             ui.text(380,424,"此检查不解析包内容、不确认签名或安装授权",16,muted,760);
             ui.text(380,448,"可在任务操作菜单中选择「安装游戏」",15,muted,760);
-            ui.rect(440,476,660,56,focus);
-            ui.text(458,490,"A / B 返回",22,accent,620);
+            ui.button(controls::inspectionBack,"A / B  返回",ButtonTone::Primary);
         }
         if (confirmInstall && taskSelected<tasks.size()) {
             const bool game=ntream::isGamePackageName(tasks[taskSelected]->name);
-            ui.roundRect(410,200,720,355,ntream::theme::radiusCard,panel);
-            ui.text(440,226,game?"安装游戏？":"安装 NRO？",30,white,660);
+            ui.dialog({410,200,720,355});
+            ui.roundRect(432,280,676,54,12,ntream::theme::cardElevated);
+            ui.dialogTitle(440,226,660,game?"安装游戏？":"安装 NRO？",13);
             ui.filename(440,292,tasks[taskSelected]->name,21,white,660);
             ui.text(440,354,game?"安装到 SD 卡内容存储，完成后可从主菜单启动":
                 "复制到 SD:/switch/，从 Homebrew Menu 启动",19,muted,660);
-            ui.roundRect(440,476,310,56,ntream::theme::radiusSmall,focus);
-            ui.text(458,490,"B 返回",22,accent,280);
-            ui.roundRect(770,476,330,56,ntream::theme::radiusSmall,focus);
-            ui.text(788,490,"A 确认安装",22,accent,300);
+            ui.button(controls::downloadBack,"B  返回");
+            ui.button(controls::downloadNext,"A  确认安装",ButtonTone::Primary);
         }
         if (confirmMarkedRemove) {
-            ui.roundRect(410,200,720,355,ntream::theme::radiusCard,panel);
-            ui.text(440,226,"删除所选文件？",30,ntream::theme::danger,660);
+            ui.dialog({410,200,720,355});
+            ui.roundRect(432,280,676,54,12,ntream::theme::cardElevated);
+            ui.dialogTitle(440,226,660,"删除所选文件？",18,true);
             ui.filename(440,292,"将删除所选 "+std::to_string(markedTasks.size())+" 项及其本地文件",21,white,660);
             ui.text(440,354,"此操作无法撤销，对应任务记录也会一并移除。",19,muted,660);
-            ui.roundRect(440,476,310,56,ntream::theme::radiusSmall,focus);ui.text(458,490,"B 返回",22,accent,280);
-            ui.roundRect(770,476,330,56,ntream::theme::radiusSmall,ntream::theme::rowDanger);
-            ui.text(788,490,"A 确认删除",22,ntream::theme::danger,300);
+            ui.button(controls::downloadBack,"B  返回");
+            ui.button(controls::downloadNext,"A  确认删除",ButtonTone::Danger);
         }
         if (confirmRemoval) {
-            const auto danger = ntream::theme::danger;
             const bool groupRemoval=!removalGameGroup.empty();
             const bool cancel = !groupRemoval && removalTask && (removalTask->state == State::Waiting ||
                 removalTask->state == State::Running);
-            ui.roundRect(410,200,720,355,ntream::theme::radiusCard,panel);
-            ui.text(440,226,groupRemoval?"删除整组下载？":cancel?"取消下载？":"删除所选项目？",30,danger,660);
+            ui.dialog({410,200,720,355});
+            ui.roundRect(432,280,676,54,12,ntream::theme::cardElevated);
+            ui.dialogTitle(440,226,660,groupRemoval?"删除整组下载？":cancel?"取消下载？":"删除所选项目？",18,true);
             ui.filename(440,292,removalName,21,white,660);
             ui.text(440,354,groupRemoval?"将停止该组任务并删除组内已下载文件。":cancel?"停止任务并清理本次下载的数据。":
                 "将删除对应的 SD 卡文件，此操作无法撤销。",19,muted,660);
-            ui.roundRect(440,476,310,56,ntream::theme::radiusSmall,focus);
-            ui.text(458,490,"B 返回",22,accent,280);
-            ui.roundRect(770,476,330,56,ntream::theme::radiusSmall,ntream::theme::rowDanger);
-            ui.text(788,490,cancel?"A 确认取消":"A 确认删除",22,danger,300);
+            ui.button(controls::downloadBack,"B  返回");
+            ui.button(controls::downloadNext,cancel?"A  确认取消":"A  确认删除",ButtonTone::Danger);
         }
         if(concurrencyOpen){
-            ui.blendRect(0,0,1280,720,ntream::theme::scrimColor(),ntream::theme::scrimAlpha());
-            ui.roundRect(490,250,510,238,18,panel);
-            ui.text(520,272,"同时下载任务数",24,white,350);
-            ui.roundRect(540,337,400,6,3,ntream::theme::track);
-            if(parallelDownloads>1)ui.roundRect(540,337,(parallelDownloads-1)*100,6,3,accent);
-            ui.roundRect(529+(parallelDownloads-1)*100,329,22,22,11,accent);
-            for(int i=0;i<5;++i)ui.text(535+i*100,361,std::to_string(i+1),17,muted,30);
-            ui.text(520,393,"降低上限后，已运行任务会继续。",16,muted,450);
-            ui.roundRect(824,421,152,51,12,focus);
-            ui.text(842,436,"A / B 完成",18,accent,120);
+            ui.dialog({490,250,510,238});
+            ui.dialogTitle(520,270,360,"同时下载任务数",3);
+            ui.text(875,274,std::to_string(parallelDownloads)+" 项",20,accent,92,true);
+            ui.meter(540,337,400,6,(parallelDownloads-1)/4.0,accent);
+            for(int i=0;i<5;++i){
+                const int x=540+i*100;
+                ui.roundRect(x-5,335,10,10,5,i<parallelDownloads?accent:muted);
+                ui.text(x-5,358,std::to_string(i+1),17,i==parallelDownloads-1?accent:muted,26);
+            }
+            const int knob=540+(parallelDownloads-1)*100;
+            ui.roundRect(knob-13,327,26,26,13,accent);
+            ui.roundRect(knob-6,334,12,12,6,panel);
+            ui.text(520,390,"降低上限后，已运行的任务会继续。",16,muted,450);
+            ui.text(520,434,"← / →  调整并发数",17,muted,280);
+            ui.button(controls::sliderDone,"A / B  完成",ButtonTone::Primary);
         }
         drawPointer(ui);
         ui.end();

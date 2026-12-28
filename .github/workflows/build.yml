@@ -26,6 +26,8 @@ jobs:
         run: python3 tests/run_cover.py
       - name: Test offline QR decoding
         run: /usr/bin/python3 tests/run_qr.py
+      - name: Test dialog buttons, drag cancellation and pagination
+        run: g++ -std=c++17 tests/ui_controls_test.cpp -o /tmp/ui_controls_test && /tmp/ui_controls_test
       - name: Test wrapped share filenames and pagination
         run: g++ -std=c++17 tests/share_names_test.cpp -o /tmp/share_names_test && /tmp/share_names_test
       - name: Enforce native-only UI
@@ -130,7 +132,7 @@ jobs:
           sha256sum Ntream.nro > checksums.sha256
       - uses: actions/upload-artifact@v4
         with:
-          name: Ntream-v0.4.0
+          name: Ntream-v0.4.1
           path: |
             Ntream.nro
             checksums.sha256
