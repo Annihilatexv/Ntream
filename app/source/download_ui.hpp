@@ -1,5 +1,7 @@
 #pragma once
 #include "ui.hpp"
+#include "cover.hpp"
+#include <map>
 #include "theme.hpp"
 #include "settings.hpp"
 #include "cloud_ui.hpp"
@@ -22,11 +24,15 @@
 #include <nlohmann/json.hpp>
 #include <ntream/cloud.hpp>
 
+struct DownloadGame {
+    std::string title, cover;
+};
 class DownloadCenter {
     using Clock = std::chrono::steady_clock;
     enum class State { Waiting, Running, Complete, Failed, Cancelled, Interrupted };
     struct Task {
-        std::string name, error, session, relativeDirectory, gameKey;
+        std::string name, error, session, relativeDirectory;
+        DownloadGame game;
         ntream::CloudEntry cloudFile;
         std::uint64_t accountEpoch=0;
         bool fromCloud=false;
@@ -73,6 +79,15 @@ class DownloadCenter {
     }
     std::vector<std::unique_ptr<Task>> tasks;
     std::set<std::size_t> markedTasks;
+    bool gamesPage=true;
+    const std::map<std::string,Cover>* covers=nullptr;
+    int rowsPerPage() const {return gamesPage?5:7;}
+    int rowHeight() const {return gamesPage?90:64;}
+    static constexpr int rowsTop=170;
+    bool onPage(const Task& t) const {return gamesPage==!t.game.title.empty();}
+    std::size_t pageCount() const {
+        return std::count_if(tasks.begin(),tasks.end(),[&](const auto& t){return onPage(*t);});
+    }
     std::string notice;
     std::size_t taskSelected = 0;
     std::uint64_t lastBatch=0;
@@ -83,7 +98,7 @@ class DownloadCenter {
     // Sidebar button hints, split per page. Counts must match array sizes.
     const char* cloudHintsConnected[6] = {"B  返回","A  操作","X  多选","Y  刷新","ZL/ZR  翻页","-  退出"};
     const char* cloudHintsGuest[4] = {"B  返回/取消","X  扫码登录","Y  刷新","-  退出"};
-    const char* downloadHints[6] = {"A  操作","B  收起 / 返回","←/→  收起展开","X  勾选","Y  全选","ZL/ZR  翻页"};
+    const char* downloadHints[6] = {"L/R  切换分类","ZL/ZR  翻页","A  操作","X  多选","Y  全选","B  返回"};
     bool cloudPage = true, returnToCloud = false, taskDetails = false;
     static constexpr std::size_t kMaxConcurrentDownloads = 5;
     int parallelDownloads=2;
@@ -117,7 +132,7 @@ class DownloadCenter {
     bool readHistory(const char* path) {
         auto* file = std::fopen(path, "rb");
         if (!file) return false;
-        std::array<char, 49153> data{};
+        std::vector<char> data(196609);
         const auto size = std::fread(data.data(), 1, data.size(), file);
         const bool readOk = !std::ferror(file);
         std::fclose(file);
@@ -152,9 +167,13 @@ class DownloadCenter {
                 task->historyOnly = true;
                 task->relativeDirectory=item.value("directory",std::string{});
                 if(!validRelativeDirectory(task->relativeDirectory)) return false;
-                task->gameKey=item.value("game",std::string{});
-                if(task->gameKey.empty())task->gameKey=gameKeyFor(task->relativeDirectory,task->name);
-                if(task->gameKey.size()>64)return false;
+                // Older history did not record the originating screen. Never
+                // infer game ownership from a cloud filename or folder.
+                task->game.title=item.value("gameTitle",std::string{});
+                task->game.cover=item.value("gameCover",std::string{});
+                if(task->game.title.size()>2048)task->game.title.clear();
+                if(task->game.cover.size()>2048 || task->game.cover.compare(0,8,"https://")!=0)
+                    task->game.cover.clear();
                 const auto batch=item.find("batch");
                 if(batch!=item.end() && batch->is_number_unsigned()) {
                     const auto id=batch->get<std::uint64_t>();
@@ -201,11 +220,11 @@ class DownloadCenter {
                 const char* status = task->state == State::Complete ? "complete" :
                     task->state == State::Failed ? "failed" :
                     task->state == State::Cancelled ? "cancelled" : "interrupted";
-                rows.push_back({{"name", task->name}, {"directory", task->relativeDirectory}, {"game", task->gameKey}, {"batch", task->batchId}, {"state", status}, {"quark", task->fromCloud}, {"keyed",!task->progress.sourceId.empty()}, {"fid", task->fromCloud ? task->cloudFile.id : std::string{}},
+                rows.push_back({{"name", task->name}, {"directory", task->relativeDirectory}, {"gameTitle",task->game.title},{"gameCover",task->game.cover}, {"batch", task->batchId}, {"state", status}, {"quark", task->fromCloud}, {"keyed",!task->progress.sourceId.empty()}, {"fid", task->fromCloud ? task->cloudFile.id : std::string{}},
                     {"completedAt", task->state==State::Complete ? task->completedAt : 0}, {"received", task->progress.received.load()}, {"total", task->progress.total.load()}});
             }
             const auto data = nlohmann::json{{"schema", 1}, {"tasks", std::move(rows)}}.dump();
-            if (data.size() > 49152) return false;
+            if (data.size() > 196608) return false;
             auto* file = std::fopen(historyTemp, "wb");
             if (!file) return false;
             const bool written = std::fwrite(data.data(), 1, data.size(), file) == data.size();
@@ -397,24 +416,7 @@ class DownloadCenter {
         for(char& c:value)if(c>='A'&&c<='Z')c=static_cast<char>(c+32);
         return value;
     }
-    // Derive a stable game grouping key from the directory or file name.
-    static std::string gameKeyFor(const std::string& directory,const std::string& name) {
-        std::string source=directory.empty()?name:directory.substr(0,directory.find('/'));
-        if(source.size()>120)source.resize(120);
-        std::string key;
-        for(char c:foldName(source)){
-            if(c=='['||c=='('||c=='{')break;
-            if(c==' '||c=='_'||c=='-'||c=='.'||c=='\t'){
-                if(!key.empty()&&key.back()!=' ')key.push_back(' ');
-            }else if(c>=32&&c<127){key.push_back(c);}
-            else if(static_cast<unsigned char>(c)>=0x80){key.push_back(c);}
-        }
-        while(!key.empty()&&key.back()==' ')key.pop_back();
-        if(key.empty())key=foldName(source);
-        if(key.size()>64)key.resize(64);
-        return key;
-    }
-    bool enqueueCloudImpl(const std::vector<ntream::CloudEntry>& files,std::uint64_t epoch,std::string& message,bool autoInstall,bool downloadAgain=false) {
+    bool enqueueCloudImpl(const std::vector<ntream::CloudEntry>& files,std::uint64_t epoch,std::string& message,bool autoInstall,bool downloadAgain=false,const DownloadGame& game={}) {
         if(!ready||files.empty()||epoch!=cloud.accountGeneration()){message="网盘未连接";return false;}
         std::set<std::string> names;
         for(const auto& t:tasks)if(t->state==State::Waiting||t->state==State::Running)names.insert(foldName(taskDirectory(t->relativeDirectory)+"/"+t->name));
@@ -469,9 +471,10 @@ class DownloadCenter {
         const auto batch=accepted.size()>1 || !accepted.front().relativeDirectory.empty() ? ++lastBatch : 0;
         for(const auto& e:accepted){
             auto t=std::make_unique<Task>();t->fromCloud=true;t->cloudFile=e;t->progress.sourceId=e.id;t->name=e.name;t->relativeDirectory=e.relativeDirectory;
-            t->accountEpoch=epoch;t->batchId=batch;t->gameKey=gameKeyFor(e.relativeDirectory,e.name);
+            t->accountEpoch=epoch;t->batchId=batch;t->game=game;
             t->installAfterDownload=autoInstall;t->progress.total.store(e.bytes);tasks.push_back(std::move(t));
         }
+        gamesPage=!game.title.empty();markedTasks.clear();expandedGames.clear();selectedGroupRow=gamesPage;
         taskSelected=first;cloudPage=false;returnToCloud=true;taskDetails=false;
         notice="已加入 "+std::to_string(accepted.size())+" 个下载任务";
         if(skipped)notice+="，已跳过 "+std::to_string(skipped)+" 个已存在/重复文件";
@@ -508,11 +511,11 @@ class DownloadCenter {
     static constexpr int menuLeft = 888;
     static constexpr int menuWidth = 356;
     static constexpr int menuRowHeight = 40;
-    std::string gameOf(const Task& t) const { return t.gameKey.empty()?gameKeyFor(t.relativeDirectory,t.name):t.gameKey; }
+    static const std::string& gameOf(const Task& t) {return t.game.title;}
     bool gameExpanded(const std::string& key) const { return expandedGames.count(key)!=0; }
     void pruneExpandedGames() {
         for(auto it=expandedGames.begin();it!=expandedGames.end();) {
-            if(groupCount(*it)<2) it=expandedGames.erase(it);
+            if(!groupCount(*it)) it=expandedGames.erase(it);
             else ++it;
         }
     }
@@ -525,8 +528,8 @@ class DownloadCenter {
     }
     bool isGroupHeader(std::size_t index) const {
         if(index>=tasks.size())return false;
-        const auto key=gameOf(*tasks[index]);
-        if(groupCount(key)<2)return false;
+        const auto& key=gameOf(*tasks[index]);
+        if(key.empty())return false;
         for(std::size_t i=0;i<index;++i) if(gameOf(*tasks[i])==key) return false;
         return true;
     }
@@ -536,7 +539,9 @@ class DownloadCenter {
         std::vector<TaskRow> rows;
         std::set<std::string> seen;
         for(std::size_t i=0;i<tasks.size();++i) {
-            const auto key=gameOf(*tasks[i]);
+            if(!onPage(*tasks[i]))continue;
+            if(!gamesPage){rows.push_back({i,false});continue;}
+            const auto& key=gameOf(*tasks[i]);
             if(!seen.insert(key).second)continue;
             const bool group=isGroupHeader(i);
             rows.push_back({i,group});
@@ -566,7 +571,7 @@ class DownloadCenter {
     }
     int menuTop() const {
         const auto selected = selectedRow(visibleTaskRows());
-        const int rowTop = 184+static_cast<int>(selected%7)*66;
+        const int rowTop = rowsTop+static_cast<int>(selected%rowsPerPage())*rowHeight();
         return std::min(rowTop, 608-menuHeight());
     }
     int menuHeight() const {return 94+static_cast<int>(actions.size())*menuRowHeight;}
@@ -605,9 +610,9 @@ class DownloadCenter {
         notice="已选择 "+std::to_string(markedTasks.size())+" 项";
     }
     void toggleMarkAll() {
-        const bool all=markedTasks.size()==tasks.size();
+        const bool all=markedTasks.size()==pageCount();
         markedTasks.clear();
-        if(!all)for(std::size_t i=0;i<tasks.size();++i)markedTasks.insert(i);
+        if(!all)for(std::size_t i=0;i<tasks.size();++i)if(onPage(*tasks[i]))markedTasks.insert(i);
         notice=all?"已清空选择":"已选择全部 "+std::to_string(markedTasks.size())+" 项";
     }
     void openMarkedMenu() {
@@ -738,7 +743,7 @@ class DownloadCenter {
         if(id.empty())return;
         actionMenu=false;
         if(action==DownloadAction::Details) {
-            if(gameExpanded(id))expandedGames.erase(id);else expandedGames.insert(id);
+            toggleGameExpanded(id);
             normalizeSelectedTask(visibleTaskRows());
             return;
         }
@@ -906,12 +911,16 @@ class DownloadCenter {
     }
 public:
     void sortCompletedDownloads() {
+        std::set<const Task*> marked;
+        for(auto idx:markedTasks)if(idx<tasks.size())marked.insert(tasks[idx].get());
         const auto* selected=taskSelected<tasks.size()?tasks[taskSelected].get():nullptr;
         std::stable_sort(tasks.begin(),tasks.end(),[](const auto& a,const auto& b) {
             const bool aComplete=a->state==State::Complete, bComplete=b->state==State::Complete;
             if(aComplete!=bComplete) return aComplete;
             return aComplete && a->completedAt>b->completedAt;
         });
+        markedTasks.clear();
+        for(std::size_t i=0;i<tasks.size();++i)if(marked.count(tasks[i].get()))markedTasks.insert(i);
         if(selected) {
             const auto it=std::find_if(tasks.begin(),tasks.end(),[&](const auto& task){return task.get()==selected;});
             taskSelected=static_cast<std::size_t>(it-tasks.begin());
@@ -921,6 +930,7 @@ public:
         mkdir("sdmc:/switch",0777);mkdir("sdmc:/switch/Ntream",0777);mkdir(root,0777);
         if (!readHistory(historyPath)) historyLoadedFromBackup = readHistory(historyBackup);
         sortCompletedDownloads();
+        if(!tasks.empty() && !pageCount())gamesPage=false;
         taskSelected=0;
     }
     int sidebarIndex() const { return !visible ? 0 : cloudPage ? 1 : 2; }
@@ -953,8 +963,20 @@ public:
     bool quarkSessionPending() const { return cloud.sessionCheckPending(); }
     std::string quarkSession() const { return cloud.connectedSession(); }
     bool cloudScrollDrag(int dy) { return cloudPage ? cloud.scrollDrag(dy) : false; }
-    bool enqueueCloud(const std::vector<ntream::CloudEntry>& files,std::uint64_t epoch,std::string& message,bool autoInstall,bool downloadAgain=false){
-        return enqueueCloudImpl(files,epoch,message,autoInstall,downloadAgain);
+    void useCovers(const std::map<std::string,Cover>& cache){covers=&cache;}
+    std::vector<std::string> visibleCovers() const {
+        std::vector<std::string> urls;
+        if(!gamesPage || cloudPage || !visible)return urls;
+        const auto rows=visibleTaskRows();
+        const std::size_t n=rowsPerPage(), start=selectedRow(rows)/n*n;
+        for(auto i=start;i<std::min(start+n,rows.size());++i){
+            const auto& game=tasks[rows[i].index]->game;
+            if(rows[i].group && !game.cover.empty())urls.push_back(game.cover);
+        }
+        return urls;
+    }
+    bool enqueueCloud(const std::vector<ntream::CloudEntry>& files,std::uint64_t epoch,std::string& message,bool autoInstall,bool downloadAgain=false,const DownloadGame& game={}){
+        return enqueueCloudImpl(files,epoch,message,autoInstall,downloadAgain,game);
     }
     void show(bool tasksTab) { visible=true;markedTasks.clear();cloudPage=!tasksTab;returnToCloud=false;taskDetails=false;actionMenu=false;markedMenu=false;confirmRemoval=false;confirmInstall=false;showInspection=false;expandedGames.clear();notice.clear();if(cloudPage&&ready)cloud.show(); }
     void showQueuedDownloads(const std::string& message) { show(true); notice=message; }
@@ -1030,11 +1052,6 @@ public:
                     if(t->state!=State::Waiting || t->progress.pause.load() ||
                        (!pendingGameGroupDeletion.empty() && gameOf(*t)==pendingGameGroupDeletion)) continue;
                     if(t->fromCloud && cloud.sessionCheckPending())continue;
-                    if(t->fromCloud && std::any_of(workers.begin(),workers.end(),[&](const auto& w){
-                        return w.task && !w.task->progress.pause.load() &&
-                            ntream::waitForBatchPeer(t->batchId,t->cloudFile.bytes,
-                                                     w.task->batchId,w.task->cloudFile.bytes);
-                    })) continue;
                     chosen=t.get();
                     break;
                 }
@@ -1053,8 +1070,10 @@ public:
                     chosen->authorizing.store(true);
                 }
                 chosen->done.store(false);chosen->sampledAt=Clock::now();chosen->sampledBytes=chosen->progress.received.load();chosen->currentRate=0;chosen->idleSeconds=0;
-                // Waiting files do not consume connections.
-                chosen->progress.rangeConnections = active == 0 ? 3 : 1;
+                const int waiting=static_cast<int>(std::count_if(tasks.begin(),tasks.end(),[](const auto& t){
+                    return t->state==State::Waiting && !t->progress.pause.load();
+                }));
+                chosen->progress.rangeConnections=ntream::downloadLanes(parallelDownloads,active,waiting);
                 const auto created=threadCreate(&slot.thread,run,chosen,nullptr,512*1024,0x2c,-2);
                 if (R_SUCCEEDED(created) && R_SUCCEEDED(threadStart(&slot.thread))) {
                     slot.task=chosen;
@@ -1196,20 +1215,33 @@ public:
             }))visible=false;
             return;
         }
+        const int tabX=ntream::theme::contentX;
+        const bool tabTouch=touched && y>=100 && y<156 && x>=tabX && x<tabX+436;
+        if(tabTouch || (buttons&(HidNpadButton_L|HidNpadButton_R))){
+            const bool next=tabTouch ? x<tabX+218 : (buttons&HidNpadButton_L)!=0;
+            if(next!=gamesPage) {
+                gamesPage=next;markedTasks.clear();expandedGames.clear();notice.clear();
+                taskSelected=0;selectedGroupRow=gamesPage;
+                const auto nextRows=visibleTaskRows();
+                if(!nextRows.empty())selectRow(nextRows.front());
+            }
+            return;
+        }
+        const std::size_t pageSize=rowsPerPage();
         pruneExpandedGames();
         const auto rows=visibleTaskRows();
         normalizeSelectedTask(rows);
         auto rowSelection=selectedRow(rows);
         if (touched && x>=ntream::theme::contentX) {
-            if(y>=116 && y<160 && x>=1018 && x<ntream::theme::contentRight)
-                buttons|=x<1110?HidNpadButton_ZL:HidNpadButton_ZR;
-            else if (y>=184 && y<646) {
-                const auto row=static_cast<std::size_t>((y-184)/66);
-                const auto index=rowSelection/7*7+row;
+            if(y>=104 && y<156 && x>=1018 && x<ntream::theme::contentRight)
+                buttons|=x<1140?HidNpadButton_ZL:HidNpadButton_ZR;
+            else if (y>=rowsTop && y<rowsTop+rowHeight()*rowsPerPage()) {
+                const auto row=static_cast<std::size_t>((y-rowsTop)/rowHeight());
+                const auto index=rowSelection/pageSize*pageSize+row;
                 if (index<rows.size()) {
                     rowSelection=index;
                     const bool header=rows[index].group;
-                    if(header && x>=1150) buttons|=gameExpanded(gameOf(*tasks[rows[index].index]))?HidNpadButton_Left:HidNpadButton_Right;
+                    if(header && x>=1196) buttons|=gameExpanded(gameOf(*tasks[rows[index].index]))?HidNpadButton_Left:HidNpadButton_Right;
                     else if(x<ntream::theme::contentX+((!header && gameExpanded(gameOf(*tasks[rows[index].index])))?72:36))buttons|=HidNpadButton_X;
                     else buttons|=HidNpadButton_A;
                 }
@@ -1230,9 +1262,9 @@ public:
             return;
         }
         if(rows.empty()) return;
-        if ((buttons & HidNpadButton_ZL) && rowSelection>=7) rowSelection-=7;
-        if ((buttons & HidNpadButton_ZR) && rowSelection/7*7+7<rows.size())
-            rowSelection=std::min(rowSelection+7,rows.size()-1);
+        if ((buttons & HidNpadButton_ZL) && rowSelection>=pageSize) rowSelection-=pageSize;
+        if ((buttons & HidNpadButton_ZR) && rowSelection/pageSize*pageSize+pageSize<rows.size())
+            rowSelection=std::min(rowSelection+pageSize,rows.size()-1);
         if ((buttons & HidNpadButton_Up) && rowSelection>0) --rowSelection;
         if ((buttons & HidNpadButton_Down) && rowSelection+1<rows.size()) ++rowSelection;
         selectRow(rows[rowSelection]);
@@ -1303,7 +1335,10 @@ public:
         const int left=ntream::theme::contentX, width=ntream::theme::contentW;
         const auto summary=progressSummary();
         unsigned completeCount=0,attention=0,paused=0;
+        std::set<std::string> titles;
+        unsigned cloudFiles=0;
         for(const auto& item:tasks){
+            if(item->game.title.empty())++cloudFiles;else titles.insert(item->game.title);
             if(item->state==State::Complete)++completeCount;
             if(item->state==State::Failed || item->state==State::Interrupted)++attention;
             if((item->state==State::Running || item->state==State::Waiting) && item->progress.pause.load())++paused;
@@ -1314,10 +1349,14 @@ public:
         if(attention)ui.text(left+536,66,std::to_string(attention)+" 项需处理",18,ntream::theme::gold,140);
         ui.text(735,32,ntream::formatDownloadBytes(summary.bytesPerSecond)+"/s",25,accent,238,true);
         ui.roundRect(1000,18,188,44,12,focus);
-        ui.text(1014,30,"R3 / 并发 "+std::to_string(parallelDownloads),18,accent,162);
+        ui.text(1014,30,"R3  同时下载 "+std::to_string(parallelDownloads),18,accent,162);
         if(!settingsSaved)ui.text(1000,73,"设置保存失败",15,muted,188);
-        ui.roundRect(left,110,width,54,12,ntream::theme::sidebar);
-        ui.text(left+16,124,markedTasks.empty()?"全部任务  "+std::to_string(tasks.size()):"已选  "+std::to_string(markedTasks.size())+" 项",19,white,360);
+        ui.roundRect(left,100,436,56,14,ntream::theme::sidebar);
+        ui.roundRect(left+(gamesPage?4:222),104,210,48,11,focus);
+        ui.text(left+19,116,"L   游戏下载   "+std::to_string(titles.size()),20,gamesPage?accent:muted,185);
+        ui.text(left+237,116,"R   网盘下载   "+std::to_string(cloudFiles),20,gamesPage?muted:accent,185);
+        if(!markedTasks.empty())ui.text(left+462,118,"已选 "+std::to_string(markedTasks.size())+" 项",17,accent,232);
+        else if(gamesPage && !titles.empty())ui.text(left+462,118,"← 收起    → 展开",16,muted,232);
         const auto now=std::time(nullptr);
         std::tm today{};
         const bool hasToday=localtime_r(&now,&today)!=nullptr;
@@ -1325,15 +1364,17 @@ public:
         const auto rows=visibleTaskRows();
         normalizeSelectedTask(rows);
         const auto current=selectedRow(rows);
-        if(rows.size()>7) {
-            ui.text(892,125,std::to_string(current/7+1)+"/"+std::to_string((rows.size()+6)/7),16,muted,82,true);
-            if(current>=7) {ui.roundRect(1018,119,111,38,ntream::theme::radiusSmall,focus);ui.icon(1059,126,22,21,accent);}
-            if(current/7*7+7<rows.size()) {ui.roundRect(1117,119,123,38,ntream::theme::radiusSmall,focus);ui.icon(1168,126,22,22,accent);}
+        const std::size_t pageSize=rowsPerPage();
+        const auto base=current/pageSize*pageSize;
+        if(rows.size()>pageSize) {
+            ui.text(916,118,std::to_string(current/pageSize+1)+" / "+std::to_string((rows.size()+pageSize-1)/pageSize),17,muted,88,true);
+            if(base) {ui.roundRect(1018,105,113,46,12,focus);ui.icon(1064,116,22,21,accent);}
+            if(base+pageSize<rows.size()) {ui.roundRect(1144,105,113,46,12,focus);ui.icon(1190,116,22,22,accent);}
         }
-        const auto base=current/7*7;
-        for(std::size_t i=base;i<std::min(base+7,rows.size());++i) {
-            const auto& t=*tasks[rows[i].index];const int y=184+static_cast<int>(i-base)*66;
-            const auto key=gameOf(t);
+        for(std::size_t i=base;i<std::min(base+pageSize,rows.size());++i) {
+            const auto& t=*tasks[rows[i].index];
+            const int y=rowsTop+static_cast<int>(i-base)*rowHeight();
+            const auto& key=gameOf(t);
             const bool header=rows[i].group;
             if(header) {
                 unsigned count=0, done=0;
@@ -1360,84 +1401,98 @@ public:
                     (done==count?100:0);
                 const bool expanded=gameExpanded(key);
                 const int L=ntream::theme::contentX;
-                ui.roundRect(L,y,ntream::theme::contentW,62,ntream::theme::radiusSmall,expanded?accent:ntream::theme::cardBorder);
-                ui.roundRect(L+1,y+1,ntream::theme::contentW-2,60,ntream::theme::radiusSmall-1,
-                    i==current?ntream::theme::cardFocused:(expanded?ntream::theme::cardElevated:ntream::theme::card));
-                ui.checkBox(L+12,y+22,18,rowMarked(rows[i].index,header),accent);
-                ui.themedIcon(L+38,y+19,2,ntream::theme::gold);
-                ui.filename(L+74,y+5,key,20,white,880-L);
-                ui.text(924,y+10,std::to_string(done)+"/"+std::to_string(count)+"  "+std::to_string(pct)+"%",16,accent,242,true);
-                ui.icon(1182,y+20,22,expanded?9:11,expanded?accent:muted);
-                if(groupRate>0){
-                    const auto remaining=groupTotal>groupReceived?groupTotal-groupReceived:0;
-                    std::string line=ntream::formatDownloadBytes(groupRate)+"/s";
-                    if(remaining>0) line+="  ·  剩 "+ntream::formatDownloadEta((remaining+groupRate-1)/groupRate);
-                    ui.text(L+74,y+33,line,15,ntream::theme::mint,540);
+                const auto color=interrupted && !running && !waiting && !authorizing ? ntream::theme::gold : accent;
+                ui.roundRect(L,y,width,84,14,i==current?accent:ntream::theme::cardBorder);
+                ui.roundRect(L+2,y+2,width-4,80,12,i==current?ntream::theme::cardFocused:panel);
+                ui.checkBox(L+12,y+33,18,rowMarked(rows[i].index,true),accent);
+                const int imageX=L+42, labelX=L+177;
+                bool painted=false;
+                if(covers && !t.game.cover.empty()){
+                    const auto image=covers->find(t.game.cover);
+                    if(image!=covers->end() && !image->second.pixels.empty()){
+                        ui.coverCropped(imageX,y+10,120,64,9,image->second);
+                        painted=true;
+                    }
                 }
-                else if(running||waiting||paused||interrupted||authorizing){
-                    const char* status=running?"下载中":authorizing?"正在获取下载地址":
-                        waiting?(cloud.sessionCheckPending()?"正在连接网盘":"等待下载"):paused?"已暂停":"已中断";
-                    ui.text(L+74,y+33,std::string(status)+"  ·  "+ntream::formatDownloadBytes(groupReceived)+" / "+
-                        ntream::formatDownloadBytes(groupTotal),15,accent,680);
+                if(!painted){
+                    ui.roundRect(imageX,y+10,120,64,9,focus);
+                    ui.themedIcon(imageX+48,y+30,14,accent);
                 }
-                else if(done==count && latestComplete>0){
+                ui.filename(labelX,y+9,key,21,white,993-labelX);
+                ui.text(1000,y+10,std::to_string(done)+" / "+std::to_string(count)+" 项     "+std::to_string(pct)+"%",17,color,195,true);
+                ui.icon(1212,y+29,23,expanded?9:11,expanded?accent:muted);
+                std::string line;
+                if(done==count){
                     std::tm finished{};
-                    const auto date=hasToday && localtime_r(&latestComplete,&finished)
+                    const auto date=hasToday && latestComplete>0 && localtime_r(&latestComplete,&finished)
                         ? ntream::formatDownloadDate(finished,today) : std::string{};
-                    if(!date.empty()) ui.text(L+74,y+33,"完成于 "+date+"  ·  共 "+std::to_string(count)+" 项",15,muted,540);
-                } else if(expanded) ui.text(L+74,y+33,"已展开  ·  共 "+std::to_string(count)+" 项  ·  ← 折叠  ·  A 整组操作",15,accent,540);
-                else ui.text(L+74,y+33,"共 "+std::to_string(count)+" 项  ·  → 展开  ·  A 整组操作",15,muted,540);
-                ui.roundRect(L+12,y+54,ntream::theme::contentW-24,4,2,ntream::theme::track);
-                if(pct)ui.roundRect(L+12,y+54,(ntream::theme::contentW-24)*pct/100,4,2,accent);
+                    line="已完成  ·  "+ntream::formatDownloadBytes(groupTotal);
+                    if(!date.empty())line+="  ·  "+date;
+                }else{
+                    line=running?"下载中":authorizing?"获取下载地址":waiting?
+                        (cloud.sessionCheckPending()?"连接网盘":"等待下载"):paused?"已暂停":interrupted?"已中断":"已取消";
+                    line+="  ·  "+ntream::formatDownloadBytes(groupReceived)+" / "+ntream::formatDownloadBytes(groupTotal);
+                }
+                ui.text(labelX,y+39,line,16,muted,930-labelX);
+                if(groupRate){
+                    auto speed=ntream::formatDownloadBytes(groupRate)+"/s";
+                    if(groupTotal>groupReceived) speed+="  ·  剩 "+ntream::formatDownloadEta((groupTotal-groupReceived+groupRate-1)/groupRate);
+                    ui.text(934,y+39,speed,16,accent,261,true);
+                }
+                const int track=1195-labelX;
+                ui.roundRect(labelX,y+65,track,5,2,ntream::theme::track);
+                if(pct)ui.roundRect(labelX,y+65,track*pct/100,5,2,color);
                 continue;
             }
-            const bool child=gameExpanded(key) && groupCount(key)>1;
+            const bool child=gamesPage;
             const int L=ntream::theme::contentX;
+            const int rowY=y+(child?10:0);
             if(child){
-                ui.rect(L+14,y,2,66,ntream::theme::separator);
-                ui.rect(L+14,y+32,22,2,ntream::theme::separator);
-                ui.roundRect(L+36,y+5,ntream::theme::contentW-36,54,ntream::theme::radiusSmall,
-                    i==current?ntream::theme::cardFocused:ntream::theme::card);
-                if(i==current) ui.roundRect(L+36,y+5,4,54,2,accent);
-            } else {
-                ui.roundRect(L,y,ntream::theme::contentW,62,ntream::theme::radiusSmall,
-                    i==current?ntream::theme::cardFocused:ntream::theme::card);
+                ui.rect(L+19,y,2,rowHeight(),ntream::theme::separator);
+                ui.rect(L+19,rowY+30,17,2,ntream::theme::separator);
             }
+            const int inset=child?36:0;
+            ui.roundRect(L+inset,rowY,width-inset,60,10,i==current?ntream::theme::cardFocused:panel);
+            if(i==current)ui.roundRect(L+inset,rowY+6,4,48,2,accent);
             const int checkX=child?L+48:L+12, iconX=child?L+74:L+38, textX=child?L+110:L+74;
             const int nameW=960-textX, statusW=nameW;
             const auto received=t.progress.received.load(), total=t.progress.total.load();
             const bool completed=t.state==State::Complete;
-            ui.checkBox(checkX,y+(child?23:22),18,rowMarked(rows[i].index,header),accent);
+            ui.checkBox(checkX,rowY+21,18,rowMarked(rows[i].index,header),accent);
             const auto fmt=ntream::gamePackageFormat(t.name);
             const int iconKind=fmt!=ntream::GamePackageFormat::Unsupported?1:ntream::isNroName(t.name)?2:3;
-            ui.themedIcon(iconX,y+(child?20:19),iconKind==1?14:iconKind==2?13:12,i==current?accent:ntream::theme::textSecondary);
-            ui.filename(textX,y+(completed?18:5),t.name,child?19:20,markedTasks.count(rows[i].index)?accent:white,nameW);
+            ui.themedIcon(iconX,rowY+18,iconKind==1?14:iconKind==2?13:12,i==current?accent:ntream::theme::textSecondary);
+            ui.filename(textX,rowY+(completed?18:5),t.name,child?19:20,markedTasks.count(rows[i].index)?accent:white,nameW);
             if (completed) {
                 std::tm finished{};
                 const auto date=hasToday && t.completedAt>0 && localtime_r(&t.completedAt,&finished)
                     ? ntream::formatDownloadDate(finished,today) : std::string{};
-                ui.text(990,y+(date.empty()?18:5),ntream::formatDownloadBytes(total?total:received),20,white,262,true);
-                if(!date.empty()) ui.text(990,y+33,date,15,muted,262,true);
+                ui.text(990,rowY+(date.empty()?18:5),ntream::formatDownloadBytes(total?total:received),20,white,262,true);
+                if(!date.empty()) ui.text(990,rowY+33,date,15,muted,262,true);
                 continue;
             }
             const auto status=t.progress.pause.load() && (t.state==State::Running || t.state==State::Waiting) ? "已暂停" :
                 t.authorizing.load() ? "正在获取下载地址" : t.state==State::Waiting && cloud.sessionCheckPending()?"正在连接网盘":stateText(t.state);
             const auto statusColor = t.state==State::Failed || t.state==State::Interrupted ?
                 RGBA8_MAXALPHA(245,174,113) : t.state==State::Running ? accent : muted;
-            ui.filename(textX,y+30,t.error.empty()?status:t.error,15,statusColor,statusW);
+            ui.filename(textX,rowY+30,t.error.empty()?std::string(status)+(total?"   "+std::to_string(std::min<std::uint64_t>(100,received*100/total))+"%":""):t.error,15,statusColor,statusW);
             auto size=ntream::formatDownloadBytes(received);
             if (total) size+=" / "+ntream::formatDownloadBytes(total);
-            ui.text(990,y+5,size,17,white,262,true);
+            ui.text(990,rowY+5,size,17,white,262,true);
             if (t.state==State::Running)
-                ui.text(990,y+33,transferStatus(t,received,total),16,statusColor,262,true);
+                ui.text(990,rowY+33,transferStatus(t,received,total),16,statusColor,262,true);
             if (total) {
                 const auto percent=static_cast<int>(std::min(100.0,100.0*received/total));
                 const int trackW=1252-textX;
-                ui.roundRect(textX,y+51,trackW,6,3,ntream::theme::track);
-                if (percent) ui.roundRect(textX,y+51,std::max(3,trackW*percent/100),6,3,statusColor);
+                ui.roundRect(textX,rowY+52,trackW,4,3,ntream::theme::track);
+                if (percent) ui.roundRect(textX,rowY+52,std::max(3,trackW*percent/100),4,3,statusColor);
             }
         }
-        if(rows.empty())ui.text(ntream::theme::contentX+26,285,"暂无任务。请从「我的网盘」选择要下载的文件。",23,muted,920);
+        if(rows.empty()){
+            ui.roundRect(left,rowsTop,width,170,16,panel);
+            ui.text(left+34,rowsTop+46,gamesPage?"暂无游戏下载":"暂无网盘下载",24,white,width-68);
+            ui.text(left+34,rowsTop+94,gamesPage?"在游戏详情中选择转存并下载，任务会按游戏显示在这里。":"在「我的网盘」中选择文件下载，任务会显示在这里。",18,muted,width-68);
+        }
         if (installing) {
             drawInstallStrip(ui);
         } else if (!installNotice.empty()) {
@@ -1449,25 +1504,10 @@ public:
             ui.filename(ntream::theme::contentX+6,646,historyError ? "下载历史保存失败，请检查 SD 卡" : notice,16,muted,950);
         }
         ui.roundRect(ntream::theme::contentX,668,ntream::theme::contentW,44,ntream::theme::radiusSmall,ntream::theme::sidebar,230);
-        if(!rows.empty()){
-            const auto key=gameOf(*tasks[rows[current].index]);
-            std::uint64_t groupBytes=0,groupReceived=0;
-            for(const auto& member:tasks)if(gameOf(*member)==key){
-                const auto size=member->progress.total.load();
-                groupBytes+=size;
-                groupReceived+=std::min(size,member->progress.received.load());
-            }
-            if(groupBytes){
-                const int barWidth=width-28;
-                ui.roundRect(left+14,709,barWidth,3,1,ntream::theme::track);
-                const int fill=static_cast<int>(barWidth*groupReceived/groupBytes);
-                if(fill)ui.roundRect(left+14,709,fill,3,1,accent);
-            }
-        }
         ui.text(left+14,679,expandedGames.empty()?"B  返回":"B  收起",17,muted,150);
         if(!rows.empty()){
             ui.text(446,679,"X  勾选",17,white,130);
-            ui.text(626,679,markedTasks.size()==tasks.size()?"Y  清空":"Y  全选",17,white,130);
+            ui.text(626,679,markedTasks.size()==pageCount()?"Y  清空":"Y  全选",17,white,130);
             ui.roundRect(1024,672,226,36,12,focus);
             ui.text(1046,679,markedTasks.empty()?"A  任务操作":"A  批量操作",17,accent,190);
         }

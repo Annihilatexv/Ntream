@@ -16,11 +16,11 @@ extern "C" int __wrap_ftruncate(int fd, off_t size) {
     if (forceSegments && size > 0) { errno = ENOTSUP; return -1; }
     return __real_ftruncate(fd, size);
 }
-constexpr auto bigFile = 12ULL << 30;
-static_assert(ntream::waitForBatchPeer(4,bigFile,4,bigFile));
-static_assert(!ntream::waitForBatchPeer(4,bigFile,5,bigFile));
-static_assert(!ntream::waitForBatchPeer(0,bigFile,0,bigFile));
-static_assert(!ntream::waitForBatchPeer(4,1024,4,bigFile));
+static_assert(ntream::downloadLanes(5,0,1)==3);
+static_assert(ntream::downloadLanes(2,0,4)==2);
+static_assert(ntream::downloadLanes(2,1,3)==1);
+static_assert(ntream::downloadLanes(2,2,2)==0);
+static_assert(ntream::downloadLanes(5,4,1)==1);
 
 int main(int argc, char** argv) {
     if (argc != 4 || !ntream::initializeHttp()) return 2;

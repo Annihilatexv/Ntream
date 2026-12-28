@@ -386,7 +386,7 @@ static bool readResumeMeta(const std::string& partialBase, ResumePlan& plan) {
     return true;
 }
 
-// v0.2.52 did not save a layout until its first window completed.
+// v0.2.53 did not save a layout until its first window completed.
 // Recover contiguous legacy segments only when the full set is unambiguous.
 static bool loadLayout(const std::string& base, std::uint64_t bytes, ResumePlan& plan) {
     if (!readResumeMeta(base,plan)) {
@@ -612,7 +612,7 @@ bool downloadRanges(CURL* base, const std::string& session, Writer& writer, std:
                         int laneRetries=0;
                         for(int i=0;i<lanes;++i)laneRetries+=retries[i];
                         const double sdSeconds=std::chrono::duration<double>(writer.rangeWriteTime-previousWriteTime).count();
-                        std::fprintf(log,"Ntream 0.2.52 | %d lanes, %d running, %d retries, %ld new connections | %.0f B/s | %s | SD writes %.1f%%\n",
+                        std::fprintf(log,"Ntream 0.2.53 | %d lanes, %d running, %d retries, %ld new connections | %.0f B/s | %s | SD writes %.1f%%\n",
                             lanes,running,laneRetries,connections,(writer.written-sampledBytes)/sampleSeconds,
                             "segment files",100*sdSeconds/sampleSeconds);
                         std::fprintf(log,"file=%llu bytes | elapsed=%.1fs | window=16 MiB | lane B/s:",
@@ -878,7 +878,7 @@ static DownloadResult transferFile(const std::string& url,const std::string& dir
         const auto host = std::string_view(url).substr(8, hostEnd - 8);
         const auto isQuark = host == "quark.cn" ||
             (host.size() > 9 && host.substr(host.size() - 9) == ".quark.cn");
-        option(CURLOPT_USERAGENT,session && isQuark ? kQuarkDriveUserAgent : "Ntream/0.2.52");
+        option(CURLOPT_USERAGENT,session && isQuark ? kQuarkDriveUserAgent : "Ntream/0.2.53");
         option(CURLOPT_HEADERFUNCTION,&recordResponse);
         option(CURLOPT_HEADERDATA,&writer);
         option(CURLOPT_WRITEFUNCTION,&receive);
@@ -978,7 +978,7 @@ static DownloadResult transferFile(const std::string& url,const std::string& dir
 #ifdef NTREAM_SWITCH
     if (session && !progress.cancel.load() && (error.empty() || tryRange)) {
         if (auto* log = std::fopen("sdmc:/switch/Ntream/download-speed.log", "w")) {
-            std::fprintf(log, "Ntream 0.2.52\nMode: %s\nCompleted: %d\nRanges: %d\n",
+            std::fprintf(log, "Ntream 0.2.53\nMode: %s\nCompleted: %d\nRanges: %d\n",
                 ranged ? (speeds.lanes == 3 ? "three ranges" : speeds.lanes == 2 ? "two ranges" : "one range") :
                     tryRange ? "single fallback" : "single",
                 error.empty() ? 1 : 0, speeds.lanes);
@@ -1012,7 +1012,7 @@ static DownloadResult transferFile(const std::string& url,const std::string& dir
 #ifdef NTREAM_SWITCH
             // Keep only the latest failed transfer. Never write request headers or URLs.
             if (auto* log = std::fopen("sdmc:/switch/Ntream/download-diagnostic.log", "w")) {
-                std::fprintf(log, "Ntream 0.2.52%s\nResponse statuses:", summary.c_str());
+                std::fprintf(log, "Ntream 0.2.53%s\nResponse statuses:", summary.c_str());
                 for (std::size_t i = 0; i < writer.responseCount; ++i)
                     std::fprintf(log, " %ld", writer.responses[i]);
                 std::fprintf(log, "\nExpected bytes: %llu\nWritten bytes: %llu\n",

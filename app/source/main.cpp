@@ -29,7 +29,7 @@
 
 namespace {
 using namespace ntream;
-constexpr const char* Version = "0.2.52";
+constexpr const char* Version = "0.2.53";
 std::string readFile(const std::string& path, std::size_t limit) {
     std::ifstream file(path, std::ios::binary);
     if (!file) throw std::runtime_error("Cannot open configuration/resource file");
@@ -326,11 +326,12 @@ int main() {
     if (!ui.initialize()) {
         ui.close();
         consoleInit(nullptr);
-        std::printf("Ntream v0.2.52: graphics/shared font initialization failed. Press + to exit.\n");
+        std::printf("Ntream v0.2.53: graphics/shared font initialization failed. Press + to exit.\n");
         padConfigureInput(1, HidNpadStyleSet_NpadStandard);
         PadState fallbackPad;
         padInitializeDefault(&fallbackPad);
-        while (appletMainLoop()) {
+        bool wasDownloadPage=false;
+    while (appletMainLoop()) {
             padUpdate(&fallbackPad);
             if (padGetButtonsDown(&fallbackPad) & HidNpadButton_Plus) break;
             consoleUpdate(nullptr);
@@ -585,6 +586,35 @@ int main() {
         catch (...) { job.cover.error = "无法读取图片"; }
         job.done.store(true, std::memory_order_release);
     };
+    downloads.useCovers(cache);
+    auto scheduleCovers=[&](const std::vector<std::string>& wanted,bool gallery,const std::string& wantedCover){
+        for (auto& job : coverJobs) {
+            if (job.active && std::find(wanted.begin(), wanted.end(), job.cover.url) == wanted.end())
+                job.cancel.store(true, std::memory_order_relaxed);
+        }
+        if (networkReady) for (const auto& url : wanted) {
+            if (cache.count(url) || std::any_of(coverJobs.begin(), coverJobs.end(),
+                [&](const auto& job) { return job.active && job.cover.url == url; })) continue;
+            auto it = std::find_if(coverJobs.begin(), coverJobs.end(), [](const auto& job) { return !job.active; });
+            if (it == coverJobs.end()) break;
+            auto& job = *it;
+            job.cover = {};
+            job.cover.url = url;
+            job.cover.screenshot=gallery && url!=wantedCover;
+            job.directory = &coverDirectory;
+            job.done.store(false);
+            job.cancel.store(false);
+            if (R_SUCCEEDED(threadCreate(&job.thread, coverWorker, &job, nullptr, 256*1024, 0x2c, -2))) {
+                job.active = R_SUCCEEDED(threadStart(&job.thread));
+                if (!job.active) threadClose(&job.thread);
+            }
+            if (!job.active) {
+                job.cover.error = "图片任务启动失败";
+                remember(std::move(job.cover));
+                dirty = true;
+            }
+        }
+    };
     struct CachedDetail { GameDetail data; Clock::time_point saved; };
     std::map<std::string,CachedDetail> detailCache;
     DetailJob detailJob;
@@ -824,9 +854,15 @@ int main() {
         confirmShareSave=true;
         dirty=true;
     };
+    DownloadGame shareGame;
     auto openShareMenu=[&](std::size_t index) {
         refreshShareLinks();
         if (shareLinks.empty() || shareJob.active) return;
+        const auto& listing=games[selected].listings[detailSource];
+        shareGame.title=games[selected].title.empty()?listing.title:games[selected].title;
+        shareGame.cover=detailData.cover.empty()?listing.cover:detailData.cover;
+        const auto preview=cache.find(shareGame.cover);
+        if(preview!=cache.end() && !preview->second.error.empty())shareGame.cover=listing.cover;
         shareChoice=std::min(index,shareLinks.size()-1);
         downloads.restoreQuarkSession();
         // Go straight to the file picker; do not route through the
@@ -958,7 +994,21 @@ int main() {
         bool accountTapped=false;
         const bool newTouch=touching && !touchHeld;
         const int touchX=newTouch?touch.touches[0].x:0, touchY=newTouch?touch.touches[0].y:0;
-        const bool downloadChanged=downloads.tick();
+        bool coverChanged=false;
+        for (auto& job : coverJobs) {
+            if (!job.active || !job.done.load(std::memory_order_acquire)) continue;
+            threadWaitForExit(&job.thread);
+            threadClose(&job.thread);
+            if (!job.cancel.load(std::memory_order_relaxed)) {
+                if (job.cover.pixels.empty() && job.cover.error.empty()) job.cover.error = "图片加载失败";
+                remember(std::move(job.cover));
+            }
+            job.active = false;
+            coverChanged=dirty=true;
+        }
+        const bool firstDownloadFrame=downloads.sidebarIndex()==2 && !wasDownloadPage;
+        wasDownloadPage=downloads.sidebarIndex()==2;
+        const bool downloadChanged=downloads.tick() || coverChanged || firstDownloadFrame;
         if(downloadChanged && (shareMenuOpen || shareActionOpen || shareDirOpen)) dirty=true;
         // Keep the sidebar speed widget live while transfers run (even on the
         // browse page, which otherwise only repaints on input).
@@ -1069,6 +1119,8 @@ int main() {
             if (!touching && cloudTouch.active) cloudTouch.end();
             if (!cloudDrag && (buttons || releasedTap)) downloads.input(buttons,releasedTap,tapX,tapY);
             touchHeld=touching;
+            if(downloads.sidebarIndex()==2 && (buttons || releasedTap || downloadChanged))
+                scheduleCovers(downloads.visibleCovers(),false,{});
             if (!downloads.open()) dirty=true;
             else if (buttons || newTouch || releasedTap || downloadChanged || cloudDrag) downloads.draw(ui, Version);
             svcSleepThread(16000000);
@@ -1382,7 +1434,7 @@ int main() {
                 if(buttons & HidNpadButton_B) {confirmShareSave=false;shareJob.result.existingFiles.clear();shareJob.result.conflictName.clear();dirty=true;}
                 else if(buttons & HidNpadButton_A) {confirmShareSave=false;
                     if(!shareJob.result.existingFiles.empty()){
-                        if(downloads.enqueueCloud(shareJob.result.existingFiles,shareJob.accountEpoch,shareHint,false,true)){
+                        if(downloads.enqueueCloud(shareJob.result.existingFiles,shareJob.accountEpoch,shareHint,false,true,shareGame)){
                             shareActionOpen=false;downloads.showQueuedDownloads(shareHint);
                         }
                         shareJob.result.existingFiles.clear();shareJob.result.conflictName.clear();dirty=true;
@@ -1594,17 +1646,6 @@ int main() {
                 if (!detail) { detail = true; detailSource = 0; resetDetail(); }
             }
         }
-        for (auto& job : coverJobs) {
-            if (!job.active || !job.done.load(std::memory_order_acquire)) continue;
-            threadWaitForExit(&job.thread);
-            threadClose(&job.thread);
-            if (!job.cancel.load(std::memory_order_relaxed)) {
-                if (job.cover.pixels.empty() && job.cover.error.empty()) job.cover.error = "图片加载失败";
-                remember(std::move(job.cover));
-            }
-            job.active = false;
-            dirty = true;
-        }
         if(shareJob.active && shareJob.done.load(std::memory_order_acquire)) {
             threadWaitForExit(&shareJob.thread);threadClose(&shareJob.thread);
             shareJob.active=false;
@@ -1623,7 +1664,7 @@ int main() {
                         [](const ntream::CloudEntry& e){
                             return ntream::isNroName(e.name) || ntream::isGamePackageName(e.name);
                         });
-                if(downloads.enqueueCloud(shareJob.downloadFiles,shareJob.accountEpoch,queueMessage,wantInstall)) {
+                if(downloads.enqueueCloud(shareJob.downloadFiles,shareJob.accountEpoch,queueMessage,wantInstall,false,shareGame)) {
                     downloads.showQueuedDownloads(queueMessage);
                     message=queueMessage;
                     shareMenuOpen=false;shareActionOpen=false;
@@ -1781,32 +1822,7 @@ int main() {
                 it=cache.erase(it);
             } else ++it;
         }
-        for (auto& job : coverJobs) {
-            if (job.active && std::find(wanted.begin(), wanted.end(), job.cover.url) == wanted.end())
-                job.cancel.store(true, std::memory_order_relaxed);
-        }
-        if (networkReady) for (const auto& url : wanted) {
-            if (cache.count(url) || std::any_of(coverJobs.begin(), coverJobs.end(),
-                [&](const auto& job) { return job.active && job.cover.url == url; })) continue;
-            auto it = std::find_if(coverJobs.begin(), coverJobs.end(), [](const auto& job) { return !job.active; });
-            if (it == coverJobs.end()) break;
-            auto& job = *it;
-            job.cover = {};
-            job.cover.url = url;
-            job.cover.screenshot=detail && url!=wantedCover;
-            job.directory = &coverDirectory;
-            job.done.store(false);
-            job.cancel.store(false);
-            if (R_SUCCEEDED(threadCreate(&job.thread, coverWorker, &job, nullptr, 256*1024, 0x2c, -2))) {
-                job.active = R_SUCCEEDED(threadStart(&job.thread));
-                if (!job.active) threadClose(&job.thread);
-            }
-            if (!job.active) {
-                job.cover.error = "图片任务启动失败";
-                remember(std::move(job.cover));
-                dirty = true;
-            }
-        }
+        scheduleCovers(wanted,detail,wantedCover);
         if (dirty) {
             ui.begin();
             const std::uint32_t white = ntream::theme::textPrimary;

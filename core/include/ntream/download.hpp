@@ -7,14 +7,14 @@ namespace ntream {
 // Single-file ceiling for exFAT SD cards (Switch with Atmosphere).
 // Ranged downloads use 64-bit offsets; no split-file assembly is performed.
 constexpr std::uint64_t MaxDownloadBytes = 64ULL * 1024 * 1024 * 1024;
-// Large files in one cloud batch share a single multi-range worker.
-constexpr bool waitForBatchPeer(std::uint64_t batch, std::uint64_t bytes,
-                                std::uint64_t peerBatch, std::uint64_t peerBytes) {
-    constexpr std::uint64_t large = 64ULL * 1024 * 1024;
-    return batch && batch == peerBatch && bytes >= large && peerBytes >= large;
+// Task slots are independent of file size and batch. Prefer three ranges
+// for a lone transfer, and share the initial connections across a busy queue.
+constexpr int downloadLanes(int limit,int running,int waiting) {
+    if(running>=limit || waiting==0) return 0;
+    if(running>0) return 1;
+    if(limit==1 || waiting==1) return 3;
+    return limit==2 || waiting==2 ? 2 : 1;
 }
-std::string downloadPartialPath(const std::string& directory,const std::string& name,const std::string& source);
-std::uint64_t savedDownloadBytes(const std::string& partial,std::uint64_t total);
 struct DownloadProgress {
     std::string sourceId{};
     int rangeConnections=4;
