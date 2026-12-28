@@ -1231,7 +1231,7 @@ int main() {
             int section=0;
             for(int i=0;i<10;++i){
                 int y=positions[i];
-                if(i==0||i==3||i==6||i==7)ui.text(x+4,y-24,sections[section++],16,muted,240);
+                if(i==0||i==3||i==6||i==7)ui.text(x+4,y-23,sections[section++],theme::captionSize,muted,240);
                 constexpr int symbols[]={4,17,6,0,19,18,3,12,13,21};
                 ui.roundRect(x,y,w,46,10,i==settingRow?theme::focus:theme::card);
                 if(i==settingRow)ui.selection(3,x,y,46);

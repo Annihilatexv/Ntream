@@ -35,7 +35,7 @@ inline std::uint32_t track        = RGBA8_MAXALPHA(46, 58, 80);
 inline std::uint32_t rowFill      = RGBA8_MAXALPHA(24, 32, 48);
 
 inline constexpr int titleSize=29, headingSize=22, bodySize=19, labelSize=17, captionSize=15;
-inline constexpr int gutter=16, gap=10;
+inline constexpr int gap=10;
 inline constexpr int radiusCard   = 14;
 inline constexpr int radiusPill   = 999;
 inline constexpr int radiusSmall  = 10;

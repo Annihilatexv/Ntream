@@ -554,6 +554,20 @@ public:
     }
     int sortMode=0;
     int dateOrder=0;
+    struct Kind {int icon;const char* label;};
+    static Kind fileKind(const ntream::CloudEntry& e){
+        if(e.directory)return {2,"文件夹"};
+        if(ntream::isGamePackageName(e.name))return {0,"游戏包"};
+        if(ntream::isNroName(e.name))return {13,"应用"};
+        const auto dot=e.name.rfind('.');
+        auto ext=dot==e.name.npos?std::string{}:e.name.substr(dot+1);
+        for(char& ch:ext)if(ch>='A'&&ch<='Z')ch+=32;
+        if(ext=="rar"||ext=="zip"||ext=="7z"||ext=="tar"||ext=="gz")return {14,"压缩包"};
+        if(ext=="webp"||ext=="png"||ext=="jpg"||ext=="jpeg"||ext=="gif")return {19,"图片"};
+        if(ext=="mp4"||ext=="mkv"||ext=="mov")return {17,"视频"};
+        if(ext=="pdf"||ext=="txt"||ext=="md")return {12,"文档"};
+        return {12,"文件"};
+    }
     bool hasDates() const {
         return std::any_of(entries.begin(),entries.end(),[](const auto& e){return e.modified!=0;});
     }
@@ -763,7 +777,7 @@ public:
             return;
         }else if(menu==Menu::Details&&valid){
             const auto& e=entries[selected];
-            ui.text(490,250,e.directory?"类型：文件夹":"类型：文件",22,white,566);
+            ui.text(490,250,std::string("类型  ")+fileKind(e).label,22,white,566);
             ui.text(490,294,e.directory?"大小：未提供":"大小："+sizeText(e.bytes)+" ("+std::to_string(e.bytes)+" 字节)",20,white,566);
             std::string breadcrumb;for(const auto& c:path){if(!breadcrumb.empty())breadcrumb+=" / ";breadcrumb+=c.name;}
             ui.filename(490,338,"位置："+breadcrumb,18,muted,566);
@@ -825,12 +839,9 @@ public:
                 if(i==selected)ui.selection(1,left,y,60);
                 ui.checkBox(ntream::theme::contentX+16,y+20,19,marked.count(e.id)!=0,accent);
                 const int iconX=ntream::theme::contentX+54;
-                if(e.directory){
-                    ui.icon(iconX,y+16,28,2,RGBA8_MAXALPHA(224,184,93));
-                }else{
-                    ui.icon(iconX,y+16,28,ntream::isGamePackageName(e.name)?14:ntream::isNroName(e.name)?13:12,i==selected?accent:muted);
-
-                }
+                const auto kind=fileKind(e);
+                ui.icon(iconX,y+16,28,kind.icon,e.directory?ntream::theme::gold:i==selected?accent:
+                    kind.icon==19?ntream::theme::mint:muted);
                 const int titleW=width-(dates?648:475);
                 const auto ink=marked.count(e.id)?accent:white;
                 if(ui.textWidth(e.name,18)<=titleW)ui.text(iconX+44,y+18,e.name,18,ink,titleW);
@@ -847,7 +858,7 @@ public:
                     ui.filename(iconX+44,y+31,e.name.substr(cut),16,ink,titleW);
                 }
                 if(dates)ui.text(right-534,y+19,displayDate(e.modified),16,muted,180);
-                ui.text(right-350,y+19,e.directory?"文件夹":ntream::isGamePackageName(e.name)?"游戏包":ntream::isNroName(e.name)?"应用":"文件",17,muted,122);
+                ui.text(right-350,y+19,kind.label,17,muted,122);
                 ui.text(right-214,y+19,e.directory?"—":sizeText(e.bytes),18,muted,194,true);
             }
             ui.resetClip();
