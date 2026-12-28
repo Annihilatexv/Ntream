@@ -29,7 +29,7 @@
 
 namespace {
 using namespace ntream;
-constexpr const char* Version = "0.2.54";
+constexpr const char* Version = "0.3.0";
 std::string readFile(const std::string& path, std::size_t limit) {
     std::ifstream file(path, std::ios::binary);
     if (!file) throw std::runtime_error("Cannot open configuration/resource file");
@@ -326,7 +326,7 @@ int main() {
     if (!ui.initialize()) {
         ui.close();
         consoleInit(nullptr);
-        std::printf("Ntream v0.2.54: graphics/shared font initialization failed. Press + to exit.\n");
+        std::printf("Ntream v0.3.0: graphics/shared font initialization failed. Press + to exit.\n");
         padConfigureInput(1, HidNpadStyleSet_NpadStandard);
         PadState fallbackPad;
         padInitializeDefault(&fallbackPad);
@@ -377,6 +377,7 @@ int main() {
     bool sourceFocus = false, pendingLoad = false, preferenceSaveFailed = false;
     BrowsePreferences prefs;
     theme::setMode(appSettings.mode);
+    theme::applySidebarLayout(settings::compact);
     bool filterOpen = false;
     bool pageJumpOpen=false, wheelTracking=false, wheelDragged=false;
     int wheelStartY=0, wheelOffset=0;
@@ -395,6 +396,7 @@ int main() {
         std::ifstream local("sdmc:/switch/Ntream/sources.json");
         const auto path = local.good() ? "sdmc:/switch/Ntream/sources.json" : "romfs:/sources.json";
         sources = parseSources(readFile(path, 64 * 1024));
+        if(!settings::defaultSource.empty())selectBrowseSource(sources,mode,settings::defaultSource,prefs);
         configurationReady = true;
     } catch (const std::exception&) {
         message = "Source configuration failed. Y retries loaded sources; restart after fixing configuration.";
@@ -604,7 +606,7 @@ int main() {
             auto& job = *it;
             job.cover = {};
             job.cover.url = url;
-            job.cover.screenshot=gallery && url!=wantedCover;
+            job.cover.screenshot=settings::hd && gallery && url!=wantedCover;
             job.directory = &coverDirectory;
             job.done.store(false);
             job.cancel.store(false);
@@ -957,6 +959,34 @@ int main() {
     auto browseCellH=[&] { return std::max(88,(kBrowseBottom-browseGridTop()-(kBrowseRows-1)*kBrowseGap)/kBrowseRows); };
     auto browsePitchY=[&] { return browseCellH()+kBrowseGap; };
     load();
+    struct Update {
+        Thread thread{}; bool active=false;
+        std::atomic<bool> done{false},cancel{false};
+        std::string result;
+    } update;
+    auto checkUpdate=[](void* context){
+        auto& job=*static_cast<Update*>(context);
+        job.result="检查失败，请稍后再试";
+        try{
+            const auto r=httpsGet("https://api.github.com/repos/Annihilatexv/Ntream/actions/workflows/build.yml/runs?branch=main&status=success&event=push&per_page=1",{},131072,false,&job.cancel);
+            if(r.ok()){
+                const auto json=nlohmann::json::parse(r.body);
+                auto title=json.at("workflow_runs").at(0).at("display_title").get<std::string>();
+                const auto pos=title.rfind(" in v");
+                if(pos!=title.npos){
+                    const auto available=title.substr(pos+5);
+                    if(available.find_first_not_of("0123456789.")==available.npos)
+                        job.result=available==Version?"已是最新版本":"最新构建  v"+available;
+                }
+            }
+        }catch(...){}
+        job.done.store(true,std::memory_order_release);
+    };
+    int settingRow=0;
+    bool confirmClear=false,showLicenses=false;
+    std::string updateLabel="检查更新";
+    std::uint64_t cacheBytes=0;
+    bool wasSettings=false;
     bool wasDownloadPage=false;
     while (appletMainLoop()) {
         for (auto& job : jobs) {
@@ -1098,28 +1128,95 @@ int main() {
             touchHeld = touching;
             if (downloads.open()) { downloads.draw(ui, Version); svcSleepThread(16000000); continue; }
         }
+        if(update.active && update.done.load(std::memory_order_acquire)){
+            threadWaitForExit(&update.thread);threadClose(&update.thread);
+            update.active=false;updateLabel=update.result;
+        }
+        if(!settingsOpen){wasSettings=false;confirmClear=showLicenses=false;}
         if(settingsOpen){
+            if(!wasSettings){cacheBytes=manageCoverCache(coverDirectory,false);wasSettings=true;}
+            if((buttons&HidNpadButton_B) && (showLicenses||confirmClear)){
+                showLicenses=confirmClear=false;buttons=0;
+            }
             if(buttons&HidNpadButton_Plus)break;
             if(buttons&HidNpadButton_B){switchSidebarTab(0);touchHeld=touching;continue;}
-            const int x=ntream::theme::contentX+44;
-            if((buttons&HidNpadButton_A) || (newTouch && touchX>=x && touchX<x+270 && touchY>=140 && touchY<184))toggleTheme();
+            const int x=theme::contentX+14,w=theme::contentW-28;
+            const int positions[]={88,144,200,278,334,390,468,546,602};
+            bool activate=buttons&HidNpadButton_A;
+            if(showLicenses){
+                if(activate||newTouch)showLicenses=false;
+            }else{
+                if(buttons&HidNpadButton_Up)settingRow=std::max(0,settingRow-1);
+                if(buttons&HidNpadButton_Down)settingRow=std::min(8,settingRow+1);
+                if(newTouch && touchX>=x && touchX<x+w)for(int i=0;i<9;++i)
+                    if(touchY>=positions[i] && touchY<positions[i]+52){settingRow=i;activate=true;}
+                if(settingRow!=5)confirmClear=false;
+                if(activate){
+                    switch(settingRow){
+                    case 0:toggleTheme();break;
+                    case 1:settings::motion=!settings::motion;break;
+                    case 2:settings::compact=!settings::compact;theme::applySidebarLayout(settings::compact);break;
+                    case 3:{
+                        auto it=std::find_if(sources.begin(),sources.end(),[](const auto& src){return src.id==settings::defaultSource;});
+                        if(it==sources.end())it=sources.begin();else ++it;
+                        settings::defaultSource=it==sources.end()?"":it->id;
+                        break;
+                    }
+                    case 4:
+                        settings::hd=!settings::hd;
+                        for(auto& job:coverJobs)if(job.active)job.cancel.store(true);
+                        cache.clear();lastUsed.clear();break;
+                    case 5:
+                        if(confirmClear){
+                            for(auto& job:coverJobs)if(job.active)job.cancel.store(true);
+                            cache.clear();lastUsed.clear();cacheBytes=manageCoverCache(coverDirectory,true);
+                        }
+                        confirmClear=!confirmClear;break;
+                    case 6:settings::notify=!settings::notify;break;
+                    case 7:
+                        if(!update.active && networkReady){
+                            update.done.store(false);
+                            if(R_SUCCEEDED(threadCreate(&update.thread,checkUpdate,&update,nullptr,256*1024,0x2c,-2))){
+                                update.active=R_SUCCEEDED(threadStart(&update.thread));
+                                if(!update.active)threadClose(&update.thread);
+                            }
+                            updateLabel=update.active?"正在检查…":"无法检查更新";
+                        }else if(!networkReady)updateLabel="网络不可用";
+                        break;
+                    case 8:showLicenses=true;break;
+                    }
+                    if(settingRow<7 && settingRow!=5)saveSettings();
+                }
+            }
             touchHeld=touching;
-            ui.begin();
-            ui.rect(0,0,1280,720,ntream::theme::backdrop);
-            const char* hints[]={"A  切换主题","B  返回"};
+            ui.begin();ui.rect(0,0,1280,720,theme::backdrop);
+            const char* hints[]={"↑/↓  选择","A  确认","B  返回"};
             const auto sum=downloads.progressSummary();
             const SearchUi::SidebarProgress sp{true,sum.active,sum.waiting,sum.bytesPerSecond,sum.percent};
-            ui.drawSidebar(3,Version,hints,2,&sp);
-            const auto fg=ntream::theme::textPrimary, muted=ntream::theme::textSecondary, accent=ntream::theme::accent;
-            ui.text(x-32,34,"设置",34,fg,480);
-            ui.roundRect(x-32,98,ntream::theme::contentW-24,112,18,ntream::theme::card);
-            ui.roundRect(x,140,270,44,12,ntream::theme::focus);
-            ui.text(x+12,150,ntream::theme::current()==ntream::theme::Mode::Dark?"主题 · 深色":"主题 · 浅色",19,fg,240);
-            ui.roundRect(x-32,230,ntream::theme::contentW-24,148,18,ntream::theme::card);
-            ui.text(x,252,"关于 Ntream",24,fg,450);
-            ui.text(x,294,std::string("版本 ")+Version+"   ·   Nintendo Switch",18,muted,600);
-            ui.text(x,328,"GitHub · Annihilatexv/Ntream",17,muted,600);
-            if(!settingsSaved)ui.text(x,408,"设置写入失败，请检查 SD 卡",18,accent,600);
+            ui.drawSidebar(3,Version,hints,3,&sp);
+            const auto fg=theme::textPrimary,muted=theme::textSecondary;
+            ui.text(x,14,"设置",30,fg,300);
+            std::string preferred="上次使用";
+            for(const auto& src:sources)if(src.id==settings::defaultSource)preferred=src.name;
+            const char* names[]={"主题","界面动效","启动时折叠侧栏","启动游戏源","高清截图","清理封面缓存","下载完成提醒","Ntream  v","开源许可"};
+            const std::string values[]={theme::current()==theme::Mode::Dark?"深色":"浅色",settings::motion?"开启":"关闭",settings::compact?"开启":"关闭",preferred,settings::hd?"开启":"关闭",confirmClear?"再次确认清理":formatDownloadBytes(cacheBytes),settings::notify?"开启":"关闭",updateLabel,"查看致谢"};
+            const char* sections[]={"外观","浏览","下载","关于"};
+            int section=0;
+            for(int i=0;i<9;++i){
+                int y=positions[i];
+                if(i==0||i==3||i==6||i==7)ui.text(x+4,y-24,sections[section++],16,muted,240);
+                ui.roundRect(x,y,w,52,12,i==settingRow?theme::focus:theme::card);
+                if(i==settingRow)ui.rect(x,y+10,4,32,theme::accent);
+                ui.text(x+20,y+13,std::string(names[i])+(i==7?Version:""),19,fg,420);
+                ui.text(x+w-506,y+13,values[i],18,i==settingRow?theme::accent:muted,484,true);
+            }
+            ui.text(x+4,672,settingsSaved?"SD:/downloads/    ·    "+sdSpaceLabel():"设置保存失败，请检查 SD 卡",17,muted,w);
+            if(showLicenses){
+                ui.blendRect(0,0,1280,720,theme::scrimColor(),178);
+                ui.roundRect(340,173,820,350,16,theme::card);
+                const char* lines[]={"开源组件与致谢","libnx   ·   FreeType   ·   libcurl   ·   zlib   ·   libwebp","nlohmann/json   ·   stb_image   ·   zstd   ·   quirc   ·   qrcodegen","switch-cloud-quark   ·   OpenCLI","完整许可和版权声明见构建包 third_party 目录","A / B   返回"};
+                for(int i=0;i<6;++i)ui.text(370,200+i*50,lines[i],i?18:24,i?muted:fg,760);
+            }
             ui.end();dirty=true;svcSleepThread(33000000);continue;
         }
         if(downloads.open() && downloads.sidebarIndex()==2 && downloads.sidebarNavigationReady() &&
@@ -1567,6 +1664,7 @@ int main() {
                 if(buttons & HidNpadButton_ZL) moveScroll(-440);
                 if(buttons & HidNpadButton_ZR) moveScroll(440);
                 const auto count=games[selected].listings.size();
+                if(buttons & HidNpadButton_StickR) toggleFavorite();
                 if((buttons & HidNpadButton_L) && detailSource>0) {--detailSource;resetDetail();}
                 if((buttons & HidNpadButton_R) && detailSource+1<count) {++detailSource;resetDetail();}
                 if(buttons & HidNpadButton_Y) {detailCache.erase(detailKey);resetDetail();}
@@ -1868,6 +1966,12 @@ int main() {
             } else ++it;
         }
         scheduleCovers(wanted,detail,wantedCover);
+        static auto lastSelection=selected;
+        static Clock::time_point moved{};
+        if(lastSelection!=selected){lastSelection=selected;moved=Clock::now();}
+        auto elapsed=std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now()-moved).count();
+        const bool animating=settings::motion && !detail && !sourceFocus && elapsed<120;
+        const int focusOpacity=animating?135+int(elapsed):255;
         if (dirty) {
             ui.begin();
             const std::uint32_t white = ntream::theme::textPrimary;
@@ -1893,8 +1997,8 @@ int main() {
             const char* browseHints[] = {"L/R  翻页","L+R  选页","ZL/ZR  切源","X  筛选","Y  刷新","A  详情","ZL+ZR  收藏","B  返回"};
             const char* searchHints[] = {"ZL/ZR  换页","X  返回最新","Y  刷新","A  详情","ZL+ZR  收藏"};
             const char* favoriteHints[] = {"L/R  换页","A  详情","B  返回","ZL+ZR  收藏"};
-            const char* detailHintsShare[] = {"X  转存分享","←/→  截图","↑/↓  滚动","L/R  来源","-  折叠侧栏","B  返回"};
-            const char* detailHintsPlain[] = {"←/→  截图","↑/↓  滚动","L/R  来源","-  折叠侧栏","B  返回"};
+            const char* detailHintsShare[] = {"X  转存分享","←/→  截图","↑/↓  滚动","L/R  来源","R3  收藏","-  折叠侧栏","B  返回"};
+            const char* detailHintsPlain[] = {"←/→  截图","↑/↓  滚动","L/R  来源","R3  收藏","-  折叠侧栏","B  返回"};
             const bool detailPlain=detail && shareLinks.empty() &&
                 !(selected<games.size() && detailSource<games[selected].listings.size() && !siteAccountPage(games[selected].listings[detailSource]).empty());
             const char* const* hints = detail ? (detailPlain ? detailHintsPlain : detailHintsShare)
@@ -1904,7 +2008,7 @@ int main() {
                 const auto sum = downloads.progressSummary();
                 sp.show = true; sp.active = sum.active; sp.waiting = sum.waiting; sp.bytesPerSecond = sum.bytesPerSecond; sp.percent=sum.percent;
                 ui.drawSidebar(activeSidebar, Version, hints,
-                    detail ? (detailPlain ? 5 : 6) : (favoritesOnly ? 4 : mode == BrowseMode::Search ? 5 : 8), &sp);
+                    detail ? (detailPlain ? 6 : 7) : (favoritesOnly ? 4 : mode == BrowseMode::Search ? 5 : 8), &sp);
             }
             // Top area: sources at the very top, theme toggle at right, then filters + page.
             if (detail) {
@@ -2070,10 +2174,7 @@ int main() {
                 const int rx = x + heroPad + cw + 20, rw = w - (rx - x) - heroPad;
                 const int available=heroH-(accountAvailable?48:0);
                 int ry=y+(available-summaryH-rowsH)/2;
-                std::string summary="游戏资源";
-                if(!listing.sourceName.empty()) summary+="  ·  "+listing.sourceName;
-                if(!detailData.links.empty()) summary+="  ·  已识别 "+std::to_string(detailData.links.size())+" 条";
-                ui.text(rx,ry,summary,18,accent,rw);
+                ui.text(rx,ry,"获取游戏",18,accent,rw);
                 ry+=summaryH;
                 if(!diagnostic && detailData.links.empty()){
                     const auto status=detailLoading?"正在加载…":resourceLoading?"正在识别二维码…":
@@ -2087,12 +2188,14 @@ int main() {
                         const bool transferable = listing.sourceId=="gamer520" &&
                             !quarkShareLink(link.url).empty() && !parseQuarkShareUrl(link.url).pwdId.empty();
                         ui.roundRect(rx, ry, rw, rowH, ntream::theme::radiusSmall, ntream::theme::cardElevated);
-                        ui.text(rx+14, ry+7, link.label, 16, white, rw-120);
-                        ui.filename(rx+14, ry+31, link.url, 14, muted, rw-120);
+                        const auto label=link.label.empty() || link.label.find("://")!=std::string::npos ?
+                            "下载链接 "+std::to_string(i+1):link.label;
+                        ui.filename(rx+14,ry+7,label,17,white,rw-120);
+                        ui.text(rx+14,ry+31,transferable?"夸克网盘 · 选择文件后转存":"暂不支持自动转存",14,muted,rw-120);
                         const int px = x + w - heroPad - 96, pw = 84, py = ry + (rowH-32)/2;
                         ui.roundRect(px, py, pw, 32, ntream::theme::radiusPill,
                             transferable ? ntream::theme::accent : ntream::theme::card, 42);
-                        ui.text(px, py+7, transferable?"转存":"详情", 16, transferable?mint:muted, pw);
+                        ui.text(px, py+7, transferable?"获取游戏":"仅查看", 16, transferable?mint:muted, pw);
                         if(transferable) {
                             const auto found=std::find(shareLinks.begin(), shareLinks.end(), link.url);
                             if(found!=shareLinks.end())
@@ -2154,27 +2257,39 @@ int main() {
                 }
             } else {
             const int cellW=browseCellW(), cellH=browseCellH();
-            const int coverW=cellW, coverH=std::max(44,cellH-28);
+            const int coverW=cellW, coverH=std::max(44,cellH-46);
             for (auto i = firstCard; i < std::min(firstCard + kBrowsePageSize, games.size()); ++i) {
                     const int slot=static_cast<int>(i-firstCard);
                     const int x = browseGridX() + (slot%kBrowseColumns)*browsePitchX();
                     const int y = browseGridTop() + (slot/kBrowseColumns)*browsePitchY();
                     const bool focused = i == selected && !sourceFocus;
                     ui.shadowRect(x,y,cellW,cellH,ntream::theme::radiusCard);
+                    if(focused)ui.roundRect(x-3,y-3,cellW+6,cellH+6,theme::radiusCard+3,accent,focusOpacity);
                     ui.roundRect(x,y,cellW,cellH,ntream::theme::radiusCard,ntream::theme::cardBorder);
                     ui.roundRect(x+1,y+1,cellW-2,cellH-2,ntream::theme::radiusCard-1,
                         focused ? ntream::theme::cardFocused : ntream::theme::card);
                     const auto& url = bestCover(games[i]);
                     auto image = cache.find(url);
                     if (image != cache.end() && !image->second.pixels.empty())
-                        ui.coverStretchTop(x,y,coverW,coverH,ntream::theme::radiusCard,image->second);
+                        ui.coverCropped(x+2,y+2,coverW-4,coverH-2,ntream::theme::radiusCard,image->second);
                     else {
-                        ui.coverStretchTop(x,y,coverW,coverH,ntream::theme::radiusCard,Cover{});
+                        ui.coverCropped(x+2,y+2,coverW-4,coverH-2,ntream::theme::radiusCard,Cover{});
                         ui.text(x+12,y+coverH/2-8,url.empty() ? "来源未提供封面" : image == cache.end() ? "加载封面中" : image->second.error,14,muted,coverW-20);
                     }
                     if (ntream::favorites::has(favoriteGames,games[i])) ui.themedIcon(x+8,y+8,15,ntream::theme::gold);
-                    if (focused) ui.roundRect(x+2,y+2,cellW-4,cellH-4,ntream::theme::radiusCard-1,ntream::theme::accent,42);
-                    ui.filename(x+10,y+coverH+6,games[i].title,17,focused?white:textPrimary,cellW-20);
+                    const auto& raw=games[i].title;
+                    const auto pipe=raw.find('|');
+                    const auto title=raw.substr(0,pipe);
+                    size_t cut=0;
+                    while(cut<title.size()){
+                        auto next=cut+1;
+                        while(next<title.size() && (title[next]&0xc0)==0x80)++next;
+                        if(ui.textWidth(title.substr(0,next),17)>cellW-20)break;
+                        cut=next;
+                    }
+                    const auto secondary=cut<title.size()?title.substr(cut):pipe!=raw.npos?raw.substr(pipe+1):"";
+                    ui.text(x+10,y+coverH+(secondary.empty()?12:3),title.substr(0,cut),17,textPrimary,cellW-20);
+                    ui.filename(x+10,y+coverH+24,secondary,15,cut<title.size()?textPrimary:muted,cellW-20);
                 }
                 if (games.empty() && (!busy() || favoritesOnly)) {
                     ui.text(ntream::theme::contentX+26, 300, favoritesOnly ? "暂无收藏" : "暂无结果", 28, white, 900);
@@ -2437,7 +2552,7 @@ int main() {
                 ui.themedIcon(1227, 27, dark?4:5, iconColor);
             }
             ui.end();
-            dirty = false;
+            dirty = animating;
             if(!swiping && shotOffset){
                 shotOffset=shotOffset*3/4;
                 dirty=true;
@@ -2445,6 +2560,7 @@ int main() {
         }
         svcSleepThread(16000000);
     }
+    if(update.active){update.cancel.store(true);threadWaitForExit(&update.thread);threadClose(&update.thread);}
     for (auto& job : jobs) if (!job->collected) job->cancel.store(true,std::memory_order_relaxed);
     for (auto& job : coverJobs) if (job.active) job.cancel.store(true, std::memory_order_relaxed);
     // Requests have a bounded timeout. Join every worker before freeing state or SSL.

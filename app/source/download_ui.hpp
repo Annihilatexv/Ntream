@@ -24,6 +24,25 @@
 #include <nlohmann/json.hpp>
 #include <ntream/cloud.hpp>
 
+inline std::int64_t sdAvailableBytes(){
+    static std::int64_t available=-1;
+    static std::chrono::steady_clock::time_point checked{};
+    const auto now=std::chrono::steady_clock::now();
+    if(checked.time_since_epoch().count() && now-checked<std::chrono::seconds(4))return available;
+    checked=now;
+    FsFileSystem sd{};
+    s64 bytes=0;
+    available=-1;
+    if(R_SUCCEEDED(fsOpenSdCardFileSystem(&sd))){
+        if(R_SUCCEEDED(fsFsGetFreeSpace(&sd,"/",&bytes)))available=bytes;
+        fsFsClose(&sd);
+    }
+    return available;
+}
+inline std::string sdSpaceLabel(){
+    const auto bytes=sdAvailableBytes();
+    return bytes<0?"SD 卡空间未知":"可用 "+ntream::formatDownloadBytes(bytes);
+}
 struct DownloadGame {
     std::string title, cover;
 };
@@ -129,7 +148,8 @@ class DownloadCenter {
     std::size_t pageCount() const {
         return std::count_if(tasks.begin(),tasks.end(),[&](const auto& t){return onPage(*t);});
     }
-    std::string notice;
+    std::string notice,completionToast;
+    Clock::time_point toastEnd{};
     std::size_t taskSelected = 0;
     std::uint64_t lastBatch=0;
     // Multiple game groups may stay expanded on the unfiltered list.
@@ -137,8 +157,8 @@ class DownloadCenter {
     bool visible = false, ready = false;
     CloudBrowser cloud;
     // Sidebar button hints, split per page. Counts must match array sizes.
-    const char* cloudHintsConnected[6] = {"B  返回","A  操作","X  多选","Y  刷新","ZL/ZR  翻页","-  退出"};
-    const char* cloudHintsGuest[4] = {"B  返回/取消","X  扫码登录","Y  刷新","-  退出"};
+    const char* cloudHintsConnected[6] = {"B  返回","A  操作","X  多选","Y  刷新","ZL/ZR  翻页","-  侧栏"};
+    const char* cloudHintsGuest[4] = {"B  返回/取消","X  扫码登录","Y  刷新","-  侧栏"};
     const char* downloadHints[6] = {"L/R  筛选","ZL/ZR  翻页","A  操作","X  多选","Y  全选","B  返回"};
     bool cloudPage = true, returnToCloud = false, taskDetails = false;
     static constexpr std::size_t kMaxConcurrentDownloads = 5;
@@ -154,7 +174,7 @@ class DownloadCenter {
     }
     Task* removalTask = nullptr;
     std::string removalGameGroup, pendingGameGroupDeletion;
-    enum class DownloadAction { Details, Retry, Pause, ResumeBatch, InspectPackage, Install, Remove, MarkedPause, MarkedResume, MarkedRemove, MarkedInstall, MarkedClear };
+    enum class DownloadAction { Forget, Details, Retry, Pause, ResumeBatch, InspectPackage, Install, Remove, MarkedPause, MarkedResume, MarkedRemove, MarkedInstall, MarkedClear };
     bool actionMenu = false;
     bool markedMenu = false;
     bool confirmMarkedRemove = false;
@@ -667,6 +687,7 @@ class DownloadCenter {
                (ntream::isGamePackageName(t.name)||ntream::isNroName(t.name)))canInstall=true;
         }
         actions.clear();
+        if(std::any_of(markedTasks.begin(),markedTasks.end(),[&](auto i){return i<tasks.size() && tasks[i]->state==State::Complete;}))actions.push_back(DownloadAction::Forget);
         if(canInstall)actions.push_back(DownloadAction::MarkedInstall);
         if(canPause)actions.push_back(DownloadAction::MarkedPause);
         if(canResume || canRetry)actions.push_back(DownloadAction::MarkedResume);
@@ -809,6 +830,7 @@ class DownloadCenter {
             if(canPause)actions.push_back(DownloadAction::Pause);
             if(canResume || canRetry)actions.push_back(DownloadAction::ResumeBatch);
             actions.push_back(DownloadAction::Details);
+            if(std::any_of(tasks.begin(),tasks.end(),[&](const auto& t){return gameOf(*t)==key && t->state==State::Complete;}))actions.push_back(DownloadAction::Forget);
             actions.push_back(DownloadAction::Remove);
             selectedAction=0;actionMenu=true;return;
         }
@@ -827,11 +849,27 @@ class DownloadCenter {
         }
         if (task.state==State::Complete && ntream::isNroName(task.name) &&
             outputState(task)==OutputState::Present) actions.push_back(DownloadAction::Install);
+        if(task.state==State::Complete)actions.push_back(DownloadAction::Forget);
         actions.push_back(DownloadAction::Remove);
         selectedAction = 0;
         actionMenu = true;
     }
     void selectAction() {
+        if(actions[selectedAction]==DownloadAction::Forget){
+            const auto group=selectedGroup();
+            std::size_t removed=0;
+            for(std::size_t i=tasks.size();i-->0;){
+                const bool chosen=markedMenu?markedTasks.count(i)!=0:group.empty()?i==taskSelected:gameOf(*tasks[i])==group;
+                if(chosen && tasks[i]->state==State::Complete){
+                    tasks.erase(tasks.begin()+i);
+                    ++removed;
+                }
+            }
+            markedTasks.clear();markedMenu=actionMenu=false;
+            normalizeSelectedTask(visibleTaskRows());
+            notice="已移除 "+std::to_string(removed)+" 条记录，文件已保留";
+            saveHistory();return;
+        }
         if(markedMenu){applyMarkedAction(actions[selectedAction]);return;}
         if(!selectedGroup().empty()) {applyBatchAction(actions[selectedAction]);return;}
         if (actions[selectedAction] == DownloadAction::InspectPackage) {
@@ -1032,10 +1070,12 @@ public:
     void dismissCloudMenu() { cloud.dismissMenu(); }
     // Always call, even while showing the game browser.
     bool tick() {
+        const bool expired=!completionToast.empty() && Clock::now()>=toastEnd;
+        if(expired)completionToast.clear();
         bool changed=cloud.tick([&](const auto& files,auto epoch,auto& message,bool install){
             return enqueueCloudImpl(files,epoch,message,install);
         });
-        changed=tickInstall()||changed;
+        changed=tickInstall()||changed||expired;
         if (inspection && inspection->done.load(std::memory_order_acquire)) {
             threadWaitForExit(&inspectionWorker);threadClose(&inspectionWorker);
             lastInspection=std::move(inspection->result);
@@ -1068,7 +1108,13 @@ public:
                 t->progress.received.store(0);
                 notice="任务已取消，临时文件已清理";
             }
-            if (t->state==State::Complete) t->completedAt=std::time(nullptr);
+            if (t->state==State::Complete) {
+                t->completedAt=std::time(nullptr);
+                if(ntream::settings::notify){
+                    completionToast="下载完成  ·  "+t->name;
+                    toastEnd=Clock::now()+std::chrono::seconds(3);
+                }
+            }
             if (t->state==State::Complete && t->installAfterDownload && !t->cancelRequested)
                 queueInstall(taskDirectory(t->relativeDirectory),t->name);
             w.task=nullptr;
@@ -1101,6 +1147,15 @@ public:
                     break;
                 }
                 if (!chosen) break;
+                const auto freeBytes=sdAvailableBytes();
+                const auto size=chosen->progress.total.load();
+                const auto remaining=size-std::min(size,chosen->progress.received.load());
+                const auto needed=remaining+(size>=1024*1024?size:0);
+                if(freeBytes>=0 && needed>static_cast<std::uint64_t>(freeBytes)){
+                    chosen->state=State::Failed;
+                    chosen->error="SD 卡空间不足，含分段合并预计需要 "+ntream::formatDownloadBytes(needed);
+                    notice=chosen->error;saveHistory();changed=true;continue;
+                }
                 if(const int error=prepareDirectory(*chosen)){
                     chosen->state=State::Failed;
                     chosen->error=error==ENOSPC?"SD 卡空间不足":error==EROFS?"SD 卡只读":
@@ -1557,12 +1612,13 @@ public:
         if (installing) {
             drawInstallStrip(ui);
         } else if (!installNotice.empty()) {
-            const auto color=installNoticeError?RGBA8_MAXALPHA(250,145,123):accent;
+            const auto color=installNoticeError?ntream::theme::danger:accent;
             ui.rect(ntream::theme::contentX,632,ntream::theme::contentW,46,panel);
             ui.rect(ntream::theme::contentX,632,4,46,color);
             ui.filename(ntream::theme::contentX+18,646,installNotice,17,color,936);
         } else {
-            ui.filename(ntream::theme::contentX+6,640,!settingsSaved?"设置保存失败":historyError ? "下载历史保存失败，请检查 SD 卡" : notice,16,muted,950);
+            ui.text(990,640,sdSpaceLabel(),16,muted,262,true);
+            ui.filename(ntream::theme::contentX+6,640,!settingsSaved?"设置保存失败":historyError ? "下载历史保存失败，请检查 SD 卡" : !completionToast.empty()?completionToast:notice,16,muted,775);
         }
         ui.roundRect(ntream::theme::contentX,668,ntream::theme::contentW,44,ntream::theme::radiusSmall,ntream::theme::sidebar,230);
         ui.text(left+14,679,expandedGames.empty()?"B  返回":"B  收起",17,muted,150);
@@ -1572,6 +1628,7 @@ public:
             ui.roundRect(1024,672,226,36,12,focus);
             ui.text(1046,679,markedTasks.empty()?"A  任务操作":"A  批量操作",17,accent,190);
         }
+        if(taskDetails || actionMenu || confirmRemoval || confirmInstall || confirmMarkedRemove || showInspection)ui.blendRect(0,0,1280,720,ntream::theme::scrimColor(),125);
         if(taskDetails&&taskSelected<tasks.size()){
             const auto& t=*tasks[taskSelected];
             ui.roundRect(400,130,770,470,ntream::theme::radiusCard,ntream::theme::scrimColor(),ntream::theme::scrimAlpha());
@@ -1603,14 +1660,14 @@ public:
             const bool group=!selectedGroup().empty();
             ui.text(menuLeft+12,top+8,markedMenu?"批量操作":group?"任务组":"任务管理",20,white,menuWidth-24);
             ui.filename(menuLeft+12,top+34,markedMenu?("已选 "+std::to_string(markedTasks.size())+" 项"):(group?groupLabel(*tasks[taskSelected]):tasks[taskSelected]->name),16,muted,menuWidth-24);
-            const auto danger=RGBA8_MAXALPHA(250,145,123);
+            const auto danger=ntream::theme::danger;
             for (std::size_t i=0;i<actions.size();++i) {
                 const int y=top+61+static_cast<int>(i)*menuRowHeight;
                 const auto action=actions[i];
                 if (i==selectedAction) ui.rect(menuLeft+8,y,menuWidth-16,35,focus);
                 const bool cancel=!markedMenu && (tasks[taskSelected]->state==State::Waiting ||
                     tasks[taskSelected]->state==State::Running);
-                const char* label=markedMenu?
+                const char* label=action==DownloadAction::Forget?"移除已完成记录（保留文件）":markedMenu?
                     (action==DownloadAction::MarkedInstall?"安装所选游戏":
                      action==DownloadAction::MarkedPause?"暂停下载":
                      action==DownloadAction::MarkedResume?"继续下载":
@@ -1671,7 +1728,7 @@ public:
             ui.text(788,490,"A 确认删除",22,ntream::theme::danger,300);
         }
         if (confirmRemoval) {
-            const auto danger = RGBA8_MAXALPHA(250,145,123);
+            const auto danger = ntream::theme::danger;
             const bool groupRemoval=!removalGameGroup.empty();
             const bool cancel = !groupRemoval && removalTask && (removalTask->state == State::Waiting ||
                 removalTask->state == State::Running);

@@ -9,6 +9,8 @@ namespace ntream::settings {
 inline constexpr const char* Path = "sdmc:/switch/Ntream/settings.json";
 inline constexpr const char* Temp = "sdmc:/switch/Ntream/settings.tmp";
 
+inline bool motion=true,compact=false,hd=true,notify=true;
+inline std::string defaultSource;
 struct Settings { theme::Mode mode = theme::Mode::Dark; int parallelDownloads=2; };
 
 inline Settings load() {
@@ -18,6 +20,15 @@ inline Settings load() {
         const auto n = std::fread(body.data(), 1, body.size(), f);
         std::fclose(f);
         body.resize(n);
+        auto enabled=[&](const char* key,bool fallback){
+            const auto p=body.find(std::string("\"")+key+"\":");
+            if(p==body.npos)return fallback;
+            return body.compare(p+std::char_traits<char>::length(key)+3,4,"true")==0;
+        };
+        motion=enabled("motion",true);compact=enabled("compact",false);
+        hd=enabled("hd",true);notify=enabled("notify",true);
+        const auto source=body.find("\"source\":\"");
+        if(source!=body.npos)defaultSource=body.substr(source+10,body.find('"',source+10)-source-10);
         const auto key=body.find("\"parallelDownloads\"");
         if(key!=std::string::npos){
             const auto colon=body.find(':',key);
@@ -38,7 +49,10 @@ inline bool save(theme::Mode mode,int parallelDownloads) {
     if (!f) return false;
     const std::string body = std::string("{\"schema\":1,\"theme\":\"") +
         (mode == theme::Mode::Light ? "light" : "dark") +
-        "\",\"parallelDownloads\":" + std::to_string(std::clamp(parallelDownloads,1,5)) + "}\n";
+        "\",\"parallelDownloads\":" + std::to_string(std::clamp(parallelDownloads,1,5)) +
+        ",\"motion\":"+(motion?"true":"false")+",\"compact\":"+(compact?"true":"false")+
+        ",\"hd\":"+(hd?"true":"false")+",\"notify\":"+(notify?"true":"false")+
+        ",\"source\":\""+defaultSource+"\"}\n";
     const bool ok = std::fwrite(body.data(), 1, body.size(), f) == body.size();
     if (std::fclose(f) != 0) return false;
     if (!ok) { std::remove(Temp); return false; }

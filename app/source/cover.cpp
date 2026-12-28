@@ -1,4 +1,5 @@
 #include "cover.hpp"
+#include <sys/stat.h>
 #include <ntream/http.hpp>
 #include <algorithm>
 #include <memory>
@@ -246,4 +247,17 @@ void fetchCover(Cover& cover, const std::string& directory, const std::atomic<bo
         }
     }
     if (!cover.screenshot && !cancelled(cancel)) writeCoverCache(directory,cover);
+}
+
+std::uint64_t manageCoverCache(const std::string& directory,bool clear){
+    std::lock_guard<std::mutex> lock(diskMutex);
+    std::uint64_t bytes=0;
+    for(std::size_t i=0;i<CoverDiskSlots;++i){
+        const auto file=directory+"/"+std::to_string(i)+".bin";
+        struct stat st{};
+        if(stat(file.c_str(),&st)!=0 || !S_ISREG(st.st_mode))continue;
+        if(clear && std::remove(file.c_str())==0)continue;
+        bytes+=st.st_size;
+    }
+    return bytes;
 }

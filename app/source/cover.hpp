@@ -20,3 +20,5 @@ void fetchCover(Cover& cover, const std::string& directory,
 
 // Original resolution, bounded grayscale for local QR recognition.
 bool decodeQrPixels(const std::string& body, std::vector<std::uint8_t>& pixels, int& w, int& h);
+
+std::uint64_t manageCoverCache(const std::string& directory,bool clear);

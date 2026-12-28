@@ -447,23 +447,23 @@ void SearchUi::drawSidebar(int activeIndex, const std::string& version,
     text(markX + (collapsed?14:12), 30, "N", collapsed?22:26, ntream::theme::accent, markSize-12);
     if(!collapsed){
         text(pad+48, 26, "Ntream", 26, ntream::theme::textPrimary, w-pad-48-8);
-        text(pad+48, 60, "v"+version, 13, ntream::theme::textTertiary, w-pad-48-8);
+        (void)version;
     }
     // Download progress is shown inline inside the "下载任务" nav item, only
     // while there are active or queued tasks. No separate card, no empty text.
     const bool hasProgress = progress.show && (progress.active || progress.waiting);
-    const char* labels[]={"游戏源","我的网盘","下载任务","设置"};
+    const char* labels[]={"游戏库","我的网盘","下载管理","设置"};
     const int kinds[]={0,2,3,16};
     for(int i=0;i<4;++i){
         const int y=i==3?668:132+i*56; const bool active=i==activeIndex;
         if(collapsed){
-            if(active){ roundRect(6,y, w-12, 48, i==2?12:ntream::theme::radiusPill, ntream::theme::accent, 48); rect(6,y+12,4,24,ntream::theme::accent); }
+            if(active){ roundRect(6,y, w-12, 48, ntream::theme::radiusMedium, ntream::theme::accent, 48); rect(6,y+12,4,24,ntream::theme::accent); }
             icon((w-30)/2, y+10, 30, kinds[i], active?ntream::theme::accent:ntream::theme::textSecondary);
             if (i==2 && hasProgress)
                 text(6, y+34, std::to_string(progress.active), 12, ntream::theme::accent, w-12, true);
             continue;
         }
-        if(active || (i==2 && hasProgress)){ roundRect(pad-4, y, w-2*pad+8, i==2 && hasProgress?102:48, i>=2?12:ntream::theme::radiusPill, active?ntream::theme::focus:ntream::theme::card,255); if(active)rect(pad-4,y+12,4,24,ntream::theme::accent); }
+        if(active || (i==2 && hasProgress)){ roundRect(pad-4, y, w-2*pad+8, i==2 && hasProgress?102:48, ntream::theme::radiusMedium, active?ntream::theme::focus:ntream::theme::card,255); if(active)rect(pad-4,y+12,4,24,ntream::theme::accent); }
         icon(pad+8, y+10, 28, kinds[i], active?ntream::theme::accent:ntream::theme::textSecondary);
         if (i==2 && hasProgress) {
             text(pad+44,y+11,labels[i],20,active?ntream::theme::accent:ntream::theme::textSecondary,w-pad-52);

@@ -219,7 +219,7 @@ class CloudBrowser {
                 const auto age=std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now()-it->second.saved).count();
                 if(forceRefresh||age<120000){
                     freshCache=true;
-                    entries=it->second.page.entries;hasNext=it->second.page.hasNext;loaded=true;connected=true;
+                    entries=it->second.page.entries;hasNext=it->second.page.hasNext;loaded=true;connected=true;sortPage();
                     selected=entries.empty()?0:std::min(restoreSelected,entries.size()-1);restoreSelected=0;revealSelection();
                     if(freshCache){
                         notice="目录已就绪（缓存，Y 强制刷新）";
@@ -346,7 +346,7 @@ public:
             if(job->error.empty()&&result.ok()){
                 if(job->login)session.swap(job->session);
                 putCache(job->id,job->page,result);
-                entries=std::move(result.entries);hasNext=result.hasNext;connected=true;loaded=true;
+                entries=std::move(result.entries);hasNext=result.hasNext;connected=true;loaded=true;sortPage();
                 selected=entries.empty()?0:std::min(restoreSelected,entries.size()-1);restoreSelected=0;revealSelection();
                 notice=silentLoading?"远程目录已同步":(page==ntream::CloudMaxPage?"已到本版分页上限":"远程目录已读取");
                 silentLoading=false;
@@ -539,9 +539,18 @@ public:
         selected=static_cast<std::size_t>(next);
         return true;
     }
+    int sortMode=0;
+    void sortPage(){
+        if(!sortMode)return;
+        std::stable_sort(entries.begin(),entries.end(),[&](const auto& a,const auto& b){
+            if(a.directory!=b.directory)return a.directory;
+            if(sortMode==2 && a.bytes!=b.bytes)return a.bytes>b.bytes;
+            return a.name<b.name;
+        });
+    }
     void touchTap(int x,int y,u64& buttons) {
         if(menu!=Menu::None)return;
-        if(y>=116&&y<160&&x>=985){
+        if(y>=116&&y<160&&x>=ntream::theme::contentRight-259){
             if(connected&&loaded&&!job){
                 if(!marked.empty())openMenu(Menu::Batch);
                 else if(selected<entries.size())openMenu(Menu::File);
@@ -552,19 +561,32 @@ public:
             auto i=static_cast<std::size_t>((y-184+scrollY)/RowPitch);
             if(i<entries.size()){
                 selected=i;
-                if(x<345)buttons|=HidNpadButton_X;
+                if(x<ntream::theme::contentX+52)buttons|=HidNpadButton_X;
                 else buttons|=HidNpadButton_A;
             }
-        }else if(y>=674){
-            if(x<470)buttons|=HidNpadButton_B;
-            else if(x<670)buttons|=HidNpadButton_Y;
-            else if(x<845)buttons|=HidNpadButton_ZL;
-            else if(x<1020)buttons|=HidNpadButton_ZR;
         }
     }
     bool input(u64 buttons,bool touched,int x,int y,const Enqueue& enqueue) {
         if(job && !job->operation.empty())return true;
         if(menu!=Menu::None)return menuInput(buttons,touched,x,y,enqueue);
+        if(!job && connected && loaded && !choosingDestination){
+            if((buttons&HidNpadButton_StickR)||(touched&&x>=932&&x<1190&&y>=26&&y<82)){
+                sortMode=(sortMode+1)%3;
+                if(!sortMode){restoreSelected=0;start(false,true);}
+                else {sortPage();scrollY=0;selected=restoreSelected=0;}
+                return true;
+            }
+            if(touched&&y>=116&&y<160&&x>=ntream::theme::contentX&&x<ntream::theme::contentRight-259){
+                if(path.size()>1)goParent();
+                return true;
+            }
+            if(touched&&y>=648&&y<704&&!marked.empty()&&x>=578&&x<1258){
+                static constexpr int actions[]={0,2,3,4,5};
+                openMenu(Menu::Batch);
+                menuIndex=actions[(x-578)/136];
+                return menuInput(HidNpadButton_A,false,0,0,enqueue);
+            }
+        }
         if(choosingDestination){
             if(touched && y>=116 && y<165 && x>=985)buttons|=HidNpadButton_Y;
             else if(touched)touchTap(x,y,buttons);
@@ -675,10 +697,14 @@ public:
         ui.rect(ntream::theme::contentX,16,ntream::theme::contentW,92,ntream::theme::sidebar);ui.rect(ntream::theme::contentX,108,ntream::theme::contentW,1,ntream::theme::separator);
         ui.text(ntream::theme::contentX+6,26,"我的网盘 / 夸克",26,white,940);
         ui.text(ntream::theme::contentX+6,72,job?(job->login?"扫码登录进行中":(silentLoading?"后台正在更新目录…":"正在读取目录…")):
-            connected?"已通过远程目录验证":"未连接 · 使用夸克 App 扫码",15,connected?accent:muted,940);
+            connected?"已连接":"未连接 · 使用夸克 App 扫码",15,connected?accent:muted,940);
+        if(connected && !choosingDestination){
+            ui.roundRect(932,26,244,52,12,focus);
+            ui.text(948,40,sortMode==1?"R3  本页 · 名称 ↑":sortMode==2?"R3  本页 · 大小 ↓":"R3  本页 · 默认排序",18,accent,220);
+        }
         std::string breadcrumb;
         for(const auto& p:path){if(!breadcrumb.empty())breadcrumb+=" / ";breadcrumb+=p.name;}
-        ui.roundRect(ntream::theme::contentX,116,ntream::theme::contentW,44,ntream::theme::radiusSmall,ntream::theme::sidebar);ui.text(ntream::theme::contentX+12,124,breadcrumb,19,white,690);
+        ui.roundRect(ntream::theme::contentX,116,ntream::theme::contentW,44,ntream::theme::radiusSmall,ntream::theme::sidebar);ui.filename(ntream::theme::contentX+12,124,(path.size()>1?"‹  ":"")+breadcrumb,19,white,740);
         ui.roundRect(ntream::theme::contentRight-259,116,259,44,ntream::theme::radiusSmall,focus);ui.text(ntream::theme::contentRight-246,124,connected&&loaded?(marked.empty()?"文件操作":"批量操作"):"X 扫码登录",20,mint,240);
         if(job&&job->login&&!job->cancel.load()&&job->qrReady.load(std::memory_order_acquire)){
             const auto& qr=*job->qr;const int n=qr.getSize(),scale=std::min(8,352/(n+8));
@@ -698,15 +724,16 @@ public:
                 if(y<170||y>640)continue;
                 ui.roundRect(ntream::theme::contentX,y,ntream::theme::contentW,60,ntream::theme::radiusSmall,i==selected?focus:panel);
                 if(i==selected) ui.rect(ntream::theme::contentX,y,4,60,ntream::theme::accent);
-                const int iconX=ntream::theme::contentX+16;
+                ui.checkBox(ntream::theme::contentX+16,y+20,19,marked.count(e.id)!=0,accent);
+                const int iconX=ntream::theme::contentX+54;
                 if(e.directory){
                     ui.icon(iconX,y+16,28,2,RGBA8_MAXALPHA(224,184,93));
                 }else{
-                    ui.icon(iconX,y+16,28,12,i==selected?accent:muted);
-                    if(marked.count(e.id))ui.checkBox(iconX+36,y+34,16,true,accent);
+                    ui.icon(iconX,y+16,28,ntream::isGamePackageName(e.name)?14:ntream::isNroName(e.name)?13:12,i==selected?accent:muted);
+
                 }
                 ui.filename(iconX+44,y+19,e.name,20,marked.count(e.id)?accent:white,675);
-                if(e.directory) ui.icon(ntream::theme::contentRight-40,y+18,22,22,muted); else ui.text(ntream::theme::contentRight-214,y+19,sizeText(e.bytes),19,muted,200);
+                if(e.directory) ui.icon(ntream::theme::contentRight-40,y+18,22,22,muted); else ui.text(ntream::theme::contentRight-214,y+19,sizeText(e.bytes),18,muted,194,true);
             }
             if(entries.empty())ui.text(ntream::theme::contentX+26,280,job?"正在加载…":loaded?"当前目录为空":
                 session.empty()?"按 X 使用夸克 App 扫码登录":"尚未取得目录",24,muted,910);
@@ -721,9 +748,16 @@ public:
         else if(!editReport.empty())ui.filename(ntream::theme::contentX+18,664,editReport,17,ntream::theme::accent,600);
         else if(busyNotice) ui.text(ntream::theme::contentX+18,664,notice,17,ntream::theme::textSecondary,600);
         else {
-            ui.text(ntream::theme::contentX+18,664,"已选 "+std::to_string(marked.size())+" 项  ·  本页 "+std::to_string(entries.size())+" 项",17,ntream::theme::textSecondary,420);
-            ui.text(ntream::theme::contentX+440,664,"A 打开/操作   X 多选   Y 刷新   ZL/ZR 翻页",17,ntream::theme::textTertiary,560);
+            if(marked.empty()){
+                ui.text(ntream::theme::contentX+18,664,"第 "+std::to_string(page)+" 页   ·   "+std::to_string(entries.size())+" 项",18,muted,420);
+                ui.text(940,664,"A 操作     X 多选",17,muted,300,true);
+            }else{
+                ui.text(ntream::theme::contentX+18,664,"已选 "+std::to_string(marked.size())+" 项",18,accent,340);
+                const char* labels[]={"下载","移动","重命名","删除","取消选择"};
+                for(int k=0;k<5;++k)ui.text(600+136*k,664,labels[k],18,k==3?ntream::theme::danger:accent,108);
+            }
         }
+        if(menu!=Menu::None)ui.blendRect(0,0,1280,720,ntream::theme::scrimColor(),120);
         drawMenu(ui);
     }
 };
