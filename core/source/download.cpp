@@ -19,8 +19,7 @@
 #include <fstream>
 #ifdef NTREAM_SWITCH
 #include <sys/socket.h>
-#include <switch/services/fs.h>
-#include <switch/kernel/svc.h>
+#include <switch.h>
 // newlib hides ftruncate behind _POSIX_C_SOURCE even though libnx's devoptab
 // implements ftruncate_r via fsFileSetSize. Declare it explicitly for Switch.
 extern "C" int ftruncate(int fd, off_t length);
