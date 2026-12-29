@@ -1,4 +1,5 @@
 #include <ntream/search.hpp>
+#include "../app/source/library_caption.hpp"
 #include <algorithm>
 #include <fstream>
 #include <iostream>
@@ -13,6 +14,16 @@ int main() {
         std::cout << (condition ? "PASS " : "FAIL ") << name << '\n';
         if (!condition) ++failures;
     };
+    {
+        const auto card=libraryCaption("星海物语 曙光|日版中文|本体+16.0.2升补+273DLC|NSZ|原版|","v16.0.2");
+        check(card.name=="星海物语 曙光" && card.tags==std::vector<std::string>{
+            "日版中文","v16.0.2","273 DLC","NSZ","本体","原版"},"card separates title and deduplicates badges");
+        const auto bilingual=libraryCaption("【官方中文】雨夜（序章）｜本体＋v2.1｜NSP","");
+        check(bilingual.name=="雨夜（序章）"&&bilingual.tags.size()==4,"card preserves subtitle and handles wide separators");
+        check(libraryCaption("Project 2 + Echo [Encore]","").name=="Project 2 + Echo [Encore]","card retains meaningful punctuation");
+        check(libraryCaption("Example [NSP]","").name=="Example","card strips format suffix");
+        check(libraryCaption("星河|别名|","").tags.empty(),"card avoids unrecognized alias badges");
+    }
     auto read = [](const std::string& path) {
         std::ifstream file(path);
         if (!file) throw std::runtime_error("Missing fixture");
