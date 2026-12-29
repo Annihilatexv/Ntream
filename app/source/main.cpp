@@ -728,7 +728,8 @@ int main() {
     unsigned shareDirPage=1;
     // Unified touch gesture state for share dialog and cloud directory.
     TouchGesture shareTouch, cloudTouch;
-    Clock::time_point downloadTouchStart{};
+    Clock::time_point downloadTouchStart{},taskPress{};
+    bool taskHeld=false;
     std::string shareDirStatus;
     struct LinkRowHit { int top, bottom; std::size_t shareIndex; };
     std::vector<LinkRowHit> linkRowHits;
@@ -1279,21 +1280,32 @@ int main() {
             if (!blockChrome && newTouch && touchX>=1210 && touchX<1266 && touchY>=10 && touchY<78) {
                 toggleTheme();dirty=true;touchHeld=touching;downloads.draw(ui, Version);svcSleepThread(16000000);continue;
             }
-            if (touching && !touchHeld) {downloadTouchStart=Clock::now();downloads.beginScroll();cloudTouch.begin(touch.touches[0].x,touch.touches[0].y);}
+            if (touching && !touchHeld) {downloadTouchStart=Clock::now();downloads.beginScroll(touch.touches[0].x,touch.touches[0].y);cloudTouch.begin(touch.touches[0].x,touch.touches[0].y);}
             else if (touching && touchHeld && cloudTouch.active) {
                 // Web-like: every move scrolls the directory by the finger delta.
                 const int dyBefore=touch.touches[0].y-cloudTouch.lastY;
                 const bool moved=cloudTouch.move(touch.touches[0].x,touch.touches[0].y);
                 if(moved && dyBefore!=0) {
-                    if(downloads.cloudScrollDrag(-dyBefore)) downloads.draw(ui, Version);
+                    if(downloads.dragTask(-dyBefore,Clock::now()-downloadTouchStart>std::chrono::milliseconds(480))) downloads.draw(ui, Version);
                 }
             }
             const bool cloudDrag=!touching && cloudTouch.active && cloudTouch.dragged;
             // A tap is a release that never developed into a swipe.
             const bool releasedTap = !touching && touchHeld && cloudTouch.active && !cloudTouch.dragged;
             const int tapX = cloudTouch.startX, tapY = cloudTouch.startY;
+            if(cloudDrag)downloads.endScroll();
             if (!touching && cloudTouch.active) cloudTouch.end();
-            if (!cloudDrag && (buttons || releasedTap)) downloads.input(buttons,releasedTap,tapX,tapY,releasedTap && Clock::now()-downloadTouchStart>std::chrono::milliseconds(480));
+            bool longAction=false;
+            if(downloads.sidebarIndex()==2&&downloads.sidebarNavigationReady()&&!touching&&!releasedTap){
+                if(buttons&HidNpadButton_A){taskHeld=true;taskPress=Clock::now();buttons&=~HidNpadButton_A;}
+                if(buttons)taskHeld=false;
+                if(taskHeld&&!(padGetButtons(&pad)&HidNpadButton_A)){
+                    taskHeld=false;buttons|=HidNpadButton_A;
+                    longAction=Clock::now()-taskPress>std::chrono::milliseconds(480);
+                }
+            }else taskHeld=false;
+            if (!cloudDrag && (buttons || releasedTap)) downloads.input(buttons,releasedTap,tapX,tapY,
+                longAction||(releasedTap && Clock::now()-downloadTouchStart>std::chrono::milliseconds(480)));
             touchHeld=touching;
             if(downloads.sidebarIndex()==2 && (buttons || releasedTap || downloadChanged))
                 scheduleCovers(downloads.visibleCovers(),false,{});

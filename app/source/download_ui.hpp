@@ -155,7 +155,9 @@ class DownloadCenter {
     static constexpr int rowHeight(){return 80;}
     static constexpr int rowsTop=144;
     std::uint64_t nextOrder=0;
-    std::string queryText;
+    std::string queryText,newDirectory;
+    int limitIndex=0;
+    static constexpr int limits[]={0,1,2,4,8,16,32};
     int sortMode=0,toolsIndex=0;
     bool toolsOpen=false,advanced=false;
     std::array<std::uint64_t,filterCount> anchors{};
@@ -199,7 +201,7 @@ class DownloadCenter {
     }
     Task* removalTask = nullptr;
     std::string removalGameGroup, pendingGameGroupDeletion;
-    enum class DownloadAction { Front,Earlier,Later,Last,RetryFailed,Merge, Forget, Details, Retry, Pause, ResumeBatch, InspectPackage, Install, Remove, MarkedPause, MarkedResume, MarkedRemove, MarkedInstall, MarkedClear };
+    enum class DownloadAction { Verify, Front,Earlier,Later,Last,RetryFailed,Merge, Forget, Details, Retry, Pause, ResumeBatch, InspectPackage, Install, Remove, MarkedPause, MarkedResume, MarkedRemove, MarkedInstall, MarkedClear };
     bool actionMenu = false;
     bool markedMenu = false;
     bool confirmMarkedRemove = false;
@@ -294,6 +296,11 @@ class DownloadCenter {
                 if(task->state!=State::Complete)task->localMerge=localReady(*task);
                 restored.push_back(std::move(task));
             }
+            if(doc.contains("subdir")&&doc["subdir"].is_string()){
+                auto dir=doc["subdir"].get<std::string>();
+                if(validRelativeDirectory(dir))newDirectory=dir;
+            }
+            if(doc.contains("limit")&&doc["limit"].is_number_unsigned()&&doc["limit"]<7)limitIndex=doc["limit"].get<int>();
             tasks = std::move(restored);
             for(const auto& task:tasks) lastBatch=std::max(lastBatch,task->batchId);
             return true;
@@ -311,7 +318,7 @@ class DownloadCenter {
                 rows.push_back({{"order",task->order},{"name", task->name}, {"directory", task->relativeDirectory}, {"gameTitle",task->game.title},{"gameCover",task->game.cover}, {"batch", task->batchId}, {"state", status}, {"quark", task->fromCloud}, {"keyed",!task->progress.sourceId.empty()}, {"fid", task->fromCloud ? task->cloudFile.id : std::string{}},
                     {"completedAt", task->state==State::Complete ? task->completedAt : 0}, {"received", task->progress.received.load()}, {"total", task->progress.total.load()}});
             }
-            const auto data = nlohmann::json{{"schema", 1}, {"tasks", std::move(rows)}}.dump();
+            const auto data = nlohmann::json{{"schema", 1},{"subdir",newDirectory},{"limit",limitIndex}, {"tasks", std::move(rows)}}.dump();
             if (data.size() > 786432) return false;
             auto* file = std::fopen(historyTemp, "wb");
             if (!file) return false;
@@ -352,7 +359,8 @@ class DownloadCenter {
     std::string installNotice;
     bool installNoticeError = false;
     struct InspectionJob {
-        std::string path;
+        std::string path,expected;
+        std::atomic<bool> cancel{false};
         ntream::GamePackageInspection result;
         std::atomic<bool> done{false};
     };
@@ -362,19 +370,53 @@ class DownloadCenter {
     ntream::GamePackageInspection lastInspection;
     static void inspectWork(void* opaque) {
         auto& job=*static_cast<InspectionJob*>(opaque);
-        try {job.result=ntream::inspectGamePackage(job.path);}
+        try {
+            if(job.expected.empty())job.result=ntream::inspectGamePackage(job.path);
+            else{
+                std::vector<unsigned char> data(256*1024);
+                std::unique_ptr<FILE,decltype(&std::fclose)> file(std::fopen(job.path.c_str(),"rb"),std::fclose);
+                Sha256Context ctx{};sha256ContextCreate(&ctx);
+                while(file&&!job.cancel.load()){
+                    const auto n=std::fread(data.data(),1,data.size(),file.get());
+                    if(!n)break;
+                    sha256ContextUpdate(&ctx,data.data(),n);
+                }
+                if(!file||std::ferror(file.get())||job.cancel.load())job.result.summary="校验未完成，读取中断";
+                else{
+                    unsigned char digest[32]{};
+                    sha256ContextGetHash(&ctx,digest);
+                    std::string hex;
+                    const char* digits="0123456789abcdef";
+                    for(const auto c:digest){hex+=digits[c>>4];hex+=digits[c&15];}
+                    job.result.summary=hex==job.expected?"SHA-256 校验通过":"SHA-256 不匹配，请勿安装";
+                }
+            }
+        }
         catch (...) {job.result.summary="安装包预检任务失败";}
         job.done.store(true,std::memory_order_release);
     }
-    void inspectSelectedPackage() {
+    void inspectSelectedPackage(bool verify=false) {
         if (inspection || taskSelected>=tasks.size()) return;
         const auto& task=*tasks[taskSelected];
         if (task.state!=State::Complete || outputState(task)!=OutputState::Present ||
-            !ntream::isGamePackageName(task.name)) {
+            (!verify&&!ntream::isGamePackageName(task.name))) {
             notice="仅对大小核对通过的已完成 NSP/NSZ/XCI/XCZ 文件进行预检";return;
         }
         auto next=std::make_unique<InspectionJob>();
         next->path=taskDirectory(task.relativeDirectory)+"/"+task.name;
+        if(verify){
+            SwkbdConfig kb;
+            if(R_FAILED(swkbdCreate(&kb,0))){notice="无法打开校验键盘";return;}
+            swkbdConfigMakePresetDefault(&kb);swkbdConfigSetStringLenMax(&kb,64);
+            swkbdConfigSetGuideText(&kb,"输入可信来源提供的 SHA-256（64 位）");
+            char buf[260]{};
+            const auto result=swkbdShow(&kb,buf,sizeof(buf));swkbdClose(&kb);
+            if(R_FAILED(result))return;
+            next->expected=foldName(buf);
+            if(next->expected.size()!=64||next->expected.find_first_not_of("0123456789abcdef")!=std::string::npos){
+                notice="请输入 64 位十六进制校验值";return;
+            }
+        }
         if (R_FAILED(threadCreate(&inspectionWorker,inspectWork,next.get(),nullptr,128*1024,0x2c,-2))) {
             notice="无法启动安装包预检";return;
         }
@@ -382,7 +424,7 @@ class DownloadCenter {
             threadClose(&inspectionWorker);notice="无法启动安装包预检";return;
         }
         inspection=std::move(next);
-        notice="正在检查 NSP/NSZ/XCI/XCZ 容器结构…";
+        notice=verify?"正在校验 SHA-256，请稍候…":"正在检查 NSP/NSZ/XCI/XCZ 容器结构…";
     }
     static void installWork(void* opaque) {
         auto& job=*static_cast<InstallJob*>(opaque);
@@ -525,6 +567,7 @@ class DownloadCenter {
         std::vector<ntream::CloudEntry> accepted;
         std::size_t skipped=0;
         for(auto e:files){
+            if(!newDirectory.empty())e.relativeDirectory=newDirectory+(e.relativeDirectory.empty()?"":"/"+e.relativeDirectory);
             if(e.directory||!validRelativeDirectory(e.relativeDirectory)||!ntream::validCloudId(e.id)||!ntream::validDownloadName(e.name)){
                 message="所选文件名不符合 SD 卡规则或不是文件";return false;
             }
@@ -789,10 +832,10 @@ class DownloadCenter {
             const auto path=taskDirectory(t.relativeDirectory)+"/"+t.name;
             const auto state=outputState(t);
             bool ok=true;
-            if(state==OutputState::Present) ok=deleteLocal(path,false);
-            else if(state==OutputState::Changed) ok=false;
+            if(t.state==State::Complete&&state==OutputState::Present)ok=deleteLocal(path,false);
+            else if(t.state==State::Complete&&state==OutputState::Changed)ok=false;
             if(!ok){++failures;continue;}
-            if(state==OutputState::Missing || state==OutputState::Present) eraseIdx.push_back(idx);
+            eraseIdx.push_back(idx);
             removePartialsFor(t);
             ++removed;
         }
@@ -927,7 +970,10 @@ class DownloadCenter {
         }
         if (task.state==State::Complete && ntream::isNroName(task.name) &&
             outputState(task)==OutputState::Present) actions.push_back(DownloadAction::Install);
-        if(task.state==State::Complete)actions.push_back(DownloadAction::Forget);
+        if(task.state==State::Complete){
+            if(outputState(task)==OutputState::Present)actions.push_back(DownloadAction::Verify);
+            actions.push_back(DownloadAction::Forget);
+        }
         actions.push_back(DownloadAction::Remove);
         selectedAction = 0;
         actionMenu = true;
@@ -942,8 +988,12 @@ class DownloadCenter {
         }else{
             auto pos=std::find(ids.begin(),ids.end(),taskSelected);
             if(pos==ids.end()){notice="任务已离开等待队列";return;}
-            if(op==DownloadAction::Earlier&&pos!=ids.begin())std::iter_swap(pos,pos-1);
-            if(op==DownloadAction::Later&&pos+1!=ids.end())std::iter_swap(pos,pos+1);
+            const int steps=reordering?std::max(1,std::abs(dragDistance)/rowHeight()):1;
+            reordering=false;
+            for(int n=0;n<steps;++n){
+                if(op==DownloadAction::Earlier&&pos!=ids.begin()){std::iter_swap(pos,pos-1);--pos;}
+                if(op==DownloadAction::Later&&pos+1!=ids.end()){std::iter_swap(pos,pos+1);++pos;}
+            }
         }
         std::vector<std::unique_ptr<Task>> reordered;
         reordered.reserve(ids.size());
@@ -955,23 +1005,31 @@ class DownloadCenter {
         notice="已调整等待顺序，运行中的任务不受影响";saveHistory();
     }
     void toolsInput(u64 keys,bool tap,int x,int y){
-        if((keys&HidNpadButton_B)||(tap&&!UiBox{698,100,540,490}.contains(x,y))){toolsOpen=false;return;}
-        if(keys&HidNpadButton_Up)toolsIndex=(toolsIndex+7)%8;
-        if(keys&HidNpadButton_Down)toolsIndex=(toolsIndex+1)%8;
-        if(tap&&y>=166&&y<566){toolsIndex=(y-166)/50;keys|=HidNpadButton_A;}
+        if((keys&HidNpadButton_B)||(tap&&!UiBox{698,64,540,584}.contains(x,y))){toolsOpen=false;return;}
+        if(keys&HidNpadButton_Up)toolsIndex=(toolsIndex+9)%10;
+        if(keys&HidNpadButton_Down)toolsIndex=(toolsIndex+1)%10;
+        if(tap&&y>=130&&y<630){toolsIndex=(y-130)/50;keys|=HidNpadButton_A;}
+        if(toolsIndex==8&&(keys&(HidNpadButton_Left|HidNpadButton_Right|HidNpadButton_A))){
+            limitIndex=(limitIndex+((keys&HidNpadButton_Left)?6:1))%7;saveHistory();return;
+        }
         if(toolsIndex==1&&(keys&(HidNpadButton_Left|HidNpadButton_Right|HidNpadButton_A))){
             sortMode=(sortMode+((keys&HidNpadButton_Left)?5:1))%6;return;
         }
         if(!(keys&HidNpadButton_A))return;
         toolsOpen=false;
-        if(toolsIndex==0){
+        if(toolsIndex==0||toolsIndex==9){
             SwkbdConfig kb;
             if(R_FAILED(swkbdCreate(&kb,0))){notice="当前模式无法打开键盘";return;}
             swkbdConfigMakePresetDefault(&kb);swkbdConfigSetStringLenMax(&kb,40);
-            swkbdConfigSetInitialText(&kb,queryText.c_str());
-            swkbdConfigSetGuideText(&kb,"搜索游戏名或文件名");
+            swkbdConfigSetInitialText(&kb,toolsIndex==9?newDirectory.c_str():queryText.c_str());
+            swkbdConfigSetGuideText(&kb,toolsIndex==9?"SD:/downloads/ 子目录，留空恢复默认":"搜索游戏名或文件名");
             char text[192]{};
-            if(R_SUCCEEDED(swkbdShow(&kb,text,sizeof(text)))){queryText=foldName(text);filter=Filter::All;markedTasks.clear();}
+            if(R_SUCCEEDED(swkbdShow(&kb,text,sizeof(text)))){
+                if(toolsIndex==9){
+                    if(!validRelativeDirectory(text))notice="目录名称无效";
+                    else{newDirectory=text;saveHistory();notice="新下载保存到 "+taskDirectory(newDirectory);}
+                }else{queryText=foldName(text);filter=Filter::All;markedTasks.clear();}
+            }
             swkbdClose(&kb);return;
         }
         if(toolsIndex==2){queryText.clear();sortMode=0;filter=Filter::All;markedTasks.clear();return;}
@@ -993,6 +1051,7 @@ class DownloadCenter {
     }
     void selectAction() {
         const auto op=actions[selectedAction];
+        if(op==DownloadAction::Verify){actionMenu=false;inspectSelectedPackage(true);return;}
         if(op==DownloadAction::RetryFailed||op==DownloadAction::Merge){
             std::size_t n=0;
             for(auto i:markedTasks)if(i<tasks.size()){
@@ -1225,7 +1284,35 @@ public:
     std::size_t firstVisible(std::size_t pos)const{
         return fingerScroll&&pos>=scrollStart&&pos<scrollStart+rowsPerPage()?scrollStart:pos/rowsPerPage()*rowsPerPage();
     }
-    void beginScroll(){dragDistance=0;}
+    int fling=0,lastDrag=0;
+    Clock::time_point dragAt{},flingAt{};
+    std::uint64_t heldOrder=0;
+    bool reordering=false;
+    void beginScroll(int x,int y){
+        dragDistance=fling=lastDrag=0;heldOrder=0;reordering=false;
+        if(cloudPage||!sidebarNavigationReady()||!markedTasks.empty()||sortMode||x<ntream::theme::contentX||y<rowsTop||y>=rowsTop+rowsPerPage()*rowHeight())return;
+        const auto rows=visibleTaskRows();
+        const auto idx=firstVisible(selectedRow(rows))+(y-rowsTop)/rowHeight();
+        if(idx<rows.size()&&!rows[idx].group&&tasks[rows[idx].index]->state==State::Waiting)
+            heldOrder=tasks[rows[idx].index]->order;
+    }
+    bool dragTask(int dy,bool held){
+        if(cloudPage)return cloud.scrollDrag(dy);
+        if(held&&heldOrder&&sidebarNavigationReady()&&!lastDrag){
+            reordering=true;dragDistance-=dy;notice="松开调整等待顺序";return true;
+        }
+        dragAt=Clock::now();lastDrag=dy;return cloudScrollDrag(dy);
+    }
+    void endScroll(){
+        if(reordering){
+            const auto it=std::find_if(tasks.begin(),tasks.end(),[&](const auto& t){return t->order==heldOrder;});
+            if(it==tasks.end()||(*it)->state!=State::Waiting){reordering=false;notice="任务已开始，队列未调整";return;}
+            taskSelected=it-tasks.begin();selectedGroupRow=false;
+            moveWaiting(dragDistance<0?DownloadAction::Earlier:DownloadAction::Later);
+        }else if(!cloudPage&&ntream::settings::motion&&Clock::now()-dragAt<std::chrono::milliseconds(85)){
+            fling=std::clamp(lastDrag/12,-4,4);flingAt=Clock::now();
+        }
+    }
     bool cloudScrollDrag(int dy) {
         if(cloudPage)return cloud.scrollDrag(dy);
         if(!sidebarNavigationReady())return false;
@@ -1273,7 +1360,7 @@ public:
         if (inspection && inspection->done.load(std::memory_order_acquire)) {
             threadWaitForExit(&inspectionWorker);threadClose(&inspectionWorker);
             lastInspection=std::move(inspection->result);
-            showInspection=true;
+            showInspection=inspection->expected.empty();
             notice=lastInspection.summary;
             inspection.reset();
             changed=true;
@@ -1408,6 +1495,7 @@ public:
                 const int waiting=static_cast<int>(std::count_if(tasks.begin(),tasks.end(),[](const auto& t){
                     return t->state==State::Waiting && !t->progress.pause.load();
                 }));
+                chosen->progress.byteLimit=std::uint64_t(limits[limitIndex])*1024*1024;
                 chosen->progress.rangeConnections=ntream::downloadLanes(parallelDownloads,active,waiting);
                 const auto created=threadCreate(&slot.thread,run,chosen,nullptr,512*1024,0x2c,-2);
                 if (R_SUCCEEDED(created) && R_SUCCEEDED(threadStart(&slot.thread))) {
@@ -1454,6 +1542,11 @@ public:
                 w.task->sampledBytes=received;
             }
         }
+        if(fling&&visible&&!cloudPage&&sidebarNavigationReady()&&Clock::now()>=flingAt){
+            const int dir=fling>0?1:-1;
+            if(!cloudScrollDrag(dir*48))fling=0;else fling-=dir;
+            flingAt=Clock::now()+std::chrono::milliseconds(65);changed=true;
+        }
         const auto sincePaint=Clock::now()-lastPaint;
         if (visible && hasRunningWorker() && sincePaint>=std::chrono::milliseconds(250)) changed=true;
         if (visible && ((taskDetails && nameScrolling) || (cloudPage && cloud.nameAnimationActive())) &&
@@ -1479,12 +1572,13 @@ public:
         }
         installQueue.clear();
         if (inspection) {
-            threadWaitForExit(&inspectionWorker);threadClose(&inspectionWorker);
+            inspection->cancel.store(true);threadWaitForExit(&inspectionWorker);threadClose(&inspectionWorker);
             inspection.reset();
         }
         cloud.stop();
     }
     void input(u64 buttons,bool touched,int x,int y,bool longTap=false) {
+        fling=0;
         if(toolsOpen){toolsInput(buttons,touched,x,y);return;}
         if (!installNotice.empty() && (buttons || touched)) installNotice.clear();
         if (showInspection) {
@@ -1565,7 +1659,7 @@ public:
         if((touched&&x>=865&&x<995&&y>=14&&y<68)||(buttons&HidNpadButton_StickRUp)){
             toolsIndex=0;toolsOpen=true;return;
         }
-        bool groupMenu=false;
+        bool groupMenu=longTap&&!touched;
         if(buttons)fingerScroll=false;
         const int tabX=ntream::theme::contentX;
         const bool tabTouch=touched && y>=filterTop && y<filterTop+filterHeight &&
@@ -1637,6 +1731,7 @@ public:
         selectRow(rows[rowSelection]);
         if (buttons & HidNpadButton_X) { toggleMark(taskSelected,selectedGroupRow); return; }
         if (buttons & HidNpadButton_Y) { toggleMarkAll(); return; }
+        if(groupMenu&&!selectedGroupRow)buttons|=HidNpadButton_Right;
         if((buttons&HidNpadButton_Right)&&!selectedGroupRow&&markedTasks.empty()){
             auto& t=*tasks[taskSelected];
             if(t.state==State::Waiting&&!t.progress.pause.load()){markedTasks.insert(taskSelected);moveWaiting(DownloadAction::Front);markedTasks.clear();return;}
@@ -1915,10 +2010,10 @@ public:
                 ui.meter(1012,658,240,5,std::min(1.0,(used+remaining+scratch)/double(sdTotalBytes)),ntream::theme::gold);
                 ui.rect(1012,658,int(240.0*used/sdTotalBytes),5,accent);
             }
-            if(notice.empty()&&!completionVisible()&&settingsSaved&&!historyError&&(remaining||scratch))
-                ui.text(left+6,640,"剩余下载  "+ntream::formatDownloadBytes(remaining)+"    最大单项合并预留  "+ntream::formatDownloadBytes(scratch),16,
+            if(!completionVisible()&&settingsSaved&&!historyError&&(remaining||scratch))
+                ui.text(left+6,625,"剩余下载  "+ntream::formatDownloadBytes(remaining)+"    最大单项合并预留  "+ntream::formatDownloadBytes(scratch),16,
                     free>=0&&remaining+scratch>std::uint64_t(free)?ntream::theme::gold:muted,760);
-            ui.filename(ntream::theme::contentX+6,640,!settingsSaved?"设置保存失败":historyError ? "下载历史保存失败，请检查 SD 卡" : completionVisible()?completionToast:notice,16,muted,980-left);
+            ui.filename(ntream::theme::contentX+6,646,!settingsSaved?"设置保存失败":historyError ? "下载历史保存失败，请检查 SD 卡" : completionVisible()?completionToast:notice,16,muted,980-left);
         }
         ui.roundRect(ntream::theme::contentX,668,ntream::theme::contentW,44,ntream::theme::radiusSmall,ntream::theme::sidebar,230);
         ui.text(left+14,679,!markedTasks.empty()?"B  退出多选":!queryText.empty()?"B  清除搜索":expandedGames.empty()?"B  返回":"B  收起",17,muted,150);
@@ -1994,7 +2089,7 @@ public:
                 ui.row(menuLeft+8,y,menuWidth-16,35,i==selectedAction);
                 const bool cancel=!markedMenu && (tasks[taskSelected]->state==State::Waiting ||
                     tasks[taskSelected]->state==State::Running);
-                const char* label=action==DownloadAction::Front?"移至队首":action==DownloadAction::Last?"移至队尾":
+                const char* label=action==DownloadAction::Verify?"校验 SHA-256":action==DownloadAction::Front?"移至队首":action==DownloadAction::Last?"移至队尾":
                     action==DownloadAction::Earlier?"上移一位":action==DownloadAction::Later?"下移一位":
                     action==DownloadAction::RetryFailed?"仅重试失败任务":action==DownloadAction::Merge?"合并已下载分段":
                     action==DownloadAction::Forget?"移除已完成记录（保留文件）":markedMenu?
@@ -2054,7 +2149,9 @@ public:
             ui.roundRect(432,280,676,54,12,ntream::theme::cardElevated);
             ui.dialogTitle(440,226,660,"删除所选文件？",18,true);
             ui.filename(440,292,"将删除所选 "+std::to_string(markedTasks.size())+" 项及其本地文件",21,white,660);
-            ui.text(440,354,"此操作无法撤销，对应任务记录也会一并移除。",19,muted,660);
+            std::uint64_t released=0;
+            for(auto i:markedTasks)if(i<tasks.size())released+=tasks[i]->progress.received.load();
+            ui.text(440,354,"已下载 "+ntream::formatDownloadBytes(released)+"，删除后无法撤销。",19,muted,660);
             ui.button(controls::downloadBack,"B  返回");
             ui.button(controls::downloadNext,"A  确认删除",ButtonTone::Danger);
         }
@@ -2072,13 +2169,15 @@ public:
             ui.button(controls::downloadNext,cancel?"A  确认取消":"A  确认删除",ButtonTone::Danger);
         }
         if(toolsOpen){
-            ui.dialog({698,100,540,490});
-            ui.dialogTitle(720,116,494,"下载工具",3);
+            ui.dialog({698,64,540,584});
+            ui.dialogTitle(720,78,494,"下载工具",3);
             const std::string labels[]={"搜索游戏或文件","显示排序    ‹  "+std::string(sorts[sortMode])+"  ›",
-                "重置筛选与排序","暂停当前列表","继续当前列表","选择失败任务重试","清理完成记录（保留文件）","查看已取消"};
-            for(int i=0;i<8;++i){
-                ui.row(714,166+i*50,508,46,i==toolsIndex);
-                ui.text(732,177+i*50,labels[i],19,i==toolsIndex?accent:white,474);
+                "重置筛选与排序","暂停当前列表","继续当前列表","选择失败任务重试","清理完成记录（保留文件）","查看已取消",
+                "新启动任务单文件限速   ‹ "+(limitIndex?std::to_string(limits[limitIndex])+" MiB/s":std::string("不限速"))+" ›",
+                "新任务目录   /downloads/"+newDirectory};
+            for(int i=0;i<10;++i){
+                ui.row(714,130+i*50,508,46,i==toolsIndex);
+                ui.text(732,141+i*50,labels[i],19,i==toolsIndex?accent:white,474);
             }
         }
     if(concurrencyOpen){

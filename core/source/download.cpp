@@ -294,6 +294,10 @@ size_t rangeBody(char* data, size_t size, size_t count, void* opaque) {
 }
 
 bool configureRange(CURL* curl, RangePart& part, const std::string& range) {
+    if(!part.probe && part.writer.progress.byteLimit){
+        const auto limit=part.writer.progress.byteLimit/std::max(1,part.writer.progress.lanes.load());
+        if(curl_easy_setopt(curl,CURLOPT_MAX_RECV_SPEED_LARGE,static_cast<curl_off_t>(limit))!=CURLE_OK)return false;
+    }
     return curl_easy_setopt(curl, CURLOPT_RANGE, range.c_str()) == CURLE_OK &&
         curl_easy_setopt(curl, CURLOPT_HEADERFUNCTION, &rangeHeader) == CURLE_OK &&
         curl_easy_setopt(curl, CURLOPT_HEADERDATA, &part) == CURLE_OK &&
@@ -984,6 +988,7 @@ static DownloadResult transferFile(const std::string& url,const std::string& dir
         // two streams and a single connection's flow-control window caps the
         // aggregate throughput — the opposite of what range downloads want.
         if (session) option(CURLOPT_HTTP_VERSION,CURL_HTTP_VERSION_1_1);
+        if(progress.byteLimit)option(CURLOPT_MAX_RECV_SPEED_LARGE,static_cast<curl_off_t>(progress.byteLimit));
         option(CURLOPT_LOW_SPEED_LIMIT,1L);
         // Low-speed timeout disabled: pausing a transfer (CURL_WRITEFUNC_PAUSE)
         // drives the average speed to zero and would otherwise trip the 120s

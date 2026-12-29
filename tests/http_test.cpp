@@ -152,6 +152,7 @@ int main(int argc, char** argv) {
     for (int i = 0; i < 65536; ++i) rangeFixture += "0123456789abcdef";
     for (const std::string endpoint : {"range", "range-ignored", "range-invalid", "range-two", "range-six", "range-etag-mismatch", "range-flaky"}) {
         const auto name = endpoint + ".bin";
+        transfer.byteLimit=endpoint=="range-two"?8388608:0;
         check(ntream::downloadAuthorizedHttps(base+endpoint,dir,name,transfer,scoped,rangeFixture.size(),ca).ok(),
               "range transfer or safe fallback");
         if(endpoint=="range")check(transfer.lanes.load()>1 && !transfer.fallback.load() &&

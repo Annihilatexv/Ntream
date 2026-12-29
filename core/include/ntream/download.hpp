@@ -28,6 +28,7 @@ constexpr std::uint64_t remainingSpace(std::uint64_t free,std::uint64_t reserved
 struct DownloadProgress {
     std::string sourceId{};
     int rangeConnections=4;
+    std::uint64_t byteLimit=0;
     std::atomic<int> lanes{0},activeRequests{0};
     std::atomic<bool> fallback{false};
     std::atomic<std::uint64_t> laneBytes[8]{},laneSize[8]{};
