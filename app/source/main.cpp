@@ -29,7 +29,7 @@
 
 namespace {
 using namespace ntream;
-constexpr const char* Version = "0.4.2";
+constexpr const char* Version = "0.4.8";
 std::string readFile(const std::string& path, std::size_t limit) {
     std::ifstream file(path, std::ios::binary);
     if (!file) throw std::runtime_error("Cannot open configuration/resource file");
@@ -326,7 +326,7 @@ int main() {
     if (!ui.initialize()) {
         ui.close();
         consoleInit(nullptr);
-        std::printf("Ntream v0.4.2: graphics/shared font initialization failed. Press + to exit.\n");
+        std::printf("Ntream v0.4.8: graphics/shared font initialization failed. Press + to exit.\n");
         padConfigureInput(1, HidNpadStyleSet_NpadStandard);
         PadState fallbackPad;
         padInitializeDefault(&fallbackPad);
@@ -728,6 +728,7 @@ int main() {
     unsigned shareDirPage=1;
     // Unified touch gesture state for share dialog and cloud directory.
     TouchGesture shareTouch, cloudTouch;
+    Clock::time_point downloadTouchStart{};
     std::string shareDirStatus;
     struct LinkRowHit { int top, bottom; std::size_t shareIndex; };
     std::vector<LinkRowHit> linkRowHits;
@@ -1278,7 +1279,7 @@ int main() {
             if (!blockChrome && newTouch && touchX>=1210 && touchX<1266 && touchY>=10 && touchY<78) {
                 toggleTheme();dirty=true;touchHeld=touching;downloads.draw(ui, Version);svcSleepThread(16000000);continue;
             }
-            if (touching && !touchHeld) cloudTouch.begin(touch.touches[0].x,touch.touches[0].y);
+            if (touching && !touchHeld) {downloadTouchStart=Clock::now();downloads.beginScroll();cloudTouch.begin(touch.touches[0].x,touch.touches[0].y);}
             else if (touching && touchHeld && cloudTouch.active) {
                 // Web-like: every move scrolls the directory by the finger delta.
                 const int dyBefore=touch.touches[0].y-cloudTouch.lastY;
@@ -1292,7 +1293,7 @@ int main() {
             const bool releasedTap = !touching && touchHeld && cloudTouch.active && !cloudTouch.dragged;
             const int tapX = cloudTouch.startX, tapY = cloudTouch.startY;
             if (!touching && cloudTouch.active) cloudTouch.end();
-            if (!cloudDrag && (buttons || releasedTap)) downloads.input(buttons,releasedTap,tapX,tapY);
+            if (!cloudDrag && (buttons || releasedTap)) downloads.input(buttons,releasedTap,tapX,tapY,releasedTap && Clock::now()-downloadTouchStart>std::chrono::milliseconds(480));
             touchHeld=touching;
             if(downloads.sidebarIndex()==2 && (buttons || releasedTap || downloadChanged))
                 scheduleCovers(downloads.visibleCovers(),false,{});

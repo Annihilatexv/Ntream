@@ -587,10 +587,12 @@ bool downloadRanges(CURL* base, const std::string& session, Writer& writer, std:
         std::array<std::uint64_t,kMaxLanes> initial{};
         std::uint64_t resumedBytes = 0;
         for (int i = 0; i < lanes; ++i) {
+            writer.progress.lanes.store(lanes);
             const auto sliceStart = bytes * i / lanes;
             const auto sliceLen = bytes * (i + 1) / lanes - sliceStart;
             parts.push_back({writer, sliceStart, sliceStart + sliceLen - 1, bytes, false, 0, false, {}, probe.etag, false, -1, "", {}, 0});
             auto& part = parts.back();
+            writer.progress.laneSize[i].store(sliceLen);
             part.laneEnd = sliceStart + sliceLen - 1;
             {
                 part.partPath = partialBase + ".seg" + std::to_string(i);
@@ -667,6 +669,8 @@ bool downloadRanges(CURL* base, const std::string& session, Writer& writer, std:
                     if (failed) break;
                 }
                 result = curl_multi_perform(multi.get(), &running);
+                writer.progress.activeRequests.store(running);
+                for(int j=0;j<lanes;++j)writer.progress.laneBytes[j].store(parts[j].flushed);
 #ifdef NTREAM_SWITCH
                 const auto now=std::chrono::steady_clock::now();
                 const double sampleSeconds=std::chrono::duration<double>(now-lastSample).count();
@@ -681,7 +685,7 @@ bool downloadRanges(CURL* base, const std::string& session, Writer& writer, std:
                         int laneRetries=0;
                         for(int i=0;i<lanes;++i)laneRetries+=retries[i];
                         const double sdSeconds=std::chrono::duration<double>(writer.rangeWriteTime-previousWriteTime).count();
-                        std::fprintf(log,"Ntream 0.4.2 | %d lanes, %d running, %d retries, %ld new connections | %.0f B/s | %s | SD writes %.1f%%\n",
+                        std::fprintf(log,"Ntream 0.4.8 | %d lanes, %d running, %d retries, %ld new connections | %.0f B/s | %s | SD writes %.1f%%\n",
                             lanes,running,laneRetries,connections,(writer.written-sampledBytes)/sampleSeconds,
                             "segment files",100*sdSeconds/sampleSeconds);
                         std::fprintf(log,"file=%llu bytes | elapsed=%.1fs | window=16 MiB | lane B/s:",
@@ -912,6 +916,8 @@ static DownloadResult transferFile(const std::string& url,const std::string& dir
     // (app exit, network drop, cancel, failure) resumes into the exact same
     // .part / .seg files instead of starting from slot zero every time.
     const auto partial=downloadPartialPath(directory,name,progress.sourceId);
+    progress.fallback.store(false);progress.lanes.store(0);progress.activeRequests.store(0);
+    progress.merging.store(false);progress.merged.store(0);
     progress.received.store(savedDownloadBytes(partial,expected));
     if(session && expected && progress.received.load()==expected && completeSegments(partial,expected))
         return finishSegments(directory,name,progress);
@@ -995,7 +1001,7 @@ static DownloadResult transferFile(const std::string& url,const std::string& dir
         const auto host = std::string_view(url).substr(8, hostEnd - 8);
         const auto isQuark = host == "quark.cn" ||
             (host.size() > 9 && host.substr(host.size() - 9) == ".quark.cn");
-        option(CURLOPT_USERAGENT,session && isQuark ? kQuarkDriveUserAgent : "Ntream/0.4.2");
+        option(CURLOPT_USERAGENT,session && isQuark ? kQuarkDriveUserAgent : "Ntream/0.4.8");
         option(CURLOPT_HEADERFUNCTION,&recordResponse);
         option(CURLOPT_HEADERDATA,&writer);
         option(CURLOPT_WRITEFUNCTION,&receive);
@@ -1004,6 +1010,7 @@ static DownloadResult transferFile(const std::string& url,const std::string& dir
         option(CURLOPT_XFERINFOFUNCTION,&transferProgress);
         option(CURLOPT_XFERINFODATA,&writer);
         if (!caFile.empty()) option(CURLOPT_CAINFO,caFile.c_str());
+        if(!tryRange){progress.lanes.store(1);progress.activeRequests.store(1);}
         if (setup == CURLE_OK && tryRange)
             ranged = downloadRanges(curl, *session, writer, expected, speeds, partial);
         if (ranged) {
@@ -1028,6 +1035,7 @@ static DownloadResult transferFile(const std::string& url,const std::string& dir
                     code = CURLE_ABORTED_BY_CALLBACK;
                 } else {
                     removeResumeFiles(partial);
+                    progress.fallback.store(true);progress.lanes.store(1);progress.activeRequests.store(1);
                     code = setup == CURLE_OK ? performTransfer(curl, progress, writer.writePaused) : setup;
                     curl_easy_getinfo(curl,CURLINFO_RESPONSE_CODE,&status);
                 }
@@ -1095,7 +1103,7 @@ static DownloadResult transferFile(const std::string& url,const std::string& dir
 #ifdef NTREAM_SWITCH
     if (session && !progress.cancel.load() && (error.empty() || tryRange)) {
         if (auto* log = std::fopen("sdmc:/switch/Ntream/download-speed.log", "w")) {
-            std::fprintf(log, "Ntream 0.4.2\nMode: %s\nCompleted: %d\nRanges: %d\n",
+            std::fprintf(log, "Ntream 0.4.8\nMode: %s\nCompleted: %d\nRanges: %d\n",
                 ranged ? (speeds.lanes == 3 ? "three ranges" : speeds.lanes == 2 ? "two ranges" : "one range") :
                     tryRange ? "single fallback" : "single",
                 error.empty() ? 1 : 0, speeds.lanes);
@@ -1129,7 +1137,7 @@ static DownloadResult transferFile(const std::string& url,const std::string& dir
 #ifdef NTREAM_SWITCH
             // Keep only the latest failed transfer. Never write request headers or URLs.
             if (auto* log = std::fopen("sdmc:/switch/Ntream/download-diagnostic.log", "w")) {
-                std::fprintf(log, "Ntream 0.4.2%s\nResponse statuses:", summary.c_str());
+                std::fprintf(log, "Ntream 0.4.8%s\nResponse statuses:", summary.c_str());
                 for (std::size_t i = 0; i < writer.responseCount; ++i)
                     std::fprintf(log, " %ld", writer.responses[i]);
                 std::fprintf(log, "\nExpected bytes: %llu\nWritten bytes: %llu\n",

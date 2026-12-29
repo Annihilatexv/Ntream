@@ -154,6 +154,10 @@ int main(int argc, char** argv) {
         const auto name = endpoint + ".bin";
         check(ntream::downloadAuthorizedHttps(base+endpoint,dir,name,transfer,scoped,rangeFixture.size(),ca).ok(),
               "range transfer or safe fallback");
+        if(endpoint=="range")check(transfer.lanes.load()>1 && !transfer.fallback.load() &&
+            transfer.laneSize[0].load()>0,"expose negotiated range layout");
+        if(endpoint=="range-ignored")check(transfer.lanes.load()==1 && transfer.fallback.load(),
+            "report fallback after ignored range");
         std::ifstream file(dir+"/"+name,std::ios::binary);
         const std::string payload((std::istreambuf_iterator<char>(file)),{});
         check(payload == rangeFixture && !exists(name+".ntream.part"), "range payload and cleanup");
