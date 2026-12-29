@@ -1,5 +1,4 @@
 #pragma once
-#include <algorithm>
 #include <string>
 #include <vector>
 #include <utility>
@@ -18,44 +17,39 @@ inline LibraryCaption libraryCaption(std::string raw,const std::string& version)
         if(begin==text.npos)return std::string{};
         return text.substr(begin,text.find_last_not_of(" \t\r\n")-begin+1);
     };
-    auto add=[&](std::string text){
-        if(!text.empty() && std::find(out.tags.begin(),out.tags.end(),text)==out.tags.end())
-            out.tags.push_back(std::move(text));
-    };
+    std::string edition,language;
+    bool dlc=false;
     for(std::size_t i=0;(i=raw.find("｜",i))!=raw.npos;++i)raw.replace(i,3,"|");
     const auto split=raw.find('|');
     out.name=trim(raw.substr(0,split));
-    std::vector<std::string> extra;
     auto metadata=[&](std::string token,bool explicitVersion){
         token=trim(token);
         if(token.empty())return false;
         std::string upper=token;
         for(auto& c:upper)if(c>='a'&&c<='z')c-=32;
-        const auto dlc=upper.find("DLC");
-        if(dlc!=upper.npos){
-            auto start=dlc;
-            while(start&&upper[start-1]>='0'&&upper[start-1]<='9')--start;
-            add(start==dlc?"DLC":upper.substr(start,dlc-start)+" DLC");
-            return true;
+        bool recognized=false;
+        if(token.find("移植")!=token.npos){edition="移植";recognized=true;}
+        else if(token.find("原版")!=token.npos){if(edition.empty())edition="原版";recognized=true;}
+        if(upper.find("DLC")!=upper.npos){
+            if(upper.find("无DLC")==upper.npos&&upper!="0DLC")dlc=true;
+            recognized=true;
         }
+        if(token.find("中文")!=token.npos||token.find("汉化")!=token.npos||
+           token=="简中"||token=="繁中"||token=="简繁中"){
+            language="中文";recognized=true;
+        }else if(token=="英文"||token=="英语"||token=="日文"||token=="日语"||token=="多语言"||token=="多国语言"){
+            if(language.empty())language=token=="多国语言"?"多语言":token;
+            recognized=true;
+        }
+        if(recognized)return true;
+        // Remove known metadata from the caption without displaying more badges.
         const auto first=token.find_first_of("0123456789");
         if(first!=token.npos && (explicitVersion || token.find("升补")!=token.npos ||
            token.find("补丁")!=token.npos || token.find("更新")!=token.npos ||
-           (first==1&&upper[0]=='V') || (first==0&&token.find('.')!=token.npos))){
-            auto end=token.find_first_not_of("0123456789.",first);
-            auto number=token.substr(first,end-first);
-            while(!number.empty()&&number.back()=='.')number.pop_back();
-            add("v"+number);return true;
-        }
-        if(upper=="NSP"||upper=="NSZ"||upper=="XCI"||upper=="XCZ"){add(upper);return true;}
-        if(token.find("中文")!=token.npos||token.find("汉化")!=token.npos||
-           token=="日版"||token=="美版"||token=="欧版"||token=="港版"||token=="英文"){
-            add(token);return true;
-        }
-        if(token=="本体"||token=="原版"||token=="整合版"||token=="魔改"||token=="金手指"||token=="更新补丁"){
-            extra.push_back(token);return true;
-        }
-        return false;
+           (first==1&&upper[0]=='V') || (first==0&&token.find('.')!=token.npos)))return true;
+        return upper=="NSP"||upper=="NSZ"||upper=="XCI"||upper=="XCZ"||
+            token=="日版"||token=="美版"||token=="欧版"||token=="港版"||
+            token=="本体"||token=="整合版"||token=="魔改"||token=="金手指"||token=="更新补丁";
     };
     // Only unwrap recognized metadata at the edges. Preserve subtitle punctuation.
     for(const auto& pair: {std::pair<std::string,std::string>{"【","】"},{"[","]"},{"（","）"},{"(",")"}}){
@@ -83,8 +77,10 @@ inline LibraryCaption libraryCaption(std::string raw,const std::string& version)
             i=end+1;
         }
     }
-    if(!version.empty()&&!metadata(version,true))add(trim(version));
-    for(const auto& text:extra)add(text);
+    if(!version.empty())metadata(version,true);
+    if(!edition.empty())out.tags.push_back(edition);
+    if(!language.empty())out.tags.push_back(language);
+    if(dlc)out.tags.push_back("DLC");
     if(out.name.empty())out.name=trim(raw);
     return out;
 }

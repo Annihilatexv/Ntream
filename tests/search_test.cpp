@@ -17,13 +17,17 @@ int main() {
     {
         const auto card=libraryCaption("星海物语 曙光|日版中文|本体+16.0.2升补+273DLC|NSZ|原版|","v16.0.2");
         check(card.name=="星海物语 曙光" && card.tags==std::vector<std::string>{
-            "日版中文","v16.0.2","273 DLC","NSZ","本体","原版"},"card separates title and deduplicates badges");
+            "原版","中文","DLC"},"card separates title and deduplicates badges");
         const auto bilingual=libraryCaption("【官方中文】雨夜（序章）｜本体＋v2.1｜NSP","");
-        check(bilingual.name=="雨夜（序章）"&&bilingual.tags.size()==4,"card preserves subtitle and handles wide separators");
+        check(bilingual.name=="雨夜（序章）"&&bilingual.tags==std::vector<std::string>{"中文"},"card preserves subtitle and handles wide separators");
         check(libraryCaption("Project 2 + Echo [Encore]","").name=="Project 2 + Echo [Encore]","card retains meaningful punctuation");
         check(libraryCaption("Example [NSP]","").name=="Example","card strips format suffix");
         check(libraryCaption("星河|别名|","").tags.empty(),"card avoids unrecognized alias badges");
     }
+    check(libraryCaption("星海|PC移植版|汉化|含dlc|DLC|NSP","v1.2").tags==
+          std::vector<std::string>{"移植","中文","DLC"},"compact port badges");
+    check(libraryCaption("星海|日版|NSZ|本体+更新补丁|无DLC","v3.0").tags.empty(),"no inferred language or extra badges");
+    check(libraryCaption("星海|英文|原版","").tags==std::vector<std::string>{"原版","英文"},"language and edition order");
     auto read = [](const std::string& path) {
         std::ifstream file(path);
         if (!file) throw std::runtime_error("Missing fixture");

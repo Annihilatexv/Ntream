@@ -2,6 +2,7 @@
 #include "ui.hpp"
 #include "share_names.hpp"
 #include "library_caption.hpp"
+#include "filename_layout.hpp"
 #include "theme.hpp"
 #include "settings.hpp"
 #include "favorites.hpp"
@@ -30,7 +31,7 @@
 
 namespace {
 using namespace ntream;
-constexpr const char* Version = "0.4.11";
+constexpr const char* Version = "0.4.12";
 std::string readFile(const std::string& path, std::size_t limit) {
     std::ifstream file(path, std::ios::binary);
     if (!file) throw std::runtime_error("Cannot open configuration/resource file");
@@ -327,7 +328,7 @@ int main() {
     if (!ui.initialize()) {
         ui.close();
         consoleInit(nullptr);
-        std::printf("Ntream v0.4.11: graphics/shared font initialization failed. Press + to exit.\n");
+        std::printf("Ntream v0.4.12: graphics/shared font initialization failed. Press + to exit.\n");
         padConfigureInput(1, HidNpadStyleSet_NpadStandard);
         PadState fallbackPad;
         padInitializeDefault(&fallbackPad);
@@ -2345,19 +2346,14 @@ int main() {
                     if (ntream::favorites::has(favoriteGames,games[i])) ui.themedIcon(x+8,y+8,15,ntream::theme::gold);
                     const auto caption=ntream::libraryCaption(games[i].title,games[i].version);
                     const auto& title=caption.name;
-                    // Fit labels to the actual font metrics. Keep the top of the artwork clear.
-                    const int right=x+coverW-8;
-                    int edge[]={right,right};
-                    for(const auto& label:caption.tags){
-                        const int w=ui.textWidth(label,13)+12;
-                        for(int row=0;row<(coverH>=100?2:1);++row){
-                            if(edge[row]-w<x+10)continue;
-                            const int tx=edge[row]-w,ty=y+coverH-27-24*row;
-                            ui.roundRect(tx,ty,w,21,6,theme::sidebar,236);
-                            ui.text(tx+6,ty+2,label,13,theme::textPrimary,w-10);
-                            edge[row]=tx-4;
-                            break;
-                        }
+                    int edge=x+coverW-7;
+                    for(auto it=caption.tags.rbegin();it!=caption.tags.rend();++it){
+                        const int w=ui.textWidth(*it,13)+10;
+                        if(edge-w<x+7)break;
+                        const int tx=edge-w,ty=y+coverH-25;
+                        ui.roundRect(tx,ty,w,19,5,theme::sidebar,226);
+                        ui.text(tx+5,ty+1,*it,13,theme::textPrimary,w-8);
+                        edge=tx-3;
                     }
                     size_t cut=0;int labelPixels=0;
                     while(cut<title.size()){
@@ -2367,9 +2363,19 @@ int main() {
                         if(labelPixels>cellW-20)break;
                         cut=next;
                     }
-                    const auto secondary=title.substr(cut);
-                    ui.text(x+10,y+coverH+(secondary.empty()?12:3),title.substr(0,cut),17,textPrimary,cellW-20);
-                    if(!secondary.empty())ui.filename(x+10,y+coverH+24,secondary,16,textPrimary,cellW-20);
+                    auto primary=title.substr(0,cut);
+                    while(!primary.empty()&&primary.back()==' ')primary.pop_back();
+                    while(cut<title.size()&&title[cut]==' ')++cut;
+                    const auto centered=[&](const std::string& line,int top,int size){
+                        const int w=ui.textWidth(line,size);
+                        ui.text(x+(cellW-w)/2,top,line,size,textPrimary,cellW-20);
+                    };
+                    centered(primary,y+coverH+(cut==title.size()?12:3),17);
+                    if(cut<title.size()){
+                        const auto second=ntream::shortenFilename(title.substr(cut),cellW-20,
+                            [&](std::string_view part){return ui.textWidth(std::string(part),16);});
+                        centered(second,y+coverH+24,16);
+                    }
                 }
                 if (games.empty() && (!busy() || favoritesOnly)) {
                     ui.emptyState(theme::contentX+40,240,theme::contentW-80,favoritesOnly?15:1,favoritesOnly?"暂无收藏":"暂无结果",favoritesOnly ? "打开游戏详情，点击收藏或按下右摇杆 R3" : !loaded.empty() && !loaded.front().error.empty() ?
