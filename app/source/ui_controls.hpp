@@ -13,7 +13,7 @@ namespace controls {
 inline constexpr UiBox shareBack{426,520,274,50},shareNext{720,520,274,50},
     folderSelect{426,520,568,50},shareChange{872,168,122,38},shareAll{820,224,174,38},
     downloadBack{440,476,310,56},downloadNext{770,476,330,56},
-    inspectionBack{440,476,660,56},detailsBack{444,510,680,48},sliderDone{824,421,152,51},
+    inspectionBack{440,476,660,56},detailsBack{444,510,680,48},
     cloudBack{490,490,222,54},cloudNext{724,490,336,54},cloudDetails{490,490,570,54},
     settingsBack{374,454,300,48},settingsNext{692,454,430,48};
 }

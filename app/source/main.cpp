@@ -29,7 +29,7 @@
 
 namespace {
 using namespace ntream;
-constexpr const char* Version = "0.4.9";
+constexpr const char* Version = "0.4.10";
 std::string readFile(const std::string& path, std::size_t limit) {
     std::ifstream file(path, std::ios::binary);
     if (!file) throw std::runtime_error("Cannot open configuration/resource file");
@@ -326,7 +326,7 @@ int main() {
     if (!ui.initialize()) {
         ui.close();
         consoleInit(nullptr);
-        std::printf("Ntream v0.4.9: graphics/shared font initialization failed. Press + to exit.\n");
+        std::printf("Ntream v0.4.10: graphics/shared font initialization failed. Press + to exit.\n");
         padConfigureInput(1, HidNpadStyleSet_NpadStandard);
         PadState fallbackPad;
         padInitializeDefault(&fallbackPad);
@@ -354,7 +354,7 @@ int main() {
     const bool romfsReady = R_SUCCEEDED(romfsInit());
     DownloadCenter downloads(networkReady);
     auto appSettings=settings::load();
-    bool settingsOpen=false, concurrencyOpen=false, sliderTracking=false, settingsSaved=true;
+    bool settingsOpen=false, settingsSaved=true;
     downloads.setParallelDownloads(appSettings.parallelDownloads);
     auto saveSettings=[&]{
         settingsSaved=settings::save(ntream::theme::current(),appSettings.parallelDownloads);
@@ -912,7 +912,7 @@ int main() {
     // Used by both touch taps and the left-stick cycle, so both stay in sync
     // and the sidebar highlight always follows the visible page.
     auto switchSidebarTab=[&](int tab) {
-        concurrencyOpen=sliderTracking=false;
+
         settingsOpen=tab==3;
         if(settingsOpen){downloads.hide();detail=false;dirty=true;return;}
         if (downloads.open()) downloads.dismissCloudMenu();
@@ -1051,7 +1051,7 @@ int main() {
                     touch.touches[0].y=pointerY;
                 }
                 pointerChanged=downloads.pointer(mouseVisible?pointerX:-1,mouseVisible?pointerY:-1);
-                if(wheel && !touching && !concurrencyOpen){
+                if(wheel && !touching){
                     if(downloads.overFilters() && downloads.sidebarNavigationReady())
                         buttons|=wheel>0?HidNpadButton_L:HidNpadButton_R;
                     else buttons|=wheel>0?HidNpadButton_Up:HidNpadButton_Down;
@@ -1095,9 +1095,9 @@ int main() {
         const bool vertical=!sidebarStickHeld && std::abs(stick.y)>20000 && std::abs(stick.y)>std::abs(stick.x);
         if(vertical) sidebarStickHeld=true;
         const bool settingsModal=settingsOpen && (showLicenses||confirmClear||confirmDefaults);
-        const bool blockChrome=settingsModal||concurrencyOpen||filterOpen||pageJumpOpen||loginOpen||
+        const bool blockChrome=settingsModal||filterOpen||pageJumpOpen||loginOpen||
             shareMenuOpen||shareActionOpen||shareDirOpen||screenshotViewer||!downloads.sidebarNavigationReady();
-        const bool canNavigate=!settingsModal && !concurrencyOpen && !detail && !filterOpen && !pageJumpOpen && !loginOpen &&
+        const bool canNavigate=!settingsModal && !detail && !filterOpen && !pageJumpOpen && !loginOpen &&
             !shareActionOpen && !shareDirOpen && !shareMenuOpen && downloads.sidebarNavigationReady();
         if(canNavigate && (vertical || (buttons & HidNpadButton_StickL))){
             const int direction=vertical && stick.y>0?-1:1;
@@ -1254,31 +1254,17 @@ int main() {
             if(!showLicenses && !confirmClear && !confirmDefaults)downloads.drawCompletion(ui);
             ui.end();dirty=true;svcSleepThread(33000000);continue;
         }
-        if(downloads.open() && downloads.sidebarIndex()==2 && downloads.sidebarNavigationReady() &&
-            (concurrencyOpen || downloads.takeSliderRequest())){
-            if(buttons&HidNpadButton_Plus)break;
-            if(!concurrencyOpen){concurrencyOpen=true;sliderTracking=false;}
-            else {
-                auto value=appSettings.parallelDownloads;
-                if(buttons&HidNpadButton_Left)--value;
-                if(buttons&HidNpadButton_Right)++value;
-                if(newTouch)sliderTracking=touchX>=525 && touchX<=955 && touchY>=312 && touchY<=383;
-                if(touching && sliderTracking)value=1+(int(touch.touches[0].x)-540+50)/100;
-                if(!touching)sliderTracking=false;
-                value=std::clamp(value,1,5);
-                if(value!=appSettings.parallelDownloads){appSettings.parallelDownloads=value;downloads.setParallelDownloads(value);}
-                if((buttons&(HidNpadButton_A|HidNpadButton_B)) ||
-                    (newTouch && controls::sliderDone.contains(touchX,touchY))){
-                    concurrencyOpen=false;saveSettings();
-                }
-            }
-            downloads.draw(ui,Version,concurrencyOpen,settingsSaved);
-            touchHeld=touching;svcSleepThread(33000000);continue;
-        }
         if (downloads.open()) {
             if (buttons & HidNpadButton_Plus) break;
             if (!blockChrome && newTouch && touchX>=1210 && touchX<1266 && touchY>=10 && touchY<78) {
                 toggleTheme();dirty=true;touchHeld=touching;downloads.draw(ui, Version);svcSleepThread(16000000);continue;
+            }
+            if(downloads.sliderTouch(newTouch,touching,touching?int(touch.touches[0].x):0,touching?int(touch.touches[0].y):0)){
+                cloudTouch.end();touchHeld=touching;
+                if(!touching&&appSettings.parallelDownloads!=downloads.parallelLimit()){
+                    appSettings.parallelDownloads=downloads.parallelLimit();saveSettings();
+                }
+                downloads.draw(ui,Version,settingsSaved);svcSleepThread(16000000);continue;
             }
             if (touching && !touchHeld) {downloadTouchStart=Clock::now();downloads.beginScroll(touch.touches[0].x,touch.touches[0].y);cloudTouch.begin(touch.touches[0].x,touch.touches[0].y);}
             else if (touching && touchHeld && cloudTouch.active) {
@@ -1306,11 +1292,14 @@ int main() {
             }else taskHeld=false;
             if (!cloudDrag && (buttons || releasedTap)) downloads.input(buttons,releasedTap,tapX,tapY,
                 longAction||(releasedTap && Clock::now()-downloadTouchStart>std::chrono::milliseconds(480)));
+            if(appSettings.parallelDownloads!=downloads.parallelLimit()){
+                appSettings.parallelDownloads=downloads.parallelLimit();saveSettings();
+            }
             touchHeld=touching;
             if(downloads.sidebarIndex()==2 && (buttons || releasedTap || downloadChanged))
                 scheduleCovers(downloads.visibleCovers(),false,{});
             if (!downloads.open()) dirty=true;
-            else if (buttons || newTouch || releasedTap || downloadChanged || cloudDrag || pointerChanged) downloads.draw(ui, Version);
+            else if (buttons || newTouch || releasedTap || downloadChanged || cloudDrag || pointerChanged) downloads.draw(ui, Version,settingsSaved);
             svcSleepThread(16000000);
             continue;
         }

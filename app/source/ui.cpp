@@ -491,6 +491,7 @@ int SearchUi::hintRow(int x, int y, const std::string& hint) {
         else if(match("ZL/ZR ")){ drawCap("ZL",26,22); drawCap("ZR",26,22); drewCap=true; }
         else if(match("←/→ ")){ drawCap("←",22,22); drawCap("→",22,22); drewCap=true; }
         else if(match("↑/↓ ")){ drawCap("↑",22,22); drawCap("↓",22,22); drewCap=true; }
+        else if(match("R3 ")){ drawCap("R3",28,22); drewCap=true; }
         else if(match("L ")){ drawCap("L",22,22); drewCap=true; }
         else if(match("R ")){ drawCap("R",22,22); drewCap=true; }
         else if(match("ZL ")){ drawCap("ZL",26,22); drewCap=true; }
