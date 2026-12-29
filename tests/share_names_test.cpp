@@ -2,6 +2,18 @@
 #include <cassert>
 
 int main(){
+    ntream::ShareNamePages compact;
+    auto showCompact=[&](std::size_t focus){
+        compact.show(focus,23,134,574,722,17,40,[](std::size_t i){
+            return i==11?std::string(200,'x'):std::string("file.nsp");
+        },[](const std::string&,int){return 9;});
+    };
+    showCompact(0);
+    assert(compact.end==11&&compact.hit(555)==10);
+    showCompact(11);
+    assert(compact.first==11&&compact.rows[11].lines.size()==3);
+    showCompact(22);
+    assert(compact.end==23&&compact.previous==11);
     ntream::ShareNamePages pages;
     std::vector<std::string> names(5,"short.nsp");
     names.push_back(std::string(255,'X'));

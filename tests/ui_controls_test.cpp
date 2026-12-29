@@ -19,6 +19,28 @@ static void checkPair(UiBox left, UiBox right) {
 int main(){
     using namespace controls;
     checkPair(shareBack,shareNext);
+    checkPair(shareSave,shareDownload);
+    checkPair(shareAll,shareView);
+    checkPair(sharePrev,shareMore);
+    for(auto bounds:{shareFiles,UiBox{188,202,1080,440},UiBox{78,202,1190,440}}){
+        FileGrid grid{bounds};
+        for(int i=0;i<FileGrid::capacity;++i){
+            const auto c=grid.cell(i);
+            assert(grid.hit(c.x,c.y)==i);
+            assert(grid.hit(c.x+c.w-1,c.y+c.h-1)==i);
+            assert(grid.hit(c.x+c.w,c.y)==-1);
+        }
+        assert(grid.hit(bounds.x,bounds.y+bounds.h)==-1);
+    }
+    assert(FileGrid::move(19,21,0,1)==20);
+    assert(FileGrid::move(20,21,0,-1)==15);
+    assert(FileGrid::move(4,21,1,0)==4);
+    assert(FileGrid::move(0,0,1,0)==0);
+    for(std::size_t n=1;n<=100;++n)for(std::size_t i=0;i<n;++i)
+        for(int d:{-1,1}){
+            assert(FileGrid::move(i,n,d,0)<n);
+            assert(FileGrid::move(i,n,0,d)<n);
+        }
     checkPair(downloadBack,downloadNext);
     checkPair(cloudBack,cloudNext);
     checkPair(settingsBack,settingsNext);

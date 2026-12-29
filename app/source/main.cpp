@@ -31,7 +31,7 @@
 
 namespace {
 using namespace ntream;
-constexpr const char* Version = "0.4.12";
+constexpr const char* Version = "0.4.13";
 std::string readFile(const std::string& path, std::size_t limit) {
     std::ifstream file(path, std::ios::binary);
     if (!file) throw std::runtime_error("Cannot open configuration/resource file");
@@ -328,7 +328,7 @@ int main() {
     if (!ui.initialize()) {
         ui.close();
         consoleInit(nullptr);
-        std::printf("Ntream v0.4.12: graphics/shared font initialization failed. Press + to exit.\n");
+        std::printf("Ntream v0.4.13: graphics/shared font initialization failed. Press + to exit.\n");
         padConfigureInput(1, HidNpadStyleSet_NpadStandard);
         PadState fallbackPad;
         padInitializeDefault(&fallbackPad);
@@ -660,6 +660,10 @@ int main() {
     std::size_t previewDirectory=ntream::QuarkShareRoot, previewCursor=0;
     bool previewRequested=false, confirmShareSave=false;
     ntream::ShareNamePages previewNames,dirNames;
+    bool shareGrid=false;
+    constexpr FileGrid gridPreview{controls::shareFiles};
+    auto shareFirstRow=[&](){return shareGrid?previewCursor/FileGrid::capacity*FileGrid::capacity:previewNames.first;};
+    auto shareNextRow=[&](){return shareGrid?shareFirstRow()+FileGrid::capacity:previewNames.end;};
     auto measureName=[&](const std::string& glyph,int size){return ui.textWidth(glyph,size);};
     auto drawName=[&](const ntream::ShareNameRow& row,int x,int width,std::uint32_t color){
         int y=row.top+(row.height-4-int(row.lines.size())*(row.size+4))/2;
@@ -1382,9 +1386,10 @@ int main() {
             } else if (touching && touchHeld && shareTouch.active) {
                 shareTouch.move(touch.touches[0].x, touch.touches[0].y);
                 if (!confirmShareSave && shareTouch.dragged && shareTouch.accumY!=0) {
-                    const int step=shareTouch.accumY/44;
+                    const int pitch=shareActionOpen&&shareGrid?72:44;
+                    const int step=shareTouch.accumY/pitch;
                     if (step!=0) {
-                        shareTouch.accumY-=step*44;
+                        shareTouch.accumY-=step*pitch;
                         if (shareDirOpen && !shareDirEntries.empty()) {
                             shareDirSelected=static_cast<std::size_t>(std::clamp(
                                 static_cast<int>(shareDirSelected)+step,0,static_cast<int>(shareDirEntries.size())-1));
@@ -1393,7 +1398,7 @@ int main() {
                             const auto rows=previewRows();
                             if (!rows.empty()) {
                                 const auto next=static_cast<std::size_t>(std::clamp(
-                                    static_cast<int>(previewCursor)+step,0,static_cast<int>(rows.size())-1));
+                                    static_cast<int>(previewCursor)+step*(shareGrid?FileGrid::columns:1),0,static_cast<int>(rows.size())-1));
                                 previewCursor=next;
                                 dirty=true;
                             }
@@ -1426,26 +1431,29 @@ int main() {
                     } else if (shareActionOpen) {
                         if (shareJob.active) { dirty=true; } else if(controls::shareChange.contains(x,y))openShareDir();
                         else if(controls::shareAll.contains(x,y))buttons|=HidNpadButton_Y;
-                        else if(x>=418&&x<710&&y>=218&&y<268&&(!shareJob.preview.error.empty()||downloads.quarkSession().empty()))buttons|=HidNpadButton_A;
-                        else if (x>=418 && x<1006 && y>=276 && y<496 && !shareJob.active) {
+                        else if(controls::shareView.contains(x,y))buttons|=HidNpadButton_StickR;
+                        else if(controls::shareSave.contains(x,y))buttons|=HidNpadButton_L;
+                        else if(controls::shareDownload.contains(x,y))buttons|=HidNpadButton_R;
+                        else if(!controls::sharePanel.contains(x,y))buttons|=HidNpadButton_B;
+                        else if(!shareJob.preview.error.empty()||downloads.quarkSession().empty()){
+                            if(controls::shareFiles.contains(x,y))buttons|=HidNpadButton_A;
+                        }else if(controls::shareFiles.contains(x,y)){
                             const auto rows=previewRows();
-                            const auto row=previewNames.hit(y);
-                            if(row<previewNames.end && row<rows.size()) {
-                                previewCursor=row;
-                                if(x<548)togglePreview(rows[row]);else {
-                                    if(shareJob.preview.nodes[rows[row]].entry.directory) enterPreviewFolder(rows[row]);
-                                    else togglePreview(rows[row]);
-                                }
+                            const int slot=gridPreview.hit(x,y);
+                            const auto i=shareGrid?(slot<0?rows.size():shareFirstRow()+slot):previewNames.hit(y);
+                            if(i<rows.size()&&i<shareNextRow()){
+                                previewCursor=i;
+                                const bool check=shareGrid?(x<gridPreview.cell(slot).x+44&&y<gridPreview.cell(slot).y+44):x<262;
+                                if(!check&&shareJob.preview.nodes[rows[i]].entry.directory)enterPreviewFolder(rows[i]);
+                                else togglePreview(rows[i]);
                                 dirty=true;
                             }
-                        } else if(x>=418 && x<1006 && y>=496 && y<520 && !shareJob.active) {
-                            const auto rows=previewRows();
-                            if(x<710) previewCursor=previewNames.previous;
-                            else if(previewNames.end<rows.size()) previewCursor=previewNames.end;
+                        }else if(controls::sharePrev.contains(x,y)||controls::shareMore.contains(x,y)){
+                            if(controls::sharePrev.contains(x,y)&&shareFirstRow())
+                                previewCursor=shareGrid?shareFirstRow()-FileGrid::capacity:previewNames.previous;
+                            else if(controls::shareMore.contains(x,y)&&shareNextRow()<previewRows().size())previewCursor=shareNextRow();
                             dirty=true;
-                        } else if(controls::shareBack.contains(x,y))buttons|=HidNpadButton_L;
-                        else if(controls::shareNext.contains(x,y))buttons|=HidNpadButton_R;
-                        else if (!UiBox{400,106,620,526}.contains(x,y)) buttons|=HidNpadButton_B;
+                        }
                     } else if (shareMenuOpen) {
                         const auto hit=controls::shareIndex(shareChoice,shareLinks.size(),x,y);
                         if(hit<shareLinks.size()){
@@ -1655,7 +1663,14 @@ int main() {
                 } else if(buttons & HidNpadButton_ZL) openShareDir();
                 else if(!shareJob.active) {
                     const auto rows=previewRows();
-                    if(buttons & HidNpadButton_L) confirmSaveOptions(ShareSaveMode::SaveOnly);
+                    if(buttons&HidNpadButton_StickR){shareGrid=!shareGrid;dirty=true;}
+                    else if(shareGrid&&(buttons&(HidNpadButton_Up|HidNpadButton_Down|HidNpadButton_Left|HidNpadButton_Right))){
+                        previewCursor=FileGrid::move(previewCursor,rows.size(),
+                            buttons&HidNpadButton_Left?-1:buttons&HidNpadButton_Right?1:0,
+                            buttons&HidNpadButton_Up?-1:buttons&HidNpadButton_Down?1:0);
+                        dirty=true;
+                    }
+                    else if(buttons & HidNpadButton_L) confirmSaveOptions(ShareSaveMode::SaveOnly);
                     else if(buttons & HidNpadButton_R) confirmSaveOptions(ShareSaveMode::SaveAndDownload);
                     else if((buttons & HidNpadButton_Up) && previewCursor>0){--previewCursor;dirty=true;}
                     else if((buttons & HidNpadButton_Down) && previewCursor+1<rows.size()){++previewCursor;dirty=true;}
@@ -2457,7 +2472,7 @@ int main() {
                 const auto card=ntream::theme::card,cardAlt=ntream::theme::cardElevated;
                 const auto lineColor=ntream::theme::separator;
                 // Shared icons and checkbox are drawn via SearchUi::fileIcon/checkBox.
-                ui.dialog({400,106,620,526});
+                ui.dialog(shareActionOpen&&!confirmShareSave&&!shareDirOpen?controls::sharePanel:UiBox{400,106,620,526});
                 const auto session=downloads.quarkSession();
                 std::size_t count=0;
                 std::uint64_t bytes=0;
@@ -2520,70 +2535,63 @@ int main() {
                     ui.button(controls::folderSelect,"Y  选择当前目录",shareDirLoaded&&!dirJob.active?ButtonTone::Primary:ButtonTone::Disabled);
                     ui.text(426,580,"↑/↓ 选择   A 进入文件夹   B 返回",16,muted,560);
                 } else if(shareActionOpen){
-                    ui.dialogTitle(426,119,570,"分享文件",2);
-                    // Save target card (not an option row, so never scrolls)
-                    ui.roundRect(418,162,588,50,ntream::theme::radiusSmall,card);
-                    ui.rect(418,162,4,50,accent);
-                    ui.button(controls::shareChange,"ZL  更改",ButtonTone::Neutral);
-                    const bool legacyPath=saveTarget.fid!=std::string("0") && saveTarget.name.compare(0,std::string("根目录 / ").size(),"根目录 / ")!=0;
-                    const auto pathText="保存到  "+saveTarget.name+(legacyPath?"（更改以显示完整路径）":"");
-                    ui.filename(434,175,pathText,19,white,430);
-
-                    // Folder / toolbar card
                     const bool all=count&&std::all_of(shareJob.selected.begin(),shareJob.selected.end(),[](bool b){return b;});
-                    ui.roundRect(418,218,588,50,ntream::theme::radiusSmall,cardAlt);
-                    ui.text(646,128,selection,17,count?accent:muted,348,true);
+                    ui.dialogTitle(212,34,275,"分享文件",2);
+                    ui.text(480,42,selection,17,count?accent:muted,348,true);
                     ui.button(controls::shareAll,all?"Y  清空选择":"Y  全选分享",shareJob.active||shareJob.selected.empty()?ButtonTone::Disabled:ButtonTone::Neutral);
-                    if(shareJob.active)ui.text(434,232,shareJob.previewOnly?"正在读取分享列表…":"正在转存，请稍候…",17,muted,268);
-                    else if(!shareJob.preview.error.empty())ui.filename(434,232,"A 重试 · "+shareJob.preview.error,17,theme::danger,268);
-                    else if(downloads.quarkSessionPending())ui.text(434,232,"正在验证夸克登录…",19,muted,380);
-                    else if(session.empty())ui.button({418,218,292,50},"A  前往我的网盘登录",ButtonTone::Primary);
-                    else {
+                    ui.viewToggle(controls::shareView,shareGrid,"R3");
+                    ui.roundRect(210,84,828,40,9,cardAlt);
+                    ui.filename(224,93,"保存到  "+saveTarget.name,16,muted,800);
+                    ui.button(controls::shareChange,"ZL  更改",ButtonTone::Neutral);
+                    const bool loaded=!shareJob.active&&shareJob.preview.error.empty()&&!downloads.quarkSessionPending()&&!session.empty();
+                    if(!loaded){
+                        if(shareJob.active)ui.text(440,324,shareJob.previewOnly?"正在读取分享列表…":"正在转存，请稍候…",19,muted,560);
+                        else if(!shareJob.preview.error.empty())ui.filename(268,324,"A 重试 · "+shareJob.preview.error,18,theme::danger,820);
+                        else if(downloads.quarkSessionPending())ui.text(440,324,"正在验证夸克登录…",19,muted,560);
+                        else ui.button({492,320,396,54},"A  前往我的网盘登录",ButtonTone::Primary);
+                    }else{
                         const auto rows=previewRows();
-                        const auto folder=previewDirectory==ntream::QuarkShareRoot?"分享目录":shareJob.preview.nodes[previewDirectory].entry.name;
-                        const auto folderLabel=(shareLinks.size()>1?folder+"（ZR 切换 "+std::to_string(shareChoice+1)+"/"+std::to_string(shareLinks.size())+"）":folder);
-                        ui.filename(434,232,folderLabel,17,white,370);
-
-                        // File list card with separators and accent bar on focus row
-                        ui.roundRect(418,274,588,232,ntream::theme::radiusSmall,card);
-                        previewNames.show(previewCursor,rows.size(),276,496,320,18,44,
-                            [&](std::size_t i){return shareJob.preview.nodes[rows[i]].entry.name;},measureName);
-                        const auto first=previewNames.first;
-                        for(auto i=first;i<previewNames.end;++i) {
+                        if(!shareGrid){
+                            ui.roundRect(210,134,960,440,10,card);
+                            previewNames.show(previewCursor,rows.size(),134,574,722,17,40,
+                                [&](std::size_t i){return shareJob.preview.nodes[rows[i]].entry.name;},measureName);
+                        }
+                        const auto first=shareFirstRow(),end=std::min(rows.size(),shareNextRow());
+                        for(auto i=first;i<end;++i){
                             const auto row=rows[i];
                             const auto& entry=shareJob.preview.nodes[row].entry;
                             const auto mark=previewMark(row);
+                            const int kind=entry.directory?0:ntream::isGamePackageName(entry.name)?1:ntream::isNroName(entry.name)?2:3;
+                            const auto info=entry.directory?std::string("文件夹"):ntream::formatDownloadBytes(entry.bytes);
+                            if(shareGrid){
+                                ui.fileTile(gridPreview.cell(int(i-first)),entry.name,info,kind==0?2:kind==1?14:kind==2?13:12,mark,i==previewCursor);
+                                continue;
+                            }
                             const auto& item=previewNames.rows[i];
-                            const int y=item.top, center=y+(item.height-4)/2;
-                            if(i==previewCursor)ui.row(420,y,584,item.height-4,true);
-                            if(i>first)ui.rect(432,y-2,562,1,theme::separator);
-                            ui.shareCheckBox(432,center-10,mark,accent);
-                            const auto fmt=ntream::gamePackageFormat(entry.name);
-                            const bool nro=!entry.directory && fmt==ntream::GamePackageFormat::Unsupported && ntream::isNroName(entry.name);
-                            ui.fileIcon(460,center-12,entry.directory?0:fmt!=ntream::GamePackageFormat::Unsupported?1:nro?2:3,i==previewCursor);
-                            const char* kindLabel=entry.directory?"目录":
-                                fmt==ntream::GamePackageFormat::Nsp?"NSP":
-                                fmt==ntream::GamePackageFormat::Nsz?"NSZ":
-                                fmt==ntream::GamePackageFormat::Xci?"XCI":
-                                fmt==ntream::GamePackageFormat::Xcz?"XCZ":
-                                nro?"NRO":"文件";
-                            const auto tagColor=entry.directory?theme::gold:
-                                fmt!=ntream::GamePackageFormat::Unsupported?accent:
-                                nro?theme::mint:muted;
-                            ui.text(494,center-10,kindLabel,15,tagColor,52);
-                            drawName(item,552,320,white);
-                            if(entry.directory) ui.icon(960,center-12,18,22,muted);
-                            else ui.text(878,center-10,ntream::formatDownloadBytes(entry.bytes),15,muted,114,true);
+                            const int y=item.top,center=y+(item.height-4)/2;
+                            if(i==previewCursor)ui.row(212,y,956,item.height-4,true);
+                            if(i>first)ui.rect(224,y-2,932,1,theme::separator);
+                            ui.shareCheckBox(224,center-10,mark,accent);
+                            ui.fileIcon(262,center-12,kind,i==previewCursor);
+                            drawName(item,300,722,white);
+                            if(entry.directory)ui.icon(1126,center-10,19,11,muted);
+                            else ui.text(1030,center-10,info,15,muted,122,true);
                         }
-                        if(rows.empty())ui.text(434,375,"目录为空",17,muted,550);
-                        if(first>0){ui.icon(438,498,18,21,accent);ui.text(464,498,"上一页",15,accent,100);}
-                        if(previewNames.end<rows.size()){ui.text(860,498,"下一页",15,accent,100);ui.icon(964,498,18,22,accent);}
+                        if(rows.empty())ui.text(620,342,"目录为空",18,muted,300);
+                        const auto folder=previewDirectory==ntream::QuarkShareRoot?std::string("分享目录"):shareJob.preview.nodes[previewDirectory].entry.name;
+                        const auto source=shareLinks.size()>1?"ZR 切换 "+std::to_string(shareChoice+1)+"/"+std::to_string(shareLinks.size())+"   ·   ":std::string{};
+                        if(shareHint.empty()){
+                            ui.filename(216,580,source+folder+"   ·   "+std::to_string(rows.size())+" 项",15,muted,708);
+                            ui.filename(216,602,shareGrid&&previewCursor<rows.size()?shareJob.preview.nodes[rows[previewCursor]].entry.name:
+                                "X 勾选    A 打开 / 选择    B 返回",15,white,708);
+                        }
+                        ui.button(controls::sharePrev,"上一页",first?ButtonTone::Neutral:ButtonTone::Disabled);
+                        ui.button(controls::shareMore,"下一页",end<rows.size()?ButtonTone::Neutral:ButtonTone::Disabled);
                     }
-                    const bool ready=count && !shareJob.active;
-                    ui.button(controls::shareBack,"L  仅转存",ready?ButtonTone::Neutral:ButtonTone::Disabled);
-                    ui.button(controls::shareNext,"R  转存并下载",ready?ButtonTone::Primary:ButtonTone::Disabled);
-                    if(!shareHint.empty()) ui.filename(426,580,shareHint,17,theme::danger,560);
-                    else ui.text(426,580,"↑/↓ 移动    X 勾选    A 打开 / 选择    B 返回",16,muted,560);
+                    if(!shareHint.empty())ui.filename(216,591,shareHint,16,theme::danger,708);
+                    const bool ready=count&&loaded;
+                    ui.button(controls::shareSave,"L  仅转存",ready?ButtonTone::Neutral:ButtonTone::Disabled);
+                    ui.button(controls::shareDownload,"R  转存并下载",ready?ButtonTone::Primary:ButtonTone::Disabled);
                 } else {
                     ui.dialogTitle(426,119,570,"保存到夸克网盘",2);
                     ui.filename(426,170,"保存目录  "+saveTarget.name,18,white,570);

@@ -356,6 +356,45 @@ void SearchUi::coverContained(int x, int y, int width, int height, int radius, c
     }
 }
 
+void SearchUi::viewToggle(UiBox box,bool grid,const char* shortcut){
+    using namespace ntream::theme;
+    roundRect(box.x,box.y,box.w,box.h,10,focus);
+    const int x=box.x+13,y=box.y+box.h/2-9;
+    if(grid){
+        for(int i=0;i<3;++i)rect(x,y+i*7,19,3,accent);
+    }else{
+        for(int i=0;i<4;++i)roundRect(x+i%2*10,y+i/2*10,8,8,2,accent);
+    }
+    text(x+28,y-2,std::string(shortcut)+(grid?"  列表":"  图标"),16,accent,box.w-45);
+}
+
+void SearchUi::fileTile(UiBox b,const std::string& name,const std::string& info,int glyph,int mark,bool focused,bool hover){
+    using namespace ntream::theme;
+    const int cx=b.x+b.w/2;
+    roundRect(b.x,b.y,b.w,b.h,10,focused?accent:hover?cardElevated:card);
+    if(focused)roundRect(b.x+2,b.y+2,b.w-4,b.h-4,8,focus);
+    if(mark>=0)shareCheckBox(b.x+10,b.y+10,mark,accent);
+    icon(cx-16,b.y+6,32,glyph,glyph==2?gold:accent);
+    const int w=b.w-16;
+    auto measure=[&](std::string_view s){return layoutText(0,0,s,15,0,0,false,true,0);};
+    auto line=[&](const std::string& s,int y){text(cx-measure(s)/2,y,s,15,mark>0?accent:textPrimary,w);};
+    if(measure(name)<=w)line(name,b.y+49);
+    else{
+        std::size_t cut=0;
+        int pixels=0;
+        while(cut<name.size()){
+            auto end=cut+1;
+            while(end<name.size()&&(name[end]&0xc0)==0x80)++end;
+            pixels+=measure(std::string_view(name).substr(cut,end-cut));
+            if(pixels>w)break;
+            cut=end;
+        }
+        line(name.substr(0,cut),b.y+38);
+        line(ntream::shortenFilename(std::string_view(name).substr(cut),w,measure),b.y+57);
+    }
+    text(cx-std::min(w,textWidth(info,14))/2,b.y+80,info,14,textSecondary,w);
+}
+
 void SearchUi::fileIcon(int x, int y, int kind, bool focused) {
     (void)focused;
     icon(x, y, 24, kind==0?2:kind==1?14:kind==2?13:12, kind==0?ntream::theme::gold:ntream::theme::textSecondary);

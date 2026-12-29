@@ -520,16 +520,22 @@ public:
     }
     // Touch gesture support: drag moves the selection / turns pages; only a tap
     // (no drag) triggers open / mark / menu actions.
+    bool gridMode=false;
     static constexpr int RowPitch=63;
+    static UiBox viewBox(){return {ntream::theme::contentRight-246,28,148,44};}
+    static FileGrid cloudGrid(){return {{ntream::theme::contentX,202,ntream::theme::contentRight-ntream::theme::contentX,440}};}
+    int columns()const{return gridMode?FileGrid::columns:1;}
+    int pitch()const{return gridMode?FileGrid::pitch:RowPitch;}
+    int visibleRows()const{return gridMode?4:7;}
     void revealSelection(){
-        const int top=static_cast<int>(selected)*RowPitch;
-        const int bottom=top+RowPitch;
+        const int top=static_cast<int>(selected)/columns()*pitch();
+        const int bottom=top+pitch();
         if(top<scrollY)scrollY=top;
-        if(bottom>scrollY+7*RowPitch)scrollY=bottom-7*RowPitch;
+        if(bottom>scrollY+visibleRows()*pitch())scrollY=bottom-visibleRows()*pitch();
         scrollY=std::clamp(scrollY,0,maxScrollY());
     }
     int scrollY=0; // continuous scroll offset for web-like dragging
-    int maxScrollY() const { return std::max(0, static_cast<int>(entries.size())*RowPitch - 7*RowPitch); }
+    int maxScrollY() const { return std::max(0, ((static_cast<int>(entries.size())+columns()-1)/columns())*pitch() - visibleRows()*pitch()); }
     // Web-like drag: scroll the directory continuously; crossing the window
     // edge auto-turns pages. Returns true if the view changed.
     bool scrollDrag(int dy) {
@@ -543,21 +549,12 @@ public:
             return false;
         }
         // Keep the highlight inside the visible window while scrolling.
-        const std::size_t b=static_cast<std::size_t>(scrollY/RowPitch);
-        selected=std::clamp<std::size_t>(selected,(scrollY+RowPitch/2)/RowPitch,b+6u);
+        const auto first=static_cast<std::size_t>((scrollY+pitch()/2)/pitch()*columns());
+        const auto last=std::min(entries.size()-1,first+visibleRows()*columns()-1);
+        selected=std::clamp(selected,first,last);
         return scrollY!=before;
     }
-    bool touchDrag(int step) {
-        if(menu!=Menu::None || entries.empty())return false;
-        if(!step)return false;
-        const int next=static_cast<int>(std::clamp(static_cast<int>(selected)+step,0,static_cast<int>(entries.size())-1));
-        if(next==static_cast<int>(selected))return false;
-        // Auto page turn when dragging past the visible 7-row window.
-        if(next/7>selected/7 && hasNext && !job){++page;restoreSelected=0;selected=0;request();return true;}
-        if(next/7<selected/7 && page>1 && !job){--page;restoreSelected=0;selected=0;request();return true;}
-        selected=static_cast<std::size_t>(next);
-        return true;
-    }
+
     int sortMode=0;
     int dateOrder=0;
     struct Kind {int icon;const char* label;};
@@ -650,6 +647,19 @@ public:
             }
             if(!connected)buttons|=HidNpadButton_X;
         }else if(y>=202&&y<643&&loaded){
+            if(gridMode){
+                auto grid=cloudGrid();
+                grid.bounds.h+=scrollY%pitch();
+                const int slot=grid.hit(x,y+scrollY%pitch());
+                if(slot<0)return;
+                const auto index=static_cast<std::size_t>(scrollY/pitch()*columns()+slot);
+                if(index>=entries.size())return;
+                const auto box=grid.cell(slot);
+                selected=index;
+                const bool check=x<box.x+44&&y+scrollY%pitch()<box.y+44;
+                buttons|=check&&!choosingDestination?HidNpadButton_X:HidNpadButton_A;
+                return;
+            }
             auto i=static_cast<std::size_t>((y-202+scrollY)/RowPitch);
             if(i<entries.size()){
                 selected=i;
@@ -661,6 +671,15 @@ public:
     bool input(u64 buttons,bool touched,int x,int y,const Enqueue& enqueue) {
         if(job && !job->operation.empty())return true;
         if(menu!=Menu::None)return menuInput(buttons,touched,x,y,enqueue);
+        if(connected&&((buttons&HidNpadButton_StickRUp)||(touched&&viewBox().contains(x,y)))){
+            gridMode=!gridMode;scrollY=0;revealSelection();return true;
+        }
+        if(gridMode&&loaded&&!entries.empty()&&(buttons&(HidNpadButton_Left|HidNpadButton_Right|HidNpadButton_Up|HidNpadButton_Down))){
+            selected=FileGrid::move(selected,entries.size(),
+                buttons&HidNpadButton_Left?-1:buttons&HidNpadButton_Right?1:0,
+                buttons&HidNpadButton_Up?-1:buttons&HidNpadButton_Down?1:0);
+            revealSelection();return true;
+        }
         if(!job && connected && !choosingDestination){
             if((buttons&HidNpadButton_StickR)&&hasDates() && (dateOrder||sortMode==3)){
                 if(dateOrder<2){++dateOrder;orderDates();selected=restoreSelected=0;scrollY=0;return true;}
@@ -824,7 +843,8 @@ public:
         ui.text(left+6,20,"我的网盘",30,white,400);
         ui.text(left+6,66,job?(job->login?"扫码登录进行中":"正在更新目录…"):
             connected?"夸克网盘   ·   第 "+std::to_string(page)+" 页   ·   "+std::to_string(entries.size())+" 项":"使用夸克 App 扫码登录",17,muted,720);
-        if(connected&&!choosingDestination)ui.text(right-510,52,loaded && ((dates&&dateOrder)||(sortMode>=2 && localSizeSort))?"仅本页排序   ·   R3 切换":"R3  切换排序",17,muted,390,true);
+        if(connected&&!choosingDestination)ui.text(right-596,40,loaded && ((dates&&dateOrder)||(sortMode>=2 && localSizeSort))?"仅本页排序   ·   R3 切换":"R3  切换排序",17,muted,330,true);
+        if(connected)ui.viewToggle(viewBox(),gridMode,"右杆↑");
         ui.roundRect(left,102,width-264,48,12,ntream::theme::sidebar);
         pathHits.clear();
         const int visible=static_cast<int>(std::min<std::size_t>(path.size(),5));
@@ -851,6 +871,19 @@ public:
         }else{
 
             ui.clipVertical(202,643);
+            if(gridMode){
+                const auto grid=cloudGrid();
+                const std::size_t base=scrollY/pitch()*columns();
+                for(auto i=base;i<std::min(entries.size(),base+FileGrid::capacity+FileGrid::columns);++i){
+                    auto box=grid.cell(int(i-base));
+                    box.y-=scrollY%pitch();
+                    const auto& e=entries[i];
+                    const auto kind=fileKind(e);
+                    ui.fileTile(box,e.name,e.directory?"文件夹":sizeText(e.bytes),kind.icon,
+                        choosingDestination?-1:marked.count(e.id)?2:0,i==selected,
+                        !modalOpen()&&box.contains(mouseX,mouseY));
+                }
+            }else{
             const auto base=scrollY/RowPitch;
             for(std::size_t i=base;i<std::min<std::size_t>(base+8,entries.size());++i){
                 const auto& e=entries[i];const int y=202+static_cast<int>(i)*RowPitch-scrollY;
@@ -883,8 +916,11 @@ public:
                 ui.text(right-350,y+19,kind.label,17,muted,122);
                 ui.text(right-214,y+19,e.directory?"—":sizeText(e.bytes),18,muted,194,true);
             }
+            }
             ui.resetClip();
-            if(entries.empty() && job && connected){
+            if(entries.empty() && job && connected&&gridMode){
+                for(int i=0;i<FileGrid::capacity;++i){const auto b=cloudGrid().cell(i);ui.roundRect(b.x,b.y,b.w,b.h,10,panel);}
+            }else if(entries.empty() && job && connected){
                 for(int i=0;i<7;++i){
                     const int y=202+i*RowPitch;
                     ui.roundRect(left,y,width,60,ntream::theme::radiusSmall,panel);
@@ -905,7 +941,7 @@ public:
             }
             ui.text(left+54,165,dates&&dateOrder?"名称":sortMode==0?"名称  ↑":sortMode==1?"名称  ↓":"名称",18,sortMode<2&&!(dates&&dateOrder)?accent:muted,210);
             if(dates)ui.text(right-534,165,dateOrder==1?"修改时间  ↓":dateOrder==2?"修改时间  ↑":"修改时间",18,dateOrder?accent:muted,180);
-            ui.text(right-350,165,"类型",18,muted,122);
+            ui.text(right-350,165,gridMode?"图标视图":"类型",18,muted,122);
             ui.text(right-214,165,dates&&dateOrder?"大小":sortMode==2?"大小  ↓":sortMode==3?"大小  ↑":"大小",18,sortMode>=2&&!(dates&&dateOrder)?accent:muted,194,true);
         }
         ui.rect(left,643,width,77,ntream::theme::backdrop);

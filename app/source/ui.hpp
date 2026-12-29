@@ -60,6 +60,8 @@ public:
                            std::uint32_t color, int width, std::int64_t elapsedMs);
     // Shared native pixel icons for file lists (share dialog and downloads).
     // kind: 0 directory, 1 game package, 2 NRO homebrew, 3 generic file.
+    void fileTile(UiBox box,const std::string& name,const std::string& info,int glyph,int mark,bool focused,bool hover=false);
+    void viewToggle(UiBox box,bool grid,const char* shortcut);
     void fileIcon(int x, int y, int kind, bool focused = false);
     // Outlined empty box and filled check mark share one hit target.
     void shareCheckBox(int x, int y, int mark, std::uint32_t accent);
