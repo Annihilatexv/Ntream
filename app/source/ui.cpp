@@ -378,7 +378,8 @@ void SearchUi::fileTile(UiBox b,const std::string& name,const std::string& info,
     const int w=b.w-16;
     auto measure=[&](std::string_view s){return layoutText(0,0,s,15,0,0,false,true,0);};
     auto line=[&](const std::string& s,int y){text(cx-measure(s)/2,y,s,15,mark>0?accent:textPrimary,w);};
-    if(measure(name)<=w)line(name,b.y+49);
+    const int offset=info.empty()?10:0;
+    if(measure(name)<=w)line(name,b.y+49+offset);
     else{
         std::size_t cut=0;
         int pixels=0;
@@ -389,10 +390,10 @@ void SearchUi::fileTile(UiBox b,const std::string& name,const std::string& info,
             if(pixels>w)break;
             cut=end;
         }
-        line(name.substr(0,cut),b.y+38);
-        line(ntream::shortenFilename(std::string_view(name).substr(cut),w,measure),b.y+57);
+        line(name.substr(0,cut),b.y+38+offset);
+        line(ntream::shortenFilename(std::string_view(name).substr(cut),w,measure),b.y+57+offset);
     }
-    text(cx-std::min(w,textWidth(info,14))/2,b.y+80,info,14,textSecondary,w);
+    if(!info.empty())text(cx-std::min(w,textWidth(info,14))/2,b.y+80,info,14,textSecondary,w);
 }
 
 void SearchUi::fileIcon(int x, int y, int kind, bool focused) {

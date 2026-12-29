@@ -31,7 +31,7 @@
 
 namespace {
 using namespace ntream;
-constexpr const char* Version = "0.4.13";
+constexpr const char* Version = "0.4.14";
 std::string readFile(const std::string& path, std::size_t limit) {
     std::ifstream file(path, std::ios::binary);
     if (!file) throw std::runtime_error("Cannot open configuration/resource file");
@@ -328,7 +328,7 @@ int main() {
     if (!ui.initialize()) {
         ui.close();
         consoleInit(nullptr);
-        std::printf("Ntream v0.4.13: graphics/shared font initialization failed. Press + to exit.\n");
+        std::printf("Ntream v0.4.14: graphics/shared font initialization failed. Press + to exit.\n");
         padConfigureInput(1, HidNpadStyleSet_NpadStandard);
         PadState fallbackPad;
         padInitializeDefault(&fallbackPad);
@@ -357,9 +357,9 @@ int main() {
     DownloadCenter downloads(networkReady);
     auto appSettings=settings::load();
     bool settingsOpen=false, settingsSaved=true;
-    downloads.setParallelDownloads(appSettings.parallelDownloads);
+    downloads.setParallelDownloads(appSettings.parallelDownloads);downloads.setCloudGrid(appSettings.cloudGrid);
     auto saveSettings=[&]{
-        settingsSaved=settings::save(ntream::theme::current(),appSettings.parallelDownloads);
+        settingsSaved=settings::save(ntream::theme::current(),appSettings);
     };
     auto toggleTheme=[&] {
         ntream::theme::setMode(ntream::theme::current()==ntream::theme::Mode::Dark ?
@@ -660,7 +660,7 @@ int main() {
     std::size_t previewDirectory=ntream::QuarkShareRoot, previewCursor=0;
     bool previewRequested=false, confirmShareSave=false;
     ntream::ShareNamePages previewNames,dirNames;
-    bool shareGrid=false;
+    bool& shareGrid=appSettings.shareGrid;
     constexpr FileGrid gridPreview{controls::shareFiles};
     auto shareFirstRow=[&](){return shareGrid?previewCursor/FileGrid::capacity*FileGrid::capacity:previewNames.first;};
     auto shareNextRow=[&](){return shareGrid?shareFirstRow()+FileGrid::capacity:previewNames.end;};
@@ -1207,7 +1207,7 @@ int main() {
                         settings::motion=settings::notify=settings::hd=true;
                         settings::defaultSource.clear();settings::compact=false;
                         appSettings={};theme::setMode(appSettings.mode);theme::applySidebarLayout(false);
-                        downloads.setParallelDownloads(appSettings.parallelDownloads);
+                        downloads.setParallelDownloads(appSettings.parallelDownloads);downloads.setCloudGrid(appSettings.cloudGrid);
                         saveSettings();settingsFeedback="已恢复默认设置，收藏、账号和任务均已保留";break;
                     }
                     if(settingRow<7 && settingRow!=5)saveSettings();
@@ -1298,7 +1298,8 @@ int main() {
             }else taskHeld=false;
             if (!cloudDrag && (buttons || releasedTap)) downloads.input(buttons,releasedTap,tapX,tapY,
                 longAction||(releasedTap && Clock::now()-downloadTouchStart>std::chrono::milliseconds(480)));
-            if(appSettings.parallelDownloads!=downloads.parallelLimit()){
+            if(appSettings.cloudGrid!=downloads.cloudGridEnabled()||appSettings.parallelDownloads!=downloads.parallelLimit()){
+                appSettings.cloudGrid=downloads.cloudGridEnabled();
                 appSettings.parallelDownloads=downloads.parallelLimit();saveSettings();
             }
             touchHeld=touching;
@@ -1663,7 +1664,7 @@ int main() {
                 } else if(buttons & HidNpadButton_ZL) openShareDir();
                 else if(!shareJob.active) {
                     const auto rows=previewRows();
-                    if(buttons&HidNpadButton_StickR){shareGrid=!shareGrid;dirty=true;}
+                    if(buttons&HidNpadButton_StickR){shareGrid=!shareGrid;saveSettings();dirty=true;}
                     else if(shareGrid&&(buttons&(HidNpadButton_Up|HidNpadButton_Down|HidNpadButton_Left|HidNpadButton_Right))){
                         previewCursor=FileGrid::move(previewCursor,rows.size(),
                             buttons&HidNpadButton_Left?-1:buttons&HidNpadButton_Right?1:0,
@@ -2562,7 +2563,7 @@ int main() {
                             const auto& entry=shareJob.preview.nodes[row].entry;
                             const auto mark=previewMark(row);
                             const int kind=entry.directory?0:ntream::isGamePackageName(entry.name)?1:ntream::isNroName(entry.name)?2:3;
-                            const auto info=entry.directory?std::string("文件夹"):ntream::formatDownloadBytes(entry.bytes);
+                            const auto info=entry.directory?std::string{}:ntream::formatDownloadBytes(entry.bytes);
                             if(shareGrid){
                                 ui.fileTile(gridPreview.cell(int(i-first)),entry.name,info,kind==0?2:kind==1?14:kind==2?13:12,mark,i==previewCursor);
                                 continue;

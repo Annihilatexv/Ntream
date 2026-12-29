@@ -18,7 +18,7 @@ inline LibraryCaption libraryCaption(std::string raw,const std::string& version)
         return text.substr(begin,text.find_last_not_of(" \t\r\n")-begin+1);
     };
     std::string edition,language;
-    bool dlc=false;
+    std::string dlc;
     for(std::size_t i=0;(i=raw.find("｜",i))!=raw.npos;++i)raw.replace(i,3,"|");
     const auto split=raw.find('|');
     out.name=trim(raw.substr(0,split));
@@ -30,8 +30,26 @@ inline LibraryCaption libraryCaption(std::string raw,const std::string& version)
         bool recognized=false;
         if(token.find("移植")!=token.npos){edition="移植";recognized=true;}
         else if(token.find("原版")!=token.npos){if(edition.empty())edition="原版";recognized=true;}
-        if(upper.find("DLC")!=upper.npos){
-            if(upper.find("无DLC")==upper.npos&&upper!="0DLC")dlc=true;
+        const auto pos=upper.find("DLC");
+        if(pos!=upper.npos){
+            // Read explicit counts only, never infer a count from a version.
+            auto before=trim(upper.substr(0,pos));
+            if(before.size()>=3&&before.compare(before.size()-3,3,"个")==0)
+                before=trim(before.substr(0,before.size()-3));
+            const auto first=before.find_last_not_of("0123456789");
+            std::string digits;
+            if(first==before.npos)digits=before;
+            else if(before[first]!='.'&&before[first]!='V')digits=before.substr(first+1);
+            if(digits.empty()){
+                auto after=trim(upper.substr(pos+3));
+                if(after.rfind("×",0)==0)after=trim(after.substr(2));
+                else if(!after.empty()&&(after[0]=='X'||after[0]==':'))after=trim(after.substr(1));
+                digits=after.substr(0,after.find_first_not_of("0123456789"));
+            }
+            if(before!="无"&&before!="不含"){
+                if(digits.empty()){if(dlc.empty())dlc="DLC";}
+                else if(digits.find_first_not_of('0')!=digits.npos)dlc=digits+" DLC";
+            }
             recognized=true;
         }
         if(token.find("中文")!=token.npos||token.find("汉化")!=token.npos||
@@ -80,7 +98,7 @@ inline LibraryCaption libraryCaption(std::string raw,const std::string& version)
     if(!version.empty())metadata(version,true);
     if(!edition.empty())out.tags.push_back(edition);
     if(!language.empty())out.tags.push_back(language);
-    if(dlc)out.tags.push_back("DLC");
+    if(!dlc.empty())out.tags.push_back(dlc);
     if(out.name.empty())out.name=trim(raw);
     return out;
 }

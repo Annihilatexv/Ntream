@@ -671,7 +671,7 @@ public:
     bool input(u64 buttons,bool touched,int x,int y,const Enqueue& enqueue) {
         if(job && !job->operation.empty())return true;
         if(menu!=Menu::None)return menuInput(buttons,touched,x,y,enqueue);
-        if(connected&&((buttons&HidNpadButton_StickRUp)||(touched&&viewBox().contains(x,y)))){
+        if(connected&&((buttons&HidNpadButton_StickR)||(touched&&viewBox().contains(x,y)))){
             gridMode=!gridMode;scrollY=0;revealSelection();return true;
         }
         if(gridMode&&loaded&&!entries.empty()&&(buttons&(HidNpadButton_Left|HidNpadButton_Right|HidNpadButton_Up|HidNpadButton_Down))){
@@ -681,7 +681,7 @@ public:
             revealSelection();return true;
         }
         if(!job && connected && !choosingDestination){
-            if((buttons&HidNpadButton_StickR)&&hasDates() && (dateOrder||sortMode==3)){
+            if((buttons&HidNpadButton_StickRUp)&&hasDates() && (dateOrder||sortMode==3)){
                 if(dateOrder<2){++dateOrder;orderDates();selected=restoreSelected=0;scrollY=0;return true;}
             }
             if(touched && y>=648 && y<712 && x>=ntream::theme::contentX && marked.empty() && editReport.empty()){
@@ -693,7 +693,7 @@ public:
                 dateOrder=dateOrder==1?2:1;orderDates();selected=restoreSelected=0;scrollY=0;
                 return true;
             }
-            if((buttons&HidNpadButton_StickR)||(header&&(x<ntream::theme::contentRight-(hasDates()?534:370)||x>=ntream::theme::contentRight-220))){
+            if((buttons&HidNpadButton_StickRUp)||(header&&(x<ntream::theme::contentRight-(hasDates()?534:370)||x>=ntream::theme::contentRight-220))){
                 dateOrder=0;sortMode=header?(x<ntream::theme::contentRight-220?(sortMode==0?1:0):(sortMode==2?3:2)):(sortMode+1)%4;
                 page=1;selected=restoreSelected=0;scrollY=0;
                 entries.clear();loaded=false;hasNext=false;editReport.clear();request();
@@ -843,8 +843,8 @@ public:
         ui.text(left+6,20,"我的网盘",30,white,400);
         ui.text(left+6,66,job?(job->login?"扫码登录进行中":"正在更新目录…"):
             connected?"夸克网盘   ·   第 "+std::to_string(page)+" 页   ·   "+std::to_string(entries.size())+" 项":"使用夸克 App 扫码登录",17,muted,720);
-        if(connected&&!choosingDestination)ui.text(right-596,40,loaded && ((dates&&dateOrder)||(sortMode>=2 && localSizeSort))?"仅本页排序   ·   R3 切换":"R3  切换排序",17,muted,330,true);
-        if(connected)ui.viewToggle(viewBox(),gridMode,"右杆↑");
+        if(connected&&!choosingDestination)ui.text(right-596,40,loaded && ((dates&&dateOrder)||(sortMode>=2 && localSizeSort))?"仅本页排序   ·   右杆↑ 切换":"右杆↑  切换排序",17,muted,330,true);
+        if(connected)ui.viewToggle(viewBox(),gridMode,"R3");
         ui.roundRect(left,102,width-264,48,12,ntream::theme::sidebar);
         pathHits.clear();
         const int visible=static_cast<int>(std::min<std::size_t>(path.size(),5));
@@ -879,7 +879,7 @@ public:
                     box.y-=scrollY%pitch();
                     const auto& e=entries[i];
                     const auto kind=fileKind(e);
-                    ui.fileTile(box,e.name,e.directory?"文件夹":sizeText(e.bytes),kind.icon,
+                    ui.fileTile(box,e.name,e.directory?"":sizeText(e.bytes),kind.icon,
                         choosingDestination?-1:marked.count(e.id)?2:0,i==selected,
                         !modalOpen()&&box.contains(mouseX,mouseY));
                 }

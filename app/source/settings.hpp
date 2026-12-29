@@ -11,7 +11,7 @@ inline constexpr const char* Temp = "sdmc:/switch/Ntream/settings.tmp";
 
 inline bool motion=true,compact=false,hd=true,notify=true;
 inline std::string defaultSource;
-struct Settings { theme::Mode mode = theme::Mode::Dark; int parallelDownloads=2; };
+struct Settings { theme::Mode mode = theme::Mode::Dark; int parallelDownloads=2; bool shareGrid=false,cloudGrid=false; };
 
 inline Settings load() {
     Settings out;
@@ -25,6 +25,7 @@ inline Settings load() {
             if(p==body.npos)return fallback;
             return body.compare(p+std::char_traits<char>::length(key)+3,4,"true")==0;
         };
+        out.shareGrid=enabled("shareGrid",false);out.cloudGrid=enabled("cloudGrid",false);
         motion=enabled("motion",true);compact=enabled("compact",false);
         hd=enabled("hd",true);notify=enabled("notify",true);
         const auto source=body.find("\"source\":\"");
@@ -43,13 +44,14 @@ inline Settings load() {
     return out;
 }
 
-inline bool save(theme::Mode mode,int parallelDownloads) {
+inline bool save(theme::Mode mode,const Settings& prefs) {
     std::remove(Temp);
     FILE* f = std::fopen(Temp, "wb");
     if (!f) return false;
     const std::string body = std::string("{\"schema\":1,\"theme\":\"") +
         (mode == theme::Mode::Light ? "light" : "dark") +
-        "\",\"parallelDownloads\":" + std::to_string(std::clamp(parallelDownloads,1,5)) +
+        "\",\"parallelDownloads\":" + std::to_string(std::clamp(prefs.parallelDownloads,1,5)) +
+        ",\"shareGrid\":"+(prefs.shareGrid?"true":"false")+",\"cloudGrid\":"+(prefs.cloudGrid?"true":"false")+
         ",\"motion\":"+(motion?"true":"false")+",\"compact\":"+(compact?"true":"false")+
         ",\"hd\":"+(hd?"true":"false")+",\"notify\":"+(notify?"true":"false")+
         ",\"source\":\""+defaultSource+"\"}\n";

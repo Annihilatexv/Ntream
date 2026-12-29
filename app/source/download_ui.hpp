@@ -1256,6 +1256,8 @@ public:
         return !cloudPage && mouseX>=ntream::theme::contentX && mouseX<ntream::theme::contentX+filterCount*filterWidth &&
             mouseY>=filterTop && mouseY<filterTop+filterHeight;
     }
+    void setCloudGrid(bool grid){cloud.gridMode=grid;cloud.revealSelection();}
+    bool cloudGridEnabled()const{return cloud.gridMode;}
     int parallelLimit()const{return parallelDownloads;}
     bool sliderTouch(bool start,bool held,int x,int y){
         if(!toolsOpen)return false;
