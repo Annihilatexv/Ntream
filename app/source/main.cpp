@@ -29,7 +29,7 @@
 
 namespace {
 using namespace ntream;
-constexpr const char* Version = "0.4.8";
+constexpr const char* Version = "0.4.9";
 std::string readFile(const std::string& path, std::size_t limit) {
     std::ifstream file(path, std::ios::binary);
     if (!file) throw std::runtime_error("Cannot open configuration/resource file");
@@ -326,7 +326,7 @@ int main() {
     if (!ui.initialize()) {
         ui.close();
         consoleInit(nullptr);
-        std::printf("Ntream v0.4.8: graphics/shared font initialization failed. Press + to exit.\n");
+        std::printf("Ntream v0.4.9: graphics/shared font initialization failed. Press + to exit.\n");
         padConfigureInput(1, HidNpadStyleSet_NpadStandard);
         PadState fallbackPad;
         padInitializeDefault(&fallbackPad);
@@ -1255,7 +1255,7 @@ int main() {
             ui.end();dirty=true;svcSleepThread(33000000);continue;
         }
         if(downloads.open() && downloads.sidebarIndex()==2 && downloads.sidebarNavigationReady() &&
-            (concurrencyOpen || (buttons&HidNpadButton_StickR) || (newTouch && touchX>=1000 && touchX<1188 && touchY>=18 && touchY<62))){
+            (concurrencyOpen || downloads.takeSliderRequest())){
             if(buttons&HidNpadButton_Plus)break;
             if(!concurrencyOpen){concurrencyOpen=true;sliderTracking=false;}
             else {
