@@ -1196,7 +1196,7 @@ int main() {
                     }else settingsFeedback="导入失败，请检查 favorites-export.json 或收藏上限";
                 }
             }
-            const int positions[]={76,125,174,245,294,343,414,485,534,583};
+            const int positions[]={70,119,168,239,288,359,430,501,550,599};
             bool activate=buttons&HidNpadButton_A;
             if(showLicenses){
                 if(activate||newTouch)showLicenses=false;
@@ -1263,7 +1263,7 @@ int main() {
             }
             touchHeld=touching;
             ui.begin();ui.rect(0,0,1280,720,theme::backdrop);
-            const char* hints[]={"↑/↓  选择","A  确认","X  详细日志","Y  导出收藏","ZR  合并收藏","B  返回"};
+            const char* hints[]={"↑/↓  选择","A  确认",verboseDownloads.load()?"X  关闭日志":"X  详细日志","Y  导出收藏","ZR  合并收藏","B  返回"};
             const auto sum=downloads.progressSummary();
             const SearchUi::SidebarProgress sp{true,sum.active,sum.waiting,sum.bytesPerSecond,sum.percent};
             ui.drawSidebar(3,Version,hints,6,&sp);
@@ -1273,11 +1273,11 @@ int main() {
             for(const auto& src:sources)if(src.id==settings::defaultSource)preferred=src.name;
             const char* names[]={"主题","界面动效","启动时折叠侧栏","启动游戏源","高清截图","存储分析与封面缓存","下载完成提醒","Ntream  v","关于与开源许可","恢复默认设置"};
             const std::string values[]={theme::current()==theme::Mode::Dark?"深色":"浅色",settings::motion?"开启":"关闭",settings::compact?"开启":"关闭",preferred,settings::hd?"开启":"关闭",formatDownloadBytes(cacheBytes),settings::notify?"开启":"关闭",updateLabel,"查看详情","保留收藏、账号与下载任务"};
-            const char* sections[]={"外观","浏览","下载","关于"};
+            const char* sections[]={"外观","浏览","存储与备份","下载与诊断","关于"};
             int section=0;
             for(int i=0;i<10;++i){
                 int y=positions[i];
-                if(i==0||i==3||i==6||i==7)ui.text(x+4,y-23,sections[section++],theme::captionSize,muted,240);
+                if(i==0||i==3||i==5||i==6||i==7)ui.text(x+4,y-23,sections[section++],theme::captionSize,muted,240);
                 constexpr int symbols[]={4,17,6,0,19,18,3,12,13,21};
                 ui.roundRect(x,y,w,46,10,i==settingRow?theme::focus:theme::card);
                 if(i==settingRow)ui.selection(3,x,y,46);

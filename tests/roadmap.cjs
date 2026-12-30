@@ -13,3 +13,4 @@ check(dl.includes('gameProgress(')&&main.includes('downloads.focusGame('),'game 
 check(main.includes('recentGames')&&main.includes('recent.json'),'recent browsing')
 check(dl.includes('installationHistory')&&dl.includes('安装记录'),'installation results')
 check(main.includes('L/R  切源')&&main.includes('ZL/ZR  翻页'),'library shoulder keys')
+check(main.includes('存储与备份')&&main.includes('下载与诊断'),'settings groups')
