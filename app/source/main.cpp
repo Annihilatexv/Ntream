@@ -32,7 +32,7 @@
 
 namespace {
 using namespace ntream;
-constexpr const char* Version = "0.4.14";
+constexpr const char* Version = "0.7.3";
 std::string readFile(const std::string& path, std::size_t limit) {
     std::ifstream file(path, std::ios::binary);
     if (!file) throw std::runtime_error("Cannot open configuration/resource file");
@@ -329,7 +329,7 @@ int main() {
     if (!ui.initialize()) {
         ui.close();
         consoleInit(nullptr);
-        std::printf("Ntream v0.4.14: graphics/shared font initialization failed. Press + to exit.\n");
+        std::printf("Ntream v0.7.3: graphics/shared font initialization failed. Press + to exit.\n");
         padConfigureInput(1, HidNpadStyleSet_NpadStandard);
         PadState fallbackPad;
         padInitializeDefault(&fallbackPad);
@@ -1002,8 +1002,13 @@ int main() {
                 const auto pos=title.rfind(" in v");
                 if(pos!=title.npos){
                     const auto available=title.substr(pos+5);
-                    if(available.find_first_not_of("0123456789.")==available.npos)
-                        job.result=available==Version?"已是最新版本":"最新构建  v"+available;
+                    const library_status::VersionNumber remote(available),local(Version);
+                    const auto& run=json.at("workflow_runs").at(0);
+                    if(remote.valid&&local.valid&&run.at("head_branch")=="main"&&run.at("conclusion")=="success"){
+                        const auto number=run.at("run_number").get<unsigned>();
+                        job.result=(remote.parts>local.parts?"可更新至 v"+available:remote.parts==local.parts?
+                            std::string("已是最新版本"):std::string("当前版本较新"))+" · #"+std::to_string(number);
+                    }
                 }
             }
         }catch(...){}
