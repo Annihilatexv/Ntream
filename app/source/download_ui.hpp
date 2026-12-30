@@ -364,7 +364,9 @@ class DownloadCenter {
     bool confirmInstall = false;
     Clock::time_point lastInstallPaint{};
     std::string installNotice;
-    bool installNoticeError = false;
+    bool installNoticeError = false,installationView=false;
+    std::vector<std::string> installationHistory;
+    std::size_t installationOffset=0;
     struct InspectionJob {
         std::string path,expected;
         std::atomic<bool> cancel{false};
@@ -487,6 +489,8 @@ class DownloadCenter {
                 notice=installing->error;
             }
             installNoticeError=!success;
+            installationHistory.insert(installationHistory.begin(),success?installNotice:installing->name+" · "+installNotice);
+            if(installationHistory.size()>50)installationHistory.pop_back();
             lastInstallPaint=Clock::now();
             installing.reset();
             changed=true;
@@ -1254,7 +1258,7 @@ public:
     }
     int sidebarIndex() const { return !visible ? 0 : cloudPage ? 1 : 2; }
     bool sidebarNavigationReady() const {
-        return !visible || !(toolsOpen || cloud.modalOpen() || taskDetails || actionMenu || markedMenu ||
+        return !visible || !(installationView || toolsOpen || cloud.modalOpen() || taskDetails || actionMenu || markedMenu ||
                              confirmRemoval || confirmMarkedRemove || confirmInstall || showInspection);
     }
     bool open() const { return visible; }
@@ -1660,6 +1664,15 @@ public:
     }
     void input(u64 buttons,bool touched,int x,int y,bool longTap=false) {
         fling=0;
+        if(installationView){
+            if(touched||(buttons&(HidNpadButton_A|HidNpadButton_B)))installationView=false;
+            else if((buttons&HidNpadButton_Up)&&installationOffset)--installationOffset;
+            else if((buttons&HidNpadButton_Down)&&installationOffset+8<installationHistory.size()+installQueue.size())++installationOffset;
+            return;
+        }
+        if(!cloudPage&&sidebarNavigationReady()&&(buttons&HidNpadButton_StickRDown)){
+            installationOffset=0;installationView=true;return;
+        }
         if(toolsOpen){toolsInput(buttons,touched,x,y);return;}
         if (!installNotice.empty() && (buttons || touched)) installNotice.clear();
         if (showInspection) {
@@ -1887,7 +1900,7 @@ public:
                 multi?"A  批量操作":selectedGroupRow&&!tasks.empty()?"A  展开/收起":"A  任务操作",
                 "X  勾选",multi&&markedTasks.size()==pageCount()?"Y  取消全选":"Y  全选",
                 multi?"B  退出多选":!queryText.empty()?"B  清除搜索":expandedGames.empty()?"B  返回":"B  收起",
-                "R3  设置","右杆↑  搜索",selectedGroupRow?"A  长按组操作":"→  快捷操作"};
+                "R3  设置","右杆↑搜索 ↓安装",selectedGroupRow?"A  长按组操作":"→  快捷操作"};
             const char* settingsHints[]={"↑/↓  选择","←/→  调整",toolsIndex==3?"A  编辑目录":toolsIndex==2?"A  切换排序":"A  完成","B  完成"};
             const char* detailsHints[]={advanced?"X  基本信息":"X  传输诊断","A  返回","B  返回"};
             const char* menuHints[]={"↑/↓  选择","A  确定","B  返回"};
@@ -1895,7 +1908,8 @@ public:
             const char* backHints[]={"A  返回","B  返回"};
             const char* const* hints=downloadHints;
             std::size_t count=multi||tasks.empty()?8:9;
-            if(toolsOpen){hints=settingsHints;count=4;}
+            if(installationView){hints=menuHints;count=3;}
+            else if(toolsOpen){hints=settingsHints;count=4;}
             else if(showInspection){hints=backHints;count=2;}
             else if(confirmRemoval||confirmMarkedRemove||confirmInstall){hints=confirmHints;count=2;}
             else if(taskDetails){hints=detailsHints;count=3;}
@@ -2255,6 +2269,17 @@ public:
                 "将删除对应的 SD 卡文件，此操作无法撤销。",19,muted,660);
             ui.button(controls::downloadBack,"返回");
             ui.button(controls::downloadNext,cancel?"确认取消":"确认删除",ButtonTone::Danger);
+        }
+        if(installationView){
+            ui.dialog({364,88,834,544});
+            ui.dialogTitle(394,110,760,"安装记录 · 本次运行",3);
+            ui.filename(394,166,installing?"正在安装 · "+installing->name:"当前没有正在安装的任务",18,accent,760);
+            for(std::size_t row=0;row<8;++row){
+                const auto i=row+installationOffset;
+                if(i>=installQueue.size()+installationHistory.size())break;
+                const auto text=i<installQueue.size()?"等待安装 · "+installQueue[i]->name:installationHistory[i-installQueue.size()];
+                ui.filename(394,212+int(row)*47,text,17,white,760);
+            }
         }
         if(toolsOpen){
             ui.dialog({642,104,572,512});

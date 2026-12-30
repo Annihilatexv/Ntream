@@ -11,3 +11,4 @@ check(!dl.includes('active+accepted.size()>32')&&dl.includes('queueWindow'),'bat
 check(dl.includes('storageSummary()')&&main.includes('downloads.storageSummary()'),'storage report')
 check(dl.includes('gameProgress(')&&main.includes('downloads.focusGame('),'game task linkage')
 check(main.includes('recentGames')&&main.includes('recent.json'),'recent browsing')
+check(dl.includes('installationHistory')&&dl.includes('安装记录'),'installation results')
