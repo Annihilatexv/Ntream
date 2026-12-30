@@ -8,6 +8,10 @@ int main(){
  assert(library_status::revision("v65536")==65536);
  assert(!library_status::revision("v1.2"));
  assert(!library_status::revision("20261231"));
+ using library_status::VersionNumber;
+ assert(VersionNumber("0.10.0").parts>VersionNumber("0.9.99").parts);
+ assert(!VersionNumber("1.0.").valid);
+ assert(!VersionNumber("1.0.1-beta").valid);
  using namespace queue_policy;
  InstallSummary result;
  result.add(true);result.add(false);result.add(false);

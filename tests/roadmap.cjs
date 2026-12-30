@@ -14,3 +14,4 @@ check(main.includes('recentGames')&&main.includes('recent.json'),'recent browsin
 check(dl.includes('installationHistory')&&dl.includes('安装记录'),'installation results')
 check(main.includes('L/R  切源')&&main.includes('ZL/ZR  翻页'),'library shoulder keys')
 check(main.includes('存储与备份')&&main.includes('下载与诊断'),'settings groups')
+check(read('library_status.hpp').includes('struct VersionNumber'),'version module')

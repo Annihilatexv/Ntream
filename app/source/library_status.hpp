@@ -2,7 +2,21 @@
 #include <cstdint>
 #include <string>
 #include <map>
+#include <array>
 namespace library_status {
+struct VersionNumber {
+    std::array<unsigned,3> parts{};
+    bool valid=false;
+    explicit VersionNumber(const std::string& text){
+        unsigned index=0,digits=0;
+        for(char c:text){
+            if(c=='.' && digits && index<2){++index;digits=0;continue;}
+            if(c<'0'||c>'9'||++digits>6)return;
+            parts[index]=parts[index]*10+c-'0';
+        }
+        valid=index==2&&digits;
+    }
+};
 inline std::uint64_t baseId(const std::string& value){
     if(value.size()!=16||value.compare(0,3,"010")!=0)return 0;
     std::uint64_t id=0;
