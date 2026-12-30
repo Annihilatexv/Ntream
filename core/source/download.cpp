@@ -543,7 +543,7 @@ bool downloadRanges(CURL* base, const std::string& session, Writer& writer, std:
         writer.rangeProbeResult = probeResult;
         writer.rangeProbeContentRange = probe.contentRange ? 1 : 0;
 #ifdef NTREAM_SWITCH
-        if (auto* log = std::fopen("sdmc:/switch/Ntream/download-probe.log", "w")) {
+        if(verboseDownloads.load()) if(auto* log=std::fopen("sdmc:/switch/Ntream/download-probe.log", "w")) {
             std::fprintf(log, "probe result=%d status=%ld contentRange=%d osErrno=%ld\n",
                 (int)probeResult, probeStatus, probe.contentRange ? 1 : 0, probeOsErrno);
             std::fclose(log);
@@ -679,7 +679,7 @@ bool downloadRanges(CURL* base, const std::string& session, Writer& writer, std:
                 const auto now=std::chrono::steady_clock::now();
                 const double sampleSeconds=std::chrono::duration<double>(now-lastSample).count();
                 if(sampleSeconds>=5.0){
-                    if(auto* log=std::fopen("sdmc:/switch/Ntream/download-live.log","w")){
+                    if(verboseDownloads.load()) if(auto* log=std::fopen("sdmc:/switch/Ntream/download-live.log","w")){
                         long connections=0;
                         for(const auto& handle:handles){
                             long count=0;
@@ -777,7 +777,7 @@ bool downloadRanges(CURL* base, const std::string& session, Writer& writer, std:
         for (int i = 0; i < lanes; ++i) if (!complete[i]) allComplete = false;
 #ifdef NTREAM_SWITCH
         if (!allComplete) {
-            if (auto* log = std::fopen("sdmc:/switch/Ntream/download-fallback.log", "w")) {
+            if(verboseDownloads.load()) if(auto* log=std::fopen("sdmc:/switch/Ntream/download-fallback.log", "w")) {
                 std::fprintf(log, "lanes=%d added=%d result=%d running=%d\n", lanes, added, (int)result, running);
                 for (int i = 0; i < lanes; ++i)
                     std::fprintf(log, "lane %d complete=%d code=%ld status=%ld osErrno=%ld retries=%d\n",
@@ -1107,7 +1107,7 @@ static DownloadResult transferFile(const std::string& url,const std::string& dir
 #endif
 #ifdef NTREAM_SWITCH
     if (session && !progress.cancel.load() && (error.empty() || tryRange)) {
-        if (auto* log = std::fopen("sdmc:/switch/Ntream/download-speed.log", "w")) {
+        if(verboseDownloads.load()) if(auto* log=std::fopen("sdmc:/switch/Ntream/download-speed.log", "w")) {
             std::fprintf(log, "Ntream 0.4.14\nMode: %s\nCompleted: %d\nRanges: %d\n",
                 ranged ? (speeds.lanes == 3 ? "three ranges" : speeds.lanes == 2 ? "two ranges" : "one range") :
                     tryRange ? "single fallback" : "single",

@@ -1144,6 +1144,26 @@ int main() {
             if(buttons&HidNpadButton_Plus)break;
             if(buttons&HidNpadButton_B){switchSidebarTab(0);touchHeld=touching;continue;}
             const int x=theme::contentX+14,w=theme::contentW-28;
+            if(!settingsModal){
+                const char* backup="sdmc:/switch/Ntream/favorites-export.json";
+                if(buttons&HidNpadButton_X){
+                    verboseDownloads.store(!verboseDownloads.load());
+                    saveSettings();
+                    settingsFeedback=verboseDownloads.load()?"详细下载日志已开启":"详细下载日志已关闭";
+                }else if(buttons&HidNpadButton_Y){
+                    settingsFeedback=favorites::save(favoriteGames,backup)?"已导出 favorites-export.json":"导出失败";
+                }else if(buttons&HidNpadButton_ZR){
+                    favorites::Collection imported;
+                    std::string raw;
+                    auto merged=favoriteGames;
+                    bool valid=favorites::read(backup,raw)&&favorites::decode(raw,imported);
+                    for(const auto& game:imported)if(!favorites::has(merged,game))merged.push_back(game);
+                    if(valid && merged.size()<=favorites::Limit && favorites::save(merged)){
+                        settingsFeedback="已合并收藏 "+std::to_string(merged.size()-favoriteGames.size())+" 项";
+                        favoriteGames=std::move(merged);
+                    }else settingsFeedback="导入失败，请检查 favorites-export.json 或收藏上限";
+                }
+            }
             const int positions[]={76,125,174,245,294,343,414,485,534,583};
             bool activate=buttons&HidNpadButton_A;
             if(showLicenses){
@@ -1199,7 +1219,7 @@ int main() {
                             for(auto& job:coverJobs)if(job.active)job.cancel.store(true);
                             cache.clear();lastUsed.clear();
                         }
-                        settings::motion=settings::notify=settings::hd=true;
+                        verboseDownloads.store(false);settings::motion=settings::notify=settings::hd=true;
                         settings::defaultSource.clear();settings::compact=false;
                         appSettings={};theme::setMode(appSettings.mode);theme::applySidebarLayout(false);
                         downloads.setParallelDownloads(appSettings.parallelDownloads);downloads.setCloudGrid(appSettings.cloudGrid);
@@ -1210,10 +1230,10 @@ int main() {
             }
             touchHeld=touching;
             ui.begin();ui.rect(0,0,1280,720,theme::backdrop);
-            const char* hints[]={"↑/↓  选择","A  确认","B  返回"};
+            const char* hints[]={"↑/↓  选择","A  确认","X  详细日志","Y  导出收藏","ZR  合并收藏","B  返回"};
             const auto sum=downloads.progressSummary();
             const SearchUi::SidebarProgress sp{true,sum.active,sum.waiting,sum.bytesPerSecond,sum.percent};
-            ui.drawSidebar(3,Version,hints,3,&sp);
+            ui.drawSidebar(3,Version,hints,6,&sp);
             const auto fg=theme::textPrimary,muted=theme::textSecondary;
             ui.text(x,10,"设置",theme::titleSize,fg,300);
             std::string preferred="上次使用";

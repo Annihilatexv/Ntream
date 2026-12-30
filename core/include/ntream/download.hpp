@@ -4,6 +4,7 @@
 #include <string>
 
 namespace ntream {
+inline std::atomic<bool> verboseDownloads{false};
 // Switch SD storage exposes concatenation files as a single logical file.
 constexpr bool requiresBigFile(std::uint64_t bytes){return bytes>0xffffffffULL;}
 constexpr std::uint64_t MaxDownloadBytes = 64ULL * 1024 * 1024 * 1024;
