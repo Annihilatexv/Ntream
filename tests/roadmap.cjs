@@ -8,3 +8,4 @@ check(cloud.includes('filterPage(')&&cloud.includes('搜索本页'),'page search
 check(main.includes('smartSelect')&&main.includes('syncParents'),'share selection')
 const dl=read('download_ui.hpp')
 check(!dl.includes('active+accepted.size()>32')&&dl.includes('queueWindow'),'batch window')
+check(dl.includes('storageSummary()')&&main.includes('downloads.storageSummary()'),'storage report')

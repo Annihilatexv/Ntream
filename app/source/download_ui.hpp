@@ -1205,6 +1205,30 @@ class DownloadCenter {
         }
     }
 public:
+    std::string storageSummary() const {
+        std::uint64_t completed=0,segments=0,partials=0;
+        unsigned missing=0;
+        std::set<std::string> checked;
+        auto bytes=[&](const std::string& path)->std::uint64_t{
+            struct stat st{};
+            return checked.insert(path).second && stat(path.c_str(),&st)==0 &&
+                S_ISREG(st.st_mode)&&st.st_size>0?st.st_size:0;
+        };
+        for(const auto& t:tasks){
+            const auto dir=taskDirectory(t->relativeDirectory);
+            if(t->state==State::Complete){
+                const auto n=bytes(dir+"/"+t->name);
+                completed+=n;
+                if(!n&&outputState(*t)!=OutputState::Present)++missing;
+                continue;
+            }
+            const auto base=ntream::downloadPartialPath(dir,t->name,t->progress.sourceId);
+            partials+=bytes(base);
+            for(int i=0;i<8;++i)segments+=bytes(base+".seg"+std::to_string(i));
+        }
+        return "记录内文件 "+ntream::formatDownloadBytes(completed)+"   分段 "+ntream::formatDownloadBytes(segments)+
+            "   临时 "+ntream::formatDownloadBytes(partials)+"   异常 "+std::to_string(missing);
+    }
     void sortCompletedDownloads() {
         std::set<const Task*> marked;
         for(auto idx:markedTasks)if(idx<tasks.size())marked.insert(tasks[idx].get());

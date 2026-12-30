@@ -1001,7 +1001,7 @@ int main() {
     };
     int settingRow=0;
     bool confirmClear=false,showLicenses=false,confirmDefaults=false;
-    std::string settingsFeedback;
+    std::string settingsFeedback,storageReport;
     std::string updateLabel="检查更新";
     std::uint64_t cacheBytes=0;
     bool wasSettings=false;
@@ -1214,6 +1214,7 @@ int main() {
                         for(auto& job:coverJobs)if(job.active)job.cancel.store(true);
                         cache.clear();lastUsed.clear();break;
                     case 5:
+                        if(!confirmClear)storageReport=downloads.storageSummary();
                         if(confirmClear){
                             for(auto& job:coverJobs)if(job.active)job.cancel.store(true);
                             cache.clear();lastUsed.clear();
@@ -1260,7 +1261,7 @@ int main() {
             ui.text(x,10,"设置",theme::titleSize,fg,300);
             std::string preferred="上次使用";
             for(const auto& src:sources)if(src.id==settings::defaultSource)preferred=src.name;
-            const char* names[]={"主题","界面动效","启动时折叠侧栏","启动游戏源","高清截图","清理封面缓存","下载完成提醒","Ntream  v","关于与开源许可","恢复默认设置"};
+            const char* names[]={"主题","界面动效","启动时折叠侧栏","启动游戏源","高清截图","存储分析与封面缓存","下载完成提醒","Ntream  v","关于与开源许可","恢复默认设置"};
             const std::string values[]={theme::current()==theme::Mode::Dark?"深色":"浅色",settings::motion?"开启":"关闭",settings::compact?"开启":"关闭",preferred,settings::hd?"开启":"关闭",formatDownloadBytes(cacheBytes),settings::notify?"开启":"关闭",updateLabel,"查看详情","保留收藏、账号与下载任务"};
             const char* sections[]={"外观","浏览","下载","关于"};
             int section=0;
@@ -1289,6 +1290,7 @@ int main() {
             }else if(confirmClear||confirmDefaults){
                 ui.dialog({340,208,820,326});
                 ui.dialogTitle(374,240,748,confirmClear?"清理封面缓存？":"恢复默认设置？",confirmClear?18:21,true);
+                if(confirmClear)ui.filename(374,288,storageReport,16,muted,746);
                 ui.text(374,318,confirmClear?"缓存大小  "+formatDownloadBytes(cacheBytes):"主题、启动项和下载并发数等将恢复为默认值。",20,fg,746);
                 ui.text(374,362,confirmClear?"下次浏览时将重新加载封面，已下载的文件会保留。":"账号、收藏、下载记录及本地文件均会保留。",18,muted,746);
                 ui.button(controls::settingsBack,"B  返回");
