@@ -1359,15 +1359,15 @@ int main() {
             svcSleepThread(16000000);
             continue;
         }
-        const auto favoriteChord = HidNpadButton_ZL|HidNpadButton_ZR;
+        const auto favoriteChord = HidNpadButton_L|HidNpadButton_R;
         if (!detail && !filterOpen && !loginOpen && !pageJumpOpen &&
             (padGetButtons(&pad)&favoriteChord)==favoriteChord && (buttons&favoriteChord)) {
             toggleFavoritesView(); buttons &= ~favoriteChord;
         }
         const int pageLimit=nativeBrowse()?10000:100;
         const int wheelY=browseFilterY()+40;
-        const bool wheelChord=(padGetButtons(&pad)&(HidNpadButton_L|HidNpadButton_R))==(HidNpadButton_L|HidNpadButton_R) &&
-            (buttons&(HidNpadButton_L|HidNpadButton_R));
+        const bool wheelChord=(padGetButtons(&pad)&(HidNpadButton_ZL|HidNpadButton_ZR))==(HidNpadButton_ZL|HidNpadButton_ZR) &&
+            (buttons&(HidNpadButton_ZL|HidNpadButton_ZR));
         bool wheelConsumed=pageJumpOpen;
         if(!pageJumpOpen && wheelChord && !detail && !filterOpen && !loginOpen && mode!=BrowseMode::Search && !favoritesOnly){
             pageJumpChoice=page; wheelOffset=0; pageJumpOpen=true; wheelConsumed=true; buttons=0; dirty=true;
@@ -1813,11 +1813,11 @@ int main() {
         }
         if (!detail && !favoritesOnly && mode != BrowseMode::Search && !sources.empty()) {
             auto index = sourceIndex();
-            if (buttons & HidNpadButton_ZL) {
+            if (buttons & HidNpadButton_L) {
                 switchSource((index + sources.size() - 1) % sources.size());
                 index = sourceIndex();
             }
-            if (buttons & HidNpadButton_ZR) switchSource((index + 1) % sources.size());
+            if (buttons & HidNpadButton_R) switchSource((index + 1) % sources.size());
             if (!sourceFocus && (buttons & HidNpadButton_StickLUp)) {
                 sourceFocus = true; dirty = true;
                 buttons &= ~HidNpadButton_Up;
@@ -1846,9 +1846,9 @@ int main() {
                 }
                 reload = true;
             }
-            if ((buttons & HidNpadButton_R) && !detail && !favoritesOnly && !busy() && mode != BrowseMode::Search &&
+            if ((buttons & HidNpadButton_ZR) && !detail && !favoritesOnly && !busy() && mode != BrowseMode::Search &&
                 page < (nativeBrowse() ? 10000U : 100U)) { ++page; turningPage=true; selected=0; sourceFocus=false; reload = true; }
-            if ((buttons & HidNpadButton_L) && !detail && !favoritesOnly && !busy() && mode != BrowseMode::Search && page > 1) {
+            if ((buttons & HidNpadButton_ZL) && !detail && !favoritesOnly && !busy() && mode != BrowseMode::Search && page > 1) {
                 --page; turningPage=true; selected=0; sourceFocus=false; reload = true;
             }
             if (reload) requestReload(turningPage && mode!=BrowseMode::Search);
@@ -1862,8 +1862,8 @@ int main() {
                 if ((buttons & HidNpadButton_Down) && selected+kBrowseColumns < last) selected += kBrowseColumns;
                 if ((buttons & HidNpadButton_Up) && selected >= kBrowseColumns && selected-kBrowseColumns >= first) selected -= kBrowseColumns;
                 if (favoritesOnly) {
-                    if ((buttons & HidNpadButton_L) && first>=kBrowsePageSize) selected=first-kBrowsePageSize;
-                    else if ((buttons & HidNpadButton_R) && first+kBrowsePageSize<games.size()) selected=first+kBrowsePageSize;
+                    if ((buttons & HidNpadButton_ZL) && first>=kBrowsePageSize) selected=first-kBrowsePageSize;
+                    else if ((buttons & HidNpadButton_ZR) && first+kBrowsePageSize<games.size()) selected=first+kBrowsePageSize;
                 } else if (mode==BrowseMode::Search) {
                     if ((buttons & HidNpadButton_ZL) && first>=kBrowsePageSize) { selected-=kBrowsePageSize; sourceFocus=false; }
                     if ((buttons & HidNpadButton_ZR) && first+kBrowsePageSize<games.size()) { selected+=kBrowsePageSize; sourceFocus=false; }
@@ -2087,9 +2087,9 @@ int main() {
             const int activeSidebar = downloads.sidebarIndex();
             if (detail && !games.empty()) refreshShareLinks();
             // Button hints live in the sidebar, per mode and detail state.
-            const char* browseHints[] = {"L/R  翻页","L+R  选页","ZL/ZR  切源","X  筛选","Y  刷新","A  详情","ZL+ZR  收藏","B  返回"};
-            const char* searchHints[] = {"ZL/ZR  换页","X  返回最新","Y  刷新","A  详情","ZL+ZR  收藏"};
-            const char* favoriteHints[] = {"L/R  换页","A  详情","B  返回","X  分类"};
+            const char* browseHints[] = {"ZL/ZR  翻页","ZL+ZR  选页","L/R  切源","X  筛选","Y  刷新","A  详情","L+R  收藏","B  返回"};
+            const char* searchHints[] = {"ZL/ZR  换页","X  返回最新","Y  刷新","A  详情","L+R  收藏"};
+            const char* favoriteHints[] = {"ZL/ZR  换页","A  详情","B  返回","X  分类"};
             const char* detailHintsShare[] = {"X  转存分享","←/→  截图","↑/↓  滚动","L/R  来源","R3  收藏","-  折叠侧栏","B  返回"};
             const char* detailHintsPlain[] = {"←/→  截图","↑/↓  滚动","L/R  来源","R3  收藏","-  折叠侧栏","B  返回"};
             const bool detailPlain=detail && shareLinks.empty() &&
