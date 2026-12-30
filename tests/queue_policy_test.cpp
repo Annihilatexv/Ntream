@@ -5,6 +5,9 @@ int main(){
  assert(library_status::baseId("0100123456789000")==0x0100123456789000ULL);
  assert(!library_status::baseId("0100123456789800"));
  assert(!library_status::baseId("slug"));
+ assert(library_status::revision("v65536")==65536);
+ assert(!library_status::revision("v1.2"));
+ assert(!library_status::revision("20261231"));
  using namespace queue_policy;
  InstallSummary result;
  result.add(true);result.add(false);result.add(false);

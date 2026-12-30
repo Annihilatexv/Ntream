@@ -14,6 +14,15 @@ inline std::uint64_t baseId(const std::string& value){
     }
     return (id&0xfff)==0?id:0;
 }
+inline unsigned revision(const std::string& value){
+    if(value.size()<2 || value.size()>11 || value.front()!='v')return 0;
+    std::uint64_t n=0;
+    for(std::size_t i=1;i<value.size();++i){
+        if(value[i]<'0'||value[i]>'9')return 0;
+        n=n*10+value[i]-'0';
+    }
+    return n<=0xffffffff && n%65536==0?unsigned(n):0;
+}
 #if defined(__SWITCH__) || defined(R_SUCCEEDED)
 struct Installed { bool present=false; unsigned version=0; };
 inline std::map<std::uint64_t,Installed> cache;

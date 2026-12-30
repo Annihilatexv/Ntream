@@ -2117,6 +2117,15 @@ int main() {
                 std::string meta;
                 if(selected<games.size()){
                     meta=games[selected].version;
+                    if(detailSource<games[selected].listings.size()){
+                        const auto& item=games[selected].listings[detailSource];
+                        if(const auto id=library_status::baseId(item.id)){
+                            const auto local=library_status::lookup(id);
+                            meta+=(meta.empty()?"":"  ·  ")+std::string("Title ID ")+item.id;
+                            if(local.present)meta+="  ·  本地 v"+std::to_string(local.version);
+                            if(local.present&&library_status::revision(item.version)>local.version)meta+="  ·  可更新";
+                        }
+                    }
                     if(!games[selected].updated.empty()){
                         if(!meta.empty()) meta+="  ·  ";
                         meta+=games[selected].updated;
@@ -2376,9 +2385,10 @@ int main() {
                     if (ntream::favorites::has(favoriteGames,games[i])) ui.themedIcon(x+8,y+8,15,ntream::theme::gold);
                     if(!games[i].listings.empty()){
                         const auto id=library_status::baseId(games[i].listings.front().id);
-                        if(library_status::lookup(id).present){
+                        const auto installed=library_status::lookup(id);
+                        if(installed.present){
                             ui.roundRect(x+coverW-72,y+8,64,26,8,theme::card);
-                            ui.text(x+coverW-66,y+11,"已安装",15,theme::accent,58);
+                            ui.text(x+coverW-66,y+11,library_status::revision(games[i].listings.front().version)>installed.version?"可更新":"已安装",15,theme::accent,58);
                         }
                     }
                     const auto caption=ntream::libraryCaption(games[i].title,games[i].version);
