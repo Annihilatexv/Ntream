@@ -655,7 +655,7 @@ int main() {
     ShareDirJob dirJob;
     SaveTarget saveTarget = SaveTargetStore::load();
     bool saveTargetFailed=false;
-    bool shareMenuOpen=false, shareActionOpen=false, shareDirOpen=false;
+    bool shareActionOpen=false, shareDirOpen=false;
     std::size_t shareChoice=0, shareDirSelected=0;
     std::size_t previewDirectory=ntream::QuarkShareRoot, previewCursor=0;
     bool previewRequested=false, confirmShareSave=false;
@@ -776,7 +776,7 @@ int main() {
     auto openShareDir=[&] {
         if(downloads.quarkSessionPending()) return;
         if(downloads.quarkSession().empty()) {
-            shareMenuOpen=false;shareActionOpen=false;shareDirOpen=false;
+            shareActionOpen=false;shareDirOpen=false;
             downloads.show(false);dirty=true;return;
         }
         shareActionOpen=false;shareDirOpen=true;
@@ -793,11 +793,6 @@ int main() {
         saveTargetFailed=!SaveTargetStore::store(saveTarget);
         shareDirOpen=false;shareActionOpen=true;
         message=saveTargetFailed?"保存目录已选定，但记住设置写入失败":"保存目录已设为："+saveTarget.name;
-        dirty=true;
-    };
-    auto toggleRemember=[&] {
-        saveTarget.remember=!saveTarget.remember;
-        saveTargetFailed=!SaveTargetStore::store(saveTarget);
         dirty=true;
     };
     auto requestSharePreview=[&] {
@@ -818,7 +813,7 @@ int main() {
         auto session=downloads.quarkSession();
         if (session.empty()) {
             if(downloads.quarkSessionPending()) {dirty=true;return;}
-            shareMenuOpen=false;shareActionOpen=false;shareDirOpen=false;
+            shareActionOpen=false;shareDirOpen=false;
             message="请先在「我的网盘」扫码登录夸克";
             downloads.show(false);
             dirty=true;
@@ -872,7 +867,7 @@ int main() {
         downloads.restoreQuarkSession();
         // Go straight to the file picker; do not route through the
         // intermediate "夸克分享 N" list page.
-        shareMenuOpen=false;shareActionOpen=true;shareDirOpen=false;
+        shareActionOpen=true;shareDirOpen=false;
         resetPreview();
         shareJob.error.clear();
         shareJob.status.clear();
@@ -883,7 +878,7 @@ int main() {
     auto closeShareMenu=[&] {
         if (shareJob.active) shareJob.cancel.store(true);
         if (dirJob.active) dirJob.cancel.store(true);
-        shareMenuOpen=false;shareActionOpen=false;shareDirOpen=false;
+        shareActionOpen=false;shareDirOpen=false;
         dirty=true;
     };
     auto closeLogin=[&] { if(loginJob.active) loginJob.cancel.store(true);loginOpen=false;loginCode.clear();loginQr={};dirty=true; };
@@ -907,7 +902,7 @@ int main() {
         if(resourceJob.active) resourceJob.cancel.store(true,std::memory_order_relaxed);
         if(shareJob.active) shareJob.cancel.store(true,std::memory_order_relaxed);
         if(dirJob.active) dirJob.cancel.store(true,std::memory_order_relaxed);
-        shareMenuOpen=false;shareActionOpen=false;shareDirOpen=false;
+        shareActionOpen=false;shareDirOpen=false;
         shareLinks.clear();linkRowHits.clear();
         resourceStarted=false;resourceLoading=false;
         detailKey.clear(); detailData={}; detailLoading=false; detailStarted=false;
@@ -1086,7 +1081,7 @@ int main() {
         wasDownloadPage=downloads.sidebarIndex()==2;
         const bool hadCompletion=downloads.completionVisible();
         const bool downloadChanged=downloads.tick() || ui.needsFrame() || coverChanged || firstDownloadFrame;
-        if(downloadChanged && (hadCompletion || downloads.completionVisible() || shareMenuOpen || shareActionOpen || shareDirOpen)) dirty=true;
+        if(downloadChanged && (hadCompletion || downloads.completionVisible() || shareActionOpen || shareDirOpen)) dirty=true;
         // Keep the sidebar speed widget live while transfers run (even on the
         // browse page, which otherwise only repaints on input).
         {
@@ -1102,9 +1097,9 @@ int main() {
         if(vertical) sidebarStickHeld=true;
         const bool settingsModal=settingsOpen && (showLicenses||confirmClear||confirmDefaults);
         const bool blockChrome=settingsModal||filterOpen||pageJumpOpen||loginOpen||
-            shareMenuOpen||shareActionOpen||shareDirOpen||screenshotViewer||!downloads.sidebarNavigationReady();
+            shareActionOpen||shareDirOpen||screenshotViewer||!downloads.sidebarNavigationReady();
         const bool canNavigate=!settingsModal && !detail && !filterOpen && !pageJumpOpen && !loginOpen &&
-            !shareActionOpen && !shareDirOpen && !shareMenuOpen && downloads.sidebarNavigationReady();
+            !shareActionOpen && !shareDirOpen && downloads.sidebarNavigationReady();
         if(canNavigate && (vertical || (buttons & HidNpadButton_StickL))){
             const int direction=vertical && stick.y>0?-1:1;
             switchSidebarTab(((settingsOpen?3:downloads.sidebarIndex())+direction+4)%4);
@@ -1379,7 +1374,7 @@ int main() {
             buttons=0;
         }
         if (themeIconTap) { toggleTheme(); dirty=true; }
-        if (!themeIconTap && (shareMenuOpen || shareActionOpen || shareDirOpen)) {
+        if (!themeIconTap && (shareActionOpen || shareDirOpen)) {
             // Continuous drag tracking: only a tap (no drag) triggers actions.
             if (touching && !touchHeld) {
                 const int x=touch.touches[0].x, y=touch.touches[0].y;
@@ -1455,19 +1450,6 @@ int main() {
                             else if(controls::shareMore.contains(x,y)&&shareNextRow()<previewRows().size())previewCursor=shareNextRow();
                             dirty=true;
                         }
-                    } else if (shareMenuOpen) {
-                        const auto hit=controls::shareIndex(shareChoice,shareLinks.size(),x,y);
-                        if(hit<shareLinks.size()){
-                            shareChoice=hit;
-                            if(shareJob.active) {message="转存进行中";}
-                            else {shareActionOpen=true;resetPreview();}
-                            dirty=true;
-                        } else if (x>=430 && x<990 && y>=520 && y<570) {
-                            if (!shareJob.active && shareJob.result.ok() && !shareJob.status.empty()) closeShareMenu();
-                            else if (shareJob.active) {shareJob.cancel.store(true);shareJob.status="正在取消…";}
-                            else {shareActionOpen=true;resetPreview();}
-                            dirty=true;
-                        } else if (!UiBox{400,106,620,526}.contains(x,y)) {closeShareMenu();}
                     }
                 }
             }
@@ -1508,7 +1490,7 @@ int main() {
                     const int delta=detailTouchX-(ntream::theme::contentX+ntream::theme::contentW/2);
                     if(std::abs(delta)>shotStep/2) moveShot(delta<0?-1:1);
                     else {screenshotViewer=true;shotOffset=0;dirty=true;}
-                } else if(!shareMenuOpen && !shareActionOpen && !shareDirOpen &&
+                } else if(!shareActionOpen && !shareDirOpen &&
                    !detailDragged && detailTouchY>=detailTop && detailTouchY<712 &&
                    detailTouchX>=ntream::theme::contentX+340 && detailTouchX<ntream::theme::contentRight) {
                     bool hitLink=false;
@@ -1690,21 +1672,6 @@ int main() {
                         }
                     }
                 }
-            } else if (shareMenuOpen) {
-                if (buttons & HidNpadButton_B) closeShareMenu();
-                else if (buttons & HidNpadButton_X) {
-                    if (shareJob.active) {shareJob.cancel.store(true);shareJob.status="正在取消…";dirty=true;}
-                    else closeShareMenu();
-                } else if (shareJob.active) {
-                    // Transfers are running; selection and confirmation stay locked.
-                } else if (buttons & HidNpadButton_ZL) openShareDir();
-                else if (buttons & HidNpadButton_Y) toggleRemember();
-                else if ((buttons & HidNpadButton_Up) && shareChoice>0) {--shareChoice;dirty=true;}
-                else if ((buttons & HidNpadButton_Down) && shareChoice+1<shareLinks.size()) {++shareChoice;dirty=true;}
-                else if (buttons & HidNpadButton_A) {
-                    if(shareJob.result.ok() && !shareJob.status.empty()) closeShareMenu();
-                    else {shareActionOpen=true;resetPreview();dirty=true;}
-                }
             } else if(buttons & HidNpadButton_B) {
                 detail=false;resetDetail();if(favoritesOnly) recompute();dirty=true;
             }
@@ -1864,7 +1831,7 @@ int main() {
                 if(downloads.enqueueCloud(shareJob.downloadFiles,shareJob.accountEpoch,queueMessage,false,false,shareGame)) {
                     downloads.showQueuedDownloads(queueMessage);
                     message=queueMessage;
-                    shareMenuOpen=false;shareActionOpen=false;
+                    shareActionOpen=false;
                 } else {
                     shareJob.status="已转存，未新增下载："+queueMessage;
                     message=shareHint=shareJob.status;
@@ -2066,7 +2033,7 @@ int main() {
                     detail ? (detailPlain ? 6 : 7) : (favoritesOnly ? 4 : mode == BrowseMode::Search ? 5 : 8), &sp);
             }
             if(detail)ui.section(screenshotViewer?5:4);
-            if(pageJumpOpen||loginOpen||shareMenuOpen||shareActionOpen||shareDirOpen)ui.modal();
+            if(pageJumpOpen||loginOpen||shareActionOpen||shareDirOpen)ui.modal();
             // Top area: sources at the very top, theme toggle at right, then filters + page.
             if (detail) {
                 const int left=ntream::theme::sidebarWidth;
@@ -2469,7 +2436,7 @@ int main() {
                 ui.filename(378,463,accountMessage,18,theme::gold,720);
                 ui.text(378,510,"验证码不会上传或保存    ·    B  关闭",18,muted,700);
             }
-            if(shareMenuOpen || shareActionOpen || shareDirOpen) {
+            if(shareActionOpen || shareDirOpen) {
                 const auto card=ntream::theme::card,cardAlt=ntream::theme::cardElevated;
                 const auto lineColor=ntream::theme::separator;
                 // Shared icons and checkbox are drawn via SearchUi::fileIcon/checkBox.
@@ -2593,25 +2560,6 @@ int main() {
                     const bool ready=count&&loaded;
                     ui.button(controls::shareSave,"L  仅转存",ready?ButtonTone::Neutral:ButtonTone::Disabled);
                     ui.button(controls::shareDownload,"R  转存并下载",ready?ButtonTone::Primary:ButtonTone::Disabled);
-                } else {
-                    ui.dialogTitle(426,119,570,"保存到夸克网盘",2);
-                    ui.filename(426,170,"保存目录  "+saveTarget.name,18,white,570);
-                    ui.text(426,196,downloads.quarkSessionPending()?"正在验证夸克登录…":session.empty()?"按 A 前往我的网盘登录":"ZL 更换目录   Y 记住目录",
-                        16,session.empty()?theme::danger:muted,570);
-                    const auto base=controls::shareFirst(shareChoice);
-                    for(auto i=base;i<std::min(shareLinks.size(),base+5);++i) {
-                        const int rowY=224+static_cast<int>(i-base)*48;
-                        const bool selected=i==shareChoice;
-                        ui.row(426,rowY,568,42,selected);
-                        ui.text(438,rowY+8,"夸克分享 "+std::to_string(i+1),17,selected?accent:white,544);
-                    }
-                    const std::string status=!shareJob.error.empty()?shareJob.error:shareJob.status;
-                    if(!status.empty())
-                        ui.filename(426,470,status,17,shareJob.error.empty()?accent:theme::danger,570);
-                    ui.button({430,520,560,50},shareJob.active?"正在转存…（X 取消）":
-                        !shareJob.status.empty() && shareJob.result.ok()?"A  完成":
-                        session.empty()?"A  前往夸克扫码登录":"A  选择保存方式",shareJob.active?ButtonTone::Disabled:ButtonTone::Primary);
-                    ui.text(426,580,"↑/↓ 选择   ZL 保存目录   Y 记住   B 关闭",16,muted,560);
                 }
             }
             if(screenshotViewer && !games.empty()) {
@@ -2637,7 +2585,7 @@ int main() {
             }
             // Keep the fullscreen photograph free of app controls.
             if(!screenshotViewer && !ui.modalVisible()){ui.resetClip();ui.themeButton();}
-            if(!screenshotViewer && !filterOpen && !shareMenuOpen && !shareActionOpen && !shareDirOpen &&
+            if(!screenshotViewer && !filterOpen && !shareActionOpen && !shareDirOpen &&
                !loginOpen && !pageJumpOpen)downloads.drawCompletion(ui);
             ui.end();
             dirty = animating || ui.needsFrame();
