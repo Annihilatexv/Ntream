@@ -462,7 +462,7 @@ class DownloadCenter {
             notice="SD:/switch/ 下已有同名文件或不可访问，未覆盖";return false;
         }
         if (installationUses(directory+"/"+name) || installQueue.size()>=32) {
-            notice="无法加入安装队列";return false;
+            notice=installQueue.size()>=32?"安装队列已满":"安装任务已存在";return false;
         }
         auto job=std::make_unique<InstallJob>();
         job->directory=directory;job->name=name;job->game=game;
@@ -862,16 +862,20 @@ class DownloadCenter {
         const std::vector<std::size_t> chosen(markedTasks.begin(),markedTasks.end());
         markedTasks.clear();
         if(action==DownloadAction::MarkedInstall){
-            std::size_t count=0;
+            queue_policy::InstallSummary summary;
+            std::string reason;
             for(std::size_t idx:chosen){
                 if(idx>=tasks.size())continue;
                 const auto& t=*tasks[idx];
                 if(t.state==State::Complete && outputState(t)==OutputState::Present &&
                    (ntream::isGamePackageName(t.name)||ntream::isNroName(t.name))){
-                    queueInstall(taskDirectory(t.relativeDirectory),t.name);++count;
-                }
+                    const bool queued=queueInstall(taskDirectory(t.relativeDirectory),t.name);
+                    summary.add(queued);
+                    if(!queued) reason=notice;
+                }else {summary.add(false);reason="文件不可用或格式不支持";}
             }
-            notice="已加入安装队列 "+std::to_string(count)+" 项";
+            notice="已加入安装队列 "+std::to_string(summary.accepted)+" 项";
+            if(summary.skipped) notice+="，跳过 "+std::to_string(summary.skipped)+" 项 · "+reason;
         }else if(action==DownloadAction::MarkedPause||action==DownloadAction::MarkedResume){
             changeDownloads(action==DownloadAction::MarkedPause,chosen);
         }

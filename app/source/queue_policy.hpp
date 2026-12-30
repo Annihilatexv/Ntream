@@ -2,6 +2,10 @@
 #include <cstdint>
 #include <string_view>
 namespace queue_policy {
+struct InstallSummary {
+    unsigned accepted=0, skipped=0;
+    void add(bool queued) { if(queued) ++accepted; else ++skipped; }
+};
 inline bool fits(std::uint64_t bytes, std::int64_t available) {
     return available < 0 || bytes <= static_cast<std::uint64_t>(available);
 }
