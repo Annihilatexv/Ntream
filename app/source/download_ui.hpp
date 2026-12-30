@@ -1,4 +1,5 @@
 #pragma once
+#include "queue_policy.hpp"
 #include "ui.hpp"
 #include "cover.hpp"
 #include <map>
@@ -63,7 +64,7 @@ class DownloadCenter {
         std::time_t completedAt=0;
         std::uint64_t batchId=0;
         bool installAfterDownload=false;
-        bool cancelRequested=false;
+        bool cancelRequested=false,parking=false;
         std::atomic<bool> authorizing{false};
         ntream::DownloadProgress progress;
         ntream::DownloadResult result;
@@ -291,8 +292,12 @@ class DownloadCenter {
                 }
                 else if (status == "failed") task->state = State::Failed;
                 else if (status == "cancelled") task->state = State::Cancelled;
-                else if (status == "interrupted") task->state = State::Interrupted;
+                else if (status == "interrupted" || status=="waiting" || queue_policy::restorePaused(status)) {
+                    task->state = State::Interrupted;
+                    task->progress.pause.store(queue_policy::restorePaused(status));
+                }
                 else return false;
+                task->error=item.value("error",std::string{});
                 if(task->state!=State::Complete)task->localMerge=localReady(*task);
                 restored.push_back(std::move(task));
             }
@@ -314,8 +319,9 @@ class DownloadCenter {
             for (const auto& task : tasks) {
                 const char* status = task->state == State::Complete ? "complete" :
                     task->state == State::Failed ? "failed" :
-                    task->state == State::Cancelled ? "cancelled" : "interrupted";
-                rows.push_back({{"order",task->order},{"name", task->name}, {"directory", task->relativeDirectory}, {"gameTitle",task->game.title},{"gameCover",task->game.cover}, {"batch", task->batchId}, {"state", status}, {"quark", task->fromCloud}, {"keyed",!task->progress.sourceId.empty()}, {"fid", task->fromCloud ? task->cloudFile.id : std::string{}},
+                    task->state == State::Cancelled ? "cancelled" :
+                    task->progress.pause.load() ? "paused" : task->state==State::Waiting ? "waiting" : "interrupted";
+                rows.push_back({{"order",task->order},{"name", task->name}, {"directory", task->relativeDirectory}, {"gameTitle",task->game.title},{"gameCover",task->game.cover}, {"batch", task->batchId}, {"state", status}, {"error", task->state==State::Failed ? task->error : std::string{}}, {"quark", task->fromCloud}, {"keyed",!task->progress.sourceId.empty()}, {"fid", task->fromCloud ? task->cloudFile.id : std::string{}},
                     {"completedAt", task->state==State::Complete ? task->completedAt : 0}, {"received", task->progress.received.load()}, {"total", task->progress.total.load()}});
             }
             const auto data = nlohmann::json{{"schema", 1},{"subdir",newDirectory},{"limit",limitIndex}, {"tasks", std::move(rows)}}.dump();
@@ -1100,6 +1106,7 @@ class DownloadCenter {
             if ((task.state != State::Running && task.state != State::Waiting) || task.authorizing.load() || task.cancelRequested) return;
             const bool pause = !task.progress.pause.load();
             task.progress.pause.store(pause);
+            saveHistory();
             task.currentRate = 0;
             task.sampledAt = Clock::now();
             task.sampledBytes = task.progress.received.load();
@@ -1382,12 +1389,31 @@ public:
         for (auto& w : workers)
             if (w.task && !w.task->localMerge && w.task->fromCloud && w.task->accountEpoch != cloud.accountGeneration())
                 w.task->progress.cancel.store(true);
+        // Release paused transfers without deleting resumable data.
+        for(auto& w:workers) if(w.task && w.task->progress.pause.load() &&
+            !w.task->cancelRequested && !w.task->done.load() && !w.task->authorizing.load()){
+            w.task->parking=true;
+            w.task->progress.cancel.store(true);
+        }
         // Reap completed workers.
         for (auto& w : workers) {
             if (!w.task || !w.task->done.load(std::memory_order_acquire)) continue;
             threadWaitForExit(&w.thread);threadClose(&w.thread);
             auto* t = w.task;
             t->currentRate=0;
+            if(queue_policy::park(t->parking,t->cancelRequested,t->result.ok()) &&
+               t->result.error=="Download cancelled"){
+                t->parking=false;
+                t->progress.cancel.store(false);
+                t->progress.merging.store(false);
+                t->progress.activeRequests.store(0);
+                t->localMerge=localReady(*t);
+                t->state=State::Waiting;
+                w.task=nullptr;
+                saveHistory();changed=true;continue;
+            }
+            t->parking=false;
+            t->progress.pause.store(false);
             t->error=t->result.error;
             if(!t->error.empty() && !t->cancelRequested) notice=t->error;
 
@@ -1431,18 +1457,15 @@ public:
         // Launch up to kMaxConcurrentDownloads tasks in parallel.
         {
             int active=static_cast<int>(std::count_if(workers.begin(),workers.end(),[](const auto& slot){return slot.task!=nullptr;}));
-            for (auto& slot : workers) {
+            for (auto& t:tasks) {
                 if(active>=parallelDownloads)break;
-                if (slot.task) continue;
-                Task* chosen=nullptr;
-                for (auto& t:tasks) {
-                    if(t->state!=State::Waiting || t->progress.pause.load() ||
-                       (!pendingGameGroupDeletion.empty() && gameOf(*t)==pendingGameGroupDeletion)) continue;
-                    if(!t->localMerge && (!ready || (t->fromCloud && cloud.sessionCheckPending())))continue;
-                    chosen=t.get();
-                    break;
-                }
-                if (!chosen) break;
+                if(t->state!=State::Waiting || t->progress.pause.load() ||
+                   (!pendingGameGroupDeletion.empty() && gameOf(*t)==pendingGameGroupDeletion)) continue;
+                if(!t->localMerge && (!ready || (t->fromCloud && cloud.sessionCheckPending())))continue;
+                auto freeSlot=std::find_if(workers.begin(),workers.end(),[](const auto& w){return !w.task;});
+                if(freeSlot==workers.end())break;
+                auto& slot=*freeSlot;
+                Task* chosen=t.get();
                 const auto size=chosen->progress.total.load();
                 if(!chosen->waitingSpace)chosen->reserveMerge=chosen->fromCloud && size>=1024*1024;
                 if(!chosen->waitingSpace && chosen->reserveMerge && chosen->progress.received.load()){
@@ -1462,11 +1485,11 @@ public:
                     auto budget=static_cast<std::uint64_t>(freeBytes);
                     for(const auto& running:workers)if(running.task)
                         budget=ntream::remainingSpace(budget,spaceFor(*running.task));
-                    if(needed>budget){
+                    if(!queue_policy::fits(needed,budget)){
                         if(active){
                             if(!chosen->waitingSpace)changed=true;
                             chosen->waitingSpace=true;
-                            break;
+                            continue;
                         }
                         chosen->waitingSpace=false;
                         chosen->state=State::Failed;
