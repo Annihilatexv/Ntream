@@ -6,6 +6,9 @@ struct InstallSummary {
     unsigned accepted=0, skipped=0;
     void add(bool queued) { if(queued) ++accepted; else ++skipped; }
 };
+inline bool groupResume(bool interrupted,bool merging,bool missingSource){
+    return interrupted && !merging && !missingSource;
+}
 inline bool fits(std::uint64_t bytes, std::int64_t available) {
     return available < 0 || bytes <= static_cast<std::uint64_t>(available);
 }

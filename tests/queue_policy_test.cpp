@@ -13,6 +13,10 @@ int main(){
  assert(!VersionNumber("1.0.").valid);
  assert(!VersionNumber("1.0.1-beta").valid);
  using namespace queue_policy;
+ assert(groupResume(true,false,false));
+ assert(!groupResume(false,false,false));
+ assert(!groupResume(true,true,false));
+ assert(!groupResume(true,false,true));
  InstallSummary result;
  result.add(true);result.add(false);result.add(false);
  assert(result.accepted==1 && result.skipped==2);

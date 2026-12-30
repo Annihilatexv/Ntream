@@ -946,17 +946,21 @@ class DownloadCenter {
         if(taskSelected>=tasks.size())return;
         if(!selectedGroup().empty()) {
             const auto key=selectedGroup();
-            bool canPause=false,canResume=false,canRetry=false;
+            bool canPause=false,canResume=false,canRetry=false,canMerge=false;
             for(const auto& member:tasks) if(onPage(*member)&&gameOf(*member)==key) {
                 if(member->state==State::Running||member->state==State::Waiting) {
                     if(member->progress.pause.load())canResume=true;else canPause=true;
                 }
-                if((member->state==State::Failed||member->state==State::Cancelled||member->state==State::Interrupted) &&
-                   (!member->historyOnly || !member->cloudFile.id.empty()))canRetry=true;
+                const bool missing=member->historyOnly&&member->cloudFile.id.empty();
+                if(pendingMerge(*member)&&member->state!=State::Waiting)canMerge=true;
+                else if(member->state==State::Failed&&!missing)canRetry=true;
+                if(queue_policy::groupResume(member->state==State::Interrupted,pendingMerge(*member),missing))canResume=true;
             }
             actions.clear();
             if(canPause)actions.push_back(DownloadAction::Pause);
-            if(canResume || canRetry)actions.push_back(DownloadAction::ResumeBatch);
+            if(canResume)actions.push_back(DownloadAction::ResumeBatch);
+            if(canRetry)actions.push_back(DownloadAction::RetryFailed);
+            if(canMerge)actions.push_back(DownloadAction::Merge);
             actions.push_back(DownloadAction::Details);
             if(std::any_of(tasks.begin(),tasks.end(),[&](const auto& t){return gameOf(*t)==key && t->state==State::Complete;}))actions.push_back(DownloadAction::Forget);
             actions.push_back(DownloadAction::Remove);
@@ -1062,10 +1066,15 @@ class DownloadCenter {
         const auto op=actions[selectedAction];
         if(op==DownloadAction::Verify){actionMenu=false;inspectSelectedPackage(true);return;}
         if(op==DownloadAction::RetryFailed||op==DownloadAction::Merge){
+            if(!markedMenu&&!selectedGroup().empty()){
+                const auto key=selectedGroup();
+                for(std::size_t i=0;i<tasks.size();++i)
+                    if(onPage(*tasks[i])&&gameOf(*tasks[i])==key)markedTasks.insert(i);
+            }
             std::size_t n=0;
             for(auto i:markedTasks)if(i<tasks.size()){
                 auto& t=*tasks[i];
-                if((op==DownloadAction::Merge?pendingMerge(t):t.state==State::Failed&&!pendingMerge(t))&&retryTask(t))++n;
+                if((op==DownloadAction::Merge?pendingMerge(t)&&t.state!=State::Waiting:t.state==State::Failed&&!pendingMerge(t))&&retryTask(t))++n;
             }
             if(n)notice="已提交 "+std::to_string(n)+" 项";
             actionMenu=markedMenu=false;markedTasks.clear();saveHistory();return;
@@ -2078,7 +2087,7 @@ public:
                 if(!date.empty()) ui.text(998,rowY+33,date,15,muted,168,true);
                 continue;
             }
-            const auto status=t.progress.pause.load() && (t.state==State::Running || t.state==State::Waiting) ? "已暂停" :
+            const auto status=t.progress.pause.load() ? "已暂停" :
                 t.state==State::Waiting && t.waitingSpace?"等待释放空间":
                 merging?"正在合并":pendingMerge(t)?"待合并":t.authorizing.load() ? "正在获取下载地址" : t.state==State::Waiting && cloud.sessionCheckPending()?"正在连接网盘":stateText(t.state);
             const auto statusColor = pendingMerge(t)?ntream::theme::gold:t.state==State::Failed || t.state==State::Interrupted ?
@@ -2157,7 +2166,7 @@ public:
                     }
                 }else ui.text(444,410,p.merging.load()?"正在写入 SD 卡，当前无需网络":"曲线显示本次任务最近 36 个速度采样",17,muted,670);
             }else{
-            ui.text(444,270,std::string("状态：")+(t.progress.pause.load() && t.state==State::Running ? "已暂停" : t.progress.merging.load()?"正在合并":pendingMerge(t)?"待合并":t.authorizing.load()?"获取授权":stateText(t.state)),20,accent,680);
+            ui.text(444,270,std::string("状态：")+(t.progress.pause.load() ? "已暂停" : t.progress.merging.load()?"正在合并":pendingMerge(t)?"待合并":t.authorizing.load()?"获取授权":stateText(t.state)),20,accent,680);
             ui.text(444,310,"进度："+ntream::formatDownloadBytes(t.progress.merging.load()?t.progress.merged.load():t.progress.received.load())+" / "+ntream::formatDownloadBytes(t.progress.total.load()),20,muted,680);
             ui.filename(444,350,"保存位置：SD:/downloads/"+t.relativeDirectory,20,muted,680);
             if(t.state == State::Running)

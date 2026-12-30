@@ -1,5 +1,6 @@
 #pragma once
 #include "theme.hpp"
+#include "settings_document.hpp"
 #include <ntream/download.hpp>
 #include <cerrno>
 #include <algorithm>
@@ -23,28 +24,15 @@ inline Settings load() {
         const auto n = std::fread(body.data(), 1, body.size(), f);
         std::fclose(f);
         body.resize(n);
-        if(n==0 || n>=1025 || body[0]!='{' || body.find_last_not_of(" \r\n\t")!=body.rfind('}')) continue;
-        auto enabled=[&](const char* key,bool fallback){
-            const auto p=body.find(std::string("\"")+key+"\":");
-            if(p==body.npos)return fallback;
-            return body.compare(p+std::char_traits<char>::length(key)+3,4,"true")==0;
-        };
-        out.shareGrid=enabled("shareGrid",false);out.cloudGrid=enabled("cloudGrid",false);
-        verboseDownloads.store(enabled("verbose",false));
-        motion=enabled("motion",true);compact=enabled("compact",false);
-        hd=enabled("hd",true);notify=enabled("notify",true);
-        const auto source=body.find("\"source\":\"");
-        if(source!=body.npos)defaultSource=body.substr(source+10,body.find('"',source+10)-source-10);
-        const auto key=body.find("\"parallelDownloads\"");
-        if(key!=std::string::npos){
-            const auto colon=body.find(':',key);
-            if(colon!=std::string::npos){
-                const auto value=std::strtol(body.c_str()+colon+1,nullptr,10);
-                if(value>=1 && value<=5)out.parallelDownloads=static_cast<int>(value);
-            }
-        }
-        if (body.find("\"light\"") != std::string::npos) out.mode = theme::Mode::Light;
-        else if (body.find("\"dark\"") != std::string::npos) out.mode = theme::Mode::Dark;
+        if(!validSettings(body))continue;
+        const auto doc=nlohmann::json::parse(body);
+        out.shareGrid=doc.value("shareGrid",false);out.cloudGrid=doc.value("cloudGrid",false);
+        verboseDownloads.store(doc.value("verbose",false));
+        motion=doc.value("motion",true);compact=doc.value("compact",false);
+        hd=doc.value("hd",true);notify=doc.value("notify",true);
+        defaultSource=doc.value("source",std::string{});
+        out.parallelDownloads=doc.value("parallelDownloads",2);
+        out.mode=doc["theme"]=="light"?theme::Mode::Light:theme::Mode::Dark;
         break;
     }
     return out;
@@ -62,11 +50,19 @@ inline bool save(theme::Mode mode,const Settings& prefs) {
         ",\"motion\":"+(motion?"true":"false")+",\"compact\":"+(compact?"true":"false")+
         ",\"hd\":"+(hd?"true":"false")+",\"notify\":"+(notify?"true":"false")+
         ",\"source\":\""+defaultSource+"\"}\n";
-    const bool ok = std::fwrite(body.data(), 1, body.size(), f) == body.size();
+    const bool ok = validSettings(body) && std::fwrite(body.data(), 1, body.size(), f) == body.size();
     if (std::fclose(f) != 0) return false;
     if (!ok) { std::remove(Temp); return false; }
     if(FILE* old=std::fopen(Path,"rb")){
+        std::string prior(1025,0);
+        prior.resize(std::fread(prior.data(),1,prior.size(),old));
+        const bool failed=std::ferror(old);
         std::fclose(old);
+        if(failed)return false;
+        if(!validSettings(prior)){
+            if(std::remove(Path)!=0)return false;
+            return std::rename(Temp,Path)==0;
+        }
         if(std::remove(Backup)!=0 && errno!=ENOENT)return false;
         if(std::rename(Path,Backup)!=0)return false;
     }else if(errno!=ENOENT)return false;

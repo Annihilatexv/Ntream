@@ -20,6 +20,8 @@ jobs:
         run: python3 tests/run_search.py
       - name: TestPersistent favorites
         run: g++ -std=c++17 -Wall -Wextra -Werror -Icore/include -Ithird_party tests/favorites_test.cpp -o /tmp/favorites_test && /tmp/favorites_test
+      - name: Test settings validation
+        run: g++ -std=c++17 -Ithird_party tests/settings_recovery_test.cpp -o /tmp/settings && /tmp/settings
       - name: Test queue and library policies
         run: g++ -std=c++17 -Wall -Wextra -Werror tests/queue_policy_test.cpp -o /tmp/policy && /tmp/policy && node tests/roadmap.cjs
       - name: Test resumable download state
