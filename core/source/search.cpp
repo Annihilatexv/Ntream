@@ -1,3 +1,4 @@
+#include <ntream/identity.hpp>
 #include <ntream/search.hpp>
 #include <nlohmann/json.hpp>
 #include <algorithm>
@@ -303,7 +304,9 @@ std::vector<GameResult> aggregateGames(const std::vector<SourceResult>& sources,
     std::map<std::string, std::size_t> positions;
     for (const auto& candidate : candidates) {
         const auto& game = candidate.game;
-        const auto key = (game.id.empty() ? "title:" + fold(game.title) : "id:" + game.id) + "\n" + fold(game.version);
+        const auto identity=listingIdentity(game.id,game.title);
+        const auto key = mode==BrowseMode::Search && identity ? "application:"+std::to_string(identity) :
+            (game.id.empty() ? "title:" + fold(game.title) : "id:" + game.id) + "\n" + fold(game.version);
         const auto found = positions.find(key);
         if (found == positions.end()) {
             if (result.size() >= std::min<std::size_t>(limit, 200)) continue;

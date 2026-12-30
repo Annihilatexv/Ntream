@@ -1,4 +1,6 @@
 #pragma once
+#include "personal.hpp"
+#include "library_status.hpp"
 #include "queue_policy.hpp"
 #include "ui.hpp"
 #include "cover.hpp"
@@ -49,6 +51,7 @@ inline std::string sdSpaceLabel(){
 struct DownloadGame {
     std::string title, cover, pageUrl;
 };
+#include "storage_report.hpp"
 class DownloadCenter {
     using Clock = std::chrono::steady_clock;
     enum class State { Waiting, Running, Complete, Failed, Cancelled, Interrupted };
@@ -64,7 +67,7 @@ class DownloadCenter {
         std::time_t completedAt=0;
         std::uint64_t batchId=0;
         bool installAfterDownload=false;
-        bool cancelRequested=false,parking=false;
+        bool manualStart=false,cancelRequested=false,parking=false;
         std::atomic<bool> authorizing{false};
         ntream::DownloadProgress progress;
         ntream::DownloadResult result;
@@ -295,7 +298,7 @@ class DownloadCenter {
                 else if (status == "cancelled") task->state = State::Cancelled;
                 else if (status == "interrupted" || status=="waiting" || queue_policy::restorePaused(status)) {
                     task->state = State::Interrupted;
-                    task->progress.pause.store(queue_policy::restorePaused(status));
+                    task->manualStart=status=="waiting";task->progress.pause.store(queue_policy::restorePaused(status));
                 }
                 else return false;
                 task->error=item.value("error",std::string{});
@@ -321,7 +324,7 @@ class DownloadCenter {
                 const char* status = task->state == State::Complete ? "complete" :
                     task->state == State::Failed ? "failed" :
                     task->state == State::Cancelled ? "cancelled" :
-                    task->progress.pause.load() ? "paused" : task->state==State::Waiting ? "waiting" : "interrupted";
+                    task->progress.pause.load() ? "paused" : task->state==State::Waiting || task->manualStart ? "waiting" : "interrupted";
                 rows.push_back({{"order",task->order},{"name", task->name}, {"directory", task->relativeDirectory}, {"gameTitle",task->game.title},{"pageUrl",task->game.pageUrl},{"gameCover",task->game.cover}, {"batch", task->batchId}, {"state", status}, {"error", task->state==State::Failed ? task->error : std::string{}}, {"quark", task->fromCloud}, {"keyed",!task->progress.sourceId.empty()}, {"fid", task->fromCloud ? task->cloudFile.id : std::string{}},
                     {"completedAt", task->state==State::Complete ? task->completedAt : 0}, {"received", task->progress.received.load()}, {"total", task->progress.total.load()}});
             }
@@ -354,18 +357,20 @@ class DownloadCenter {
     struct InstallJob {
         std::string directory, name, error;
         bool game = false;
-        bool ok = false;
+        bool ok = false,removeAfter=false;
+        struct stat original{};
         ntream::GameInstallProgress progress;
         std::atomic<bool> cancel{false}, done{false};
     };
     std::unique_ptr<InstallJob> installing;
     std::vector<std::unique_ptr<InstallJob>> installQueue;
     Thread installWorker{};
-    bool confirmInstall = false;
+    bool confirmInstall = false,removeAfterInstall=false,confirmBulk=false;
+    std::uint64_t bulkBytes=0;
     Clock::time_point lastInstallPaint{};
     std::string installNotice;
     bool installNoticeError = false,installationView=false;
-    std::vector<std::string> installationHistory;
+    std::vector<std::string>& installationHistory=personal::data.installs;
     std::size_t installationOffset=0;
     struct InspectionJob {
         std::string path,expected;
@@ -457,18 +462,22 @@ class DownloadCenter {
         };
         return uses(installing) || std::any_of(installQueue.begin(),installQueue.end(),uses);
     }
-    bool queueInstall(const std::string& directory,const std::string& name) {
+    bool queueInstall(const std::string& directory,const std::string& name,bool removeAfter=false) {
         const bool game=ntream::isGamePackageName(name);
         const bool nro=ntream::isNroName(name);
         if (!game && !nro) {notice="请选择 NRO、NSP、NSZ、XCI 或 XCZ 安装包";return false;}
         if (nro && !ntream::nroInstallTargetAvailable("sdmc:/switch",name)) {
             notice="SD:/switch/ 下已有同名文件或不可访问，未覆盖";return false;
         }
-        if (installationUses(directory+"/"+name) || installQueue.size()>=32) {
-            notice=installQueue.size()>=32?"安装队列已满":"安装任务已存在";return false;
+        if (installationUses(directory+"/"+name) || installQueue.size()>=512) {
+            notice=installQueue.size()>=512?"安装队列已满":"安装任务已存在";return false;
         }
         auto job=std::make_unique<InstallJob>();
         job->directory=directory;job->name=name;job->game=game;
+        if(stat((directory+"/"+name).c_str(),&job->original)!=0||!S_ISREG(job->original.st_mode)){
+            notice="安装文件不可访问";return false;
+        }
+        job->removeAfter=removeAfter&&game;
         installQueue.push_back(std::move(job));
         installNotice.clear();
         notice=game?"已加入游戏安装队列":"已加入 NRO 安装队列";
@@ -488,9 +497,22 @@ class DownloadCenter {
                 installNotice="安装失败："+(installing->error.empty()?std::string("未知错误"):installing->error);
                 notice=installing->error;
             }
+            if(success&&installing->removeAfter){
+                const auto file=installing->directory+"/"+installing->name;
+                const auto& before=installing->original;
+                struct stat now{};
+                if(!stat(file.c_str(),&now)&&S_ISREG(now.st_mode)&&before.st_size==now.st_size&&
+                   before.st_ino==now.st_ino&&before.st_mtime==now.st_mtime&&unlink(file.c_str())==0)
+                    installNotice+=" · 已删除安装包";
+                else installNotice+=" · 未清理，请核对文件";
+            }
             installNoticeError=!success;
             installationHistory.insert(installationHistory.begin(),success?installNotice:installing->name+" · "+installNotice);
             if(installationHistory.size()>50)installationHistory.pop_back();
+            personal::data.save();
+            if(success)library_status::cache.clear();
+            if(success&&!personal::data.installAlerts)installNotice.clear();
+            notice.clear();
             lastInstallPaint=Clock::now();
             installing.reset();
             changed=true;
@@ -670,7 +692,7 @@ class DownloadCenter {
     static constexpr int menuLeft = 888;
     static constexpr int menuWidth = 356;
     static constexpr int menuRowHeight = 40;
-    static const std::string& gameOf(const Task& t) {return t.game.title;}
+    static const std::string& gameOf(const Task& t) {return t.game.pageUrl.empty()?t.game.title:t.game.pageUrl;}
     bool gameExpanded(const std::string& key) const { return expandedGames.count(key)!=0; }
     void pruneExpandedGames() {
         for(auto it=expandedGames.begin();it!=expandedGames.end();) {
@@ -857,14 +879,35 @@ class DownloadCenter {
         if(action==DownloadAction::MarkedClear){
             markedTasks.clear();notice="已取消选择";return;
         }
+        if(action==DownloadAction::MarkedInstall&&!confirmBulk){
+            bulkBytes=0;
+            for(auto i:markedTasks)if(i<tasks.size())bulkBytes+=tasks[i]->progress.total.load();
+            confirmBulk=true;return;
+        }
         if(action==DownloadAction::MarkedRemove){
             confirmMarkedRemove=true;return;
         }
-        const std::vector<std::size_t> chosen(markedTasks.begin(),markedTasks.end());
+        std::vector<std::size_t> chosen(markedTasks.begin(),markedTasks.end());
         markedTasks.clear();
         if(action==DownloadAction::MarkedInstall){
+            confirmBulk=false;
+            std::map<std::string,std::vector<std::size_t>> positions;
+            for(std::size_t i=0;i<chosen.size();++i){
+                if(chosen[i]>=tasks.size())continue;
+                const auto& t=*tasks[chosen[i]];
+                if(!t.game.pageUrl.empty()&&personal::packageKind(t.name,ntream::isGamePackageName(t.name))!=4)
+                    positions[t.game.pageUrl].push_back(i);
+            }
+            for(const auto& group:positions){
+                std::vector<std::size_t> order;
+                for(auto i:group.second)order.push_back(chosen[i]);
+                std::stable_sort(order.begin(),order.end(),[&](auto a,auto b){
+                    return personal::packageKind(tasks[a]->name,true)<personal::packageKind(tasks[b]->name,true);
+                });
+                for(std::size_t i=0;i<order.size();++i)chosen[group.second[i]]=order[i];
+            }
             queue_policy::InstallSummary summary;
-            std::string reason;
+            unsigned duplicates=0,full=0;
             for(std::size_t idx:chosen){
                 if(idx>=tasks.size())continue;
                 const auto& t=*tasks[idx];
@@ -872,11 +915,12 @@ class DownloadCenter {
                    (ntream::isGamePackageName(t.name)||ntream::isNroName(t.name))){
                     const bool queued=queueInstall(taskDirectory(t.relativeDirectory),t.name);
                     summary.add(queued);
-                    if(!queued) reason=notice;
-                }else {summary.add(false);reason="文件不可用或格式不支持";}
+                    if(!queued){duplicates+=notice=="安装任务已存在";full+=notice=="安装队列已满";}
+                }else {summary.add(false);}
             }
             notice="已加入安装队列 "+std::to_string(summary.accepted)+" 项";
-            if(summary.skipped) notice+="，跳过 "+std::to_string(summary.skipped)+" 项 · "+reason;
+            if(summary.skipped)notice+=" · 重复 "+std::to_string(duplicates)+" · 队满 "+std::to_string(full)+
+                " · 不可用 "+std::to_string(summary.skipped-duplicates-full);
         }else if(action==DownloadAction::MarkedPause||action==DownloadAction::MarkedResume){
             changeDownloads(action==DownloadAction::MarkedPause,chosen);
         }
@@ -903,7 +947,7 @@ class DownloadCenter {
         else if(!cloud.sessionCheckPending()) notice="已继续 "+std::to_string(count)+" 个任务";
     }
     std::string groupLabel(const Task& task) const {
-        return displayTitle(gameOf(task));
+        return displayTitle(task.game.title);
     }
     void deleteGameGroupFiles(const std::string& key) {
         std::size_t failures=0;
@@ -1106,7 +1150,7 @@ class DownloadCenter {
             return;
         }
         if (actions[selectedAction] == DownloadAction::Install) {
-            confirmInstall=true;
+            removeAfterInstall=false;confirmInstall=true;
             return;
         }
         if (actions[selectedAction] == DownloadAction::Remove) {
@@ -1199,7 +1243,7 @@ class DownloadCenter {
             notice="账号会话已切换，请从网盘重新添加文件";
             return false;
         }
-        t.cancelRequested=false;t.waitingSpace=false;t.reusableScratch=0;
+        t.manualStart=false;t.cancelRequested=false;t.waitingSpace=false;t.reusableScratch=0;
         t.progress.merging.store(false);t.progress.merged.store(0);
         t.progress.pause.store(false);
         if(t.fromCloud) {
@@ -1219,6 +1263,20 @@ class DownloadCenter {
         }
     }
 public:
+    std::vector<std::string> storageItems() const {
+        storage_report::Scan scan;
+        for(const auto& t:tasks){
+            auto dir=taskDirectory(t->relativeDirectory);
+            scan.known.insert(ntream::downloadPartialPath(dir,t->name,t->progress.sourceId));
+            if(t->state==State::Complete&&outputState(*t)!=OutputState::Present)
+                scan.rows.push_back("缺失或已变化 · "+dir+"/"+t->name);
+            if(pendingMerge(*t))scan.rows.push_back("可合并 · "+t->name);
+        }
+        scan.walk(root);
+        scan.rows.insert(scan.rows.begin(),std::string(scan.incomplete?"部分扫描":"扫描完成")+" · 安装包 "+std::to_string(scan.packages)+
+            " · 未关联 "+std::to_string(scan.orphans)+" · 疑似重复 "+std::to_string(scan.duplicates));
+        return scan.rows;
+    }
     std::string storageSummary() const {
         std::uint64_t completed=0,segments=0,partials=0;
         unsigned missing=0;
@@ -1267,7 +1325,7 @@ public:
     }
     int sidebarIndex() const { return !visible ? 0 : cloudPage ? 1 : 2; }
     bool sidebarNavigationReady() const {
-        return !visible || !(installationView || toolsOpen || cloud.modalOpen() || taskDetails || actionMenu || markedMenu ||
+        return !visible || !(confirmBulk || installationView || toolsOpen || cloud.modalOpen() || taskDetails || actionMenu || markedMenu ||
                              confirmRemoval || confirmMarkedRemove || confirmInstall || showInspection);
     }
     bool open() const { return visible; }
@@ -1393,7 +1451,7 @@ public:
         const std::size_t n=rowsPerPage(), start=firstVisible(selectedRow(rows));
         for(auto i=start;i<std::min(start+n,rows.size());++i){
             const auto& game=tasks[rows[i].index]->game;
-            if(!game.cover.empty() && !gameExpanded(game.title))urls.push_back(game.cover);
+            if(!game.cover.empty() && !gameExpanded(gameOf(*tasks[rows[i].index])))urls.push_back(game.cover);
         }
         return urls;
     }
@@ -1401,6 +1459,35 @@ public:
         return enqueueCloudImpl(files,epoch,message,autoInstall,downloadAgain,game);
     }
     void show(bool tasksTab) { toolsOpen=false;sliderDrag=-1;visible=true;markedTasks.clear();cloudPage=!tasksTab;returnToCloud=false;taskDetails=false;actionMenu=false;markedMenu=false;confirmRemoval=false;confirmInstall=false;showInspection=false;expandedGames.clear();notice.clear();if(cloudPage&&ready)cloud.show(); }
+    std::string gameAction(const std::string& url)const{
+        for(const auto& task:tasks)if(task->game.pageUrl==url&&task->state!=State::Cancelled&&task->state!=State::Complete){
+            if(pendingMerge(*task))return "查看待合并文件";
+            if(task->progress.pause.load())return "查看暂停任务";
+            if(task->state==State::Interrupted||task->state==State::Failed)return "查看需处理任务";
+            return "查看下载进度";
+        }
+        return "查看本地文件";
+    }
+    std::string previewDownload(const std::vector<std::pair<std::string,std::uint64_t>>& files,bool unknown)const{
+        unsigned existing=0,queued=0,resume=0,invalid=0;
+        std::uint64_t bytes=0;
+        for(const auto& file:files){
+            if(!ntream::validDownloadName(file.first)||file.second>ntream::MaxDownloadBytes){++invalid;continue;}
+            const auto path=taskDirectory(newDirectory)+"/"+file.first;
+            struct stat info{};
+            if(stat(path.c_str(),&info)==0){++existing;continue;}
+            bool found=false;
+            for(const auto& task:tasks)if(task->relativeDirectory==newDirectory&&foldName(task->name)==foldName(file.first)){
+                if(task->state==State::Running||task->state==State::Waiting){++queued;found=true;break;}
+                if(task->state==State::Interrupted&&task->progress.received.load()){++resume;found=true;break;}
+            }
+            if(!found)bytes+=file.second;
+        }
+        const auto free=sdAvailableBytes();
+        return "本地同名 "+std::to_string(existing)+" · 队列 "+std::to_string(queued)+" · 中断 "+std::to_string(resume)+
+            " · 不支持 "+std::to_string(invalid)+"\n"+(unknown?"大小待确认":"预计新增 "+ntream::formatDownloadBytes(bytes))+
+            " · SD "+(free<0?"空间未知":ntream::formatDownloadBytes(free)+" 可用")+(!unknown&&free>=0&&bytes>std::uint64_t(free)?" · 空间不足":"");
+    }
     int gameProgress(const std::string& url) const {
         if(url.empty())return -1;
         std::uint64_t total=0,received=0;
@@ -1413,7 +1500,8 @@ public:
     }
     bool focusGame(const std::string& url){
         if(url.empty())return false;
-        for(std::size_t i=0;i<tasks.size();++i)if(tasks[i]->game.pageUrl==url&&tasks[i]->state!=State::Cancelled){
+        for(bool done:{false,true})for(std::size_t i=0;i<tasks.size();++i)
+            if(tasks[i]->game.pageUrl==url&&tasks[i]->state!=State::Cancelled&&(tasks[i]->state==State::Complete)==done){
             show(true);filter=Filter::All;queryText.clear();taskSelected=i;
             expandedGames.insert(gameOf(*tasks[i]));selectedGroupRow=false;return true;
         }
@@ -1538,22 +1626,15 @@ public:
                         chosen->reserveMerge=false;
                 }
                 const auto needed=ntream::remainingSpace(spaceFor(*chosen),chosen->reusableScratch);
-                const auto freeBytes=sdAvailableBytes(active==0);
+                const auto freeBytes=sdAvailableBytes(active==0&&!chosen->waitingSpace);
                 if(freeBytes>=0){
                     auto budget=static_cast<std::uint64_t>(freeBytes);
                     for(const auto& running:workers)if(running.task)
                         budget=ntream::remainingSpace(budget,spaceFor(*running.task));
                     if(!queue_policy::fits(needed,budget)){
-                        if(active){
-                            if(!chosen->waitingSpace)changed=true;
-                            chosen->waitingSpace=true;
-                            continue;
-                        }
-                        chosen->waitingSpace=false;
-                        chosen->state=State::Failed;
-                        chosen->error="SD 卡空间不足，需要 "+ntream::formatDownloadBytes(needed)+
-                            "，可用 "+ntream::formatDownloadBytes(freeBytes);
-                        notice=chosen->error;saveHistory();changed=true;continue;
+                        if(!chosen->waitingSpace)changed=true;
+                        chosen->waitingSpace=true;
+                        continue;
                     }
                 }
                 chosen->waitingSpace=false;
@@ -1689,13 +1770,22 @@ public:
                 (touched && controls::inspectionBack.contains(x,y))) showInspection=false;
             return;
         }
+        if(confirmBulk){
+            if((buttons&HidNpadButton_B)||(touched&&controls::downloadBack.contains(x,y)))confirmBulk=false;
+            else if((buttons&HidNpadButton_A)||(touched&&controls::downloadNext.contains(x,y)))applyMarkedAction(DownloadAction::MarkedInstall);
+            return;
+        }
         if (confirmInstall) {
             if(taskSelected>=tasks.size()){confirmInstall=false;actionMenu=false;return;}
+            if(ntream::isGamePackageName(tasks[taskSelected]->name)&&
+               ((buttons&HidNpadButton_X)||(touched&&x>=440&&x<1100&&y>=400&&y<448))){
+                removeAfterInstall=!removeAfterInstall;return;
+            }
             if ((buttons&HidNpadButton_B)||(touched && controls::downloadBack.contains(x,y)))
                 confirmInstall=false;
             else if ((buttons&HidNpadButton_A)||(touched && controls::downloadNext.contains(x,y))) {
                 const auto& task=*tasks[taskSelected];
-                if(outputState(task)==OutputState::Present) queueInstall(taskDirectory(task.relativeDirectory),task.name);
+                if(outputState(task)==OutputState::Present) queueInstall(taskDirectory(task.relativeDirectory),task.name,removeAfterInstall);
                 else notice="下载文件不存在或已变更";
                 confirmInstall=false;actionMenu=false;markedMenu=false;
             }
@@ -1920,7 +2010,7 @@ public:
             if(installationView){hints=menuHints;count=3;}
             else if(toolsOpen){hints=settingsHints;count=4;}
             else if(showInspection){hints=backHints;count=2;}
-            else if(confirmRemoval||confirmMarkedRemove||confirmInstall){hints=confirmHints;count=2;}
+            else if(confirmBulk||confirmRemoval||confirmMarkedRemove||confirmInstall){hints=confirmHints;count=2;}
             else if(taskDetails){hints=detailsHints;count=3;}
             else if(actionMenu){hints=menuHints;count=3;}
             ui.drawSidebar(cloudPage?1:2, version,
@@ -2025,7 +2115,7 @@ public:
                     ui.rect(L+16,y+36,10,3,accent);
                 const int labelX=L+161;
                 drawDownloadCover(ui,t.game,L+42,y+9);
-                ui.filename(labelX,y+7,displayTitle(key),20,white,993-labelX);
+                ui.filename(labelX,y+7,displayTitle(t.game.title),20,white,993-labelX);
                 ui.text(1000,y+10,done==count?"已完成":std::to_string(done)+" / "+std::to_string(count)+" 项     "+std::to_string(pct)+"%",17,color,195,true);
                 ui.icon(labelX-25,y+24,19,expanded?9:11,expanded?accent:muted);
                 ui.text(1213,y+21,"•••",18,accent,44);
@@ -2076,7 +2166,7 @@ public:
             const auto quick=completed||t.state==State::Cancelled?"更多":t.progress.pause.load()?"继续":
                 t.state==State::Waiting?"优先":pendingMerge(t)?"合并":t.state==State::Running?"暂停":t.state==State::Failed?"重试":"继续";
             ui.text(1196,rowY+16,quick,17,accent,52);
-            ui.filename(textX,rowY+(completed && !hasGame?18:2),hasGame?displayTitle(key):packageLabel(t.name)+t.name,child?18:19,markedTasks.count(rows[i].index)?accent:white,nameW);
+            ui.filename(textX,rowY+(completed && !hasGame?18:2),hasGame?displayTitle(t.game.title):packageLabel(t.name)+t.name,child?18:19,markedTasks.count(rows[i].index)?accent:white,nameW);
             if (completed) {
                 if(hasGame)ui.filename(textX,rowY+32,t.name,15,muted,statusW);
                 ui.text(927,rowY+17,"已完成",17,ntream::theme::mint,65);
@@ -2087,7 +2177,7 @@ public:
                 if(!date.empty()) ui.text(998,rowY+33,date,15,muted,168,true);
                 continue;
             }
-            const auto status=t.progress.pause.load() ? "已暂停" :
+            const auto status=t.manualStart?"等待启动":t.progress.pause.load() ? "已暂停" :
                 t.state==State::Waiting && t.waitingSpace?"等待释放空间":
                 merging?"正在合并":pendingMerge(t)?"待合并":t.authorizing.load() ? "正在获取下载地址" : t.state==State::Waiting && cloud.sessionCheckPending()?"正在连接网盘":stateText(t.state);
             const auto statusColor = pendingMerge(t)?ntream::theme::gold:t.state==State::Failed || t.state==State::Interrupted ?
@@ -2244,6 +2334,15 @@ public:
             ui.text(380,448,"可在任务操作菜单中选择「安装游戏」",15,muted,760);
             ui.button(controls::inspectionBack,"返回",ButtonTone::Primary);
         }
+        if(confirmBulk){
+            ui.dialog({410,200,720,355});
+            ui.dialogTitle(440,226,660,"确认批量安装？",13);
+            ui.text(440,285,"所选文件 "+ntream::formatDownloadBytes(bulkBytes)+"   ·   "+sdSpaceLabel(),18,white,660);
+            ui.text(440,330,"同一游戏按明确的文件名标记排列本体、更新和 DLC。",18,muted,660);
+            ui.text(440,374,"压缩包实际占用可能更大。安装完成后保留文件。",17,muted,660);
+            ui.button(controls::downloadBack,"返回");
+            ui.button(controls::downloadNext,"确认安装",ButtonTone::Primary);
+        }
         if (confirmInstall && taskSelected<tasks.size()) {
             const bool game=ntream::isGamePackageName(tasks[taskSelected]->name);
             ui.dialog({410,200,720,355});
@@ -2253,6 +2352,7 @@ public:
             ui.text(440,354,game?"安装到 SD 卡内容存储，完成后可从主菜单启动":
                 "复制到 SD:/switch/，从 Homebrew Menu 启动",19,muted,660);
             ui.button(controls::downloadBack,"返回");
+            if(game)ui.text(440,404,removeAfterInstall?"X  安装成功后删除此安装包":"X  安装后保留此安装包",17,removeAfterInstall?ntream::theme::danger:accent,640);
             ui.button(controls::downloadNext,"确认安装",ButtonTone::Primary);
         }
         if (confirmMarkedRemove) {
@@ -2281,7 +2381,7 @@ public:
         }
         if(installationView){
             ui.dialog({364,88,834,544});
-            ui.dialogTitle(394,110,760,"安装记录 · 本次运行",3);
+            ui.dialogTitle(394,110,760,"安装记录与等待任务",3);
             ui.filename(394,166,installing?"正在安装 · "+installing->name:"当前没有正在安装的任务",18,accent,760);
             for(std::size_t row=0;row<8;++row){
                 const auto i=row+installationOffset;

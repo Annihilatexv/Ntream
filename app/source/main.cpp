@@ -5,6 +5,8 @@
 #include "filename_layout.hpp"
 #include "theme.hpp"
 #include "settings.hpp"
+#include "personal.hpp"
+#include "choice_panel.hpp"
 #include "favorites.hpp"
 #include "download_ui.hpp"
 #include "library_status.hpp"
@@ -32,7 +34,7 @@
 
 namespace {
 using namespace ntream;
-constexpr const char* Version = "0.7.3";
+constexpr const char* Version = "0.8.0";
 std::string readFile(const std::string& path, std::size_t limit) {
     std::ifstream file(path, std::ios::binary);
     if (!file) throw std::runtime_error("Cannot open configuration/resource file");
@@ -329,7 +331,7 @@ int main() {
     if (!ui.initialize()) {
         ui.close();
         consoleInit(nullptr);
-        std::printf("Ntream v0.7.3: graphics/shared font initialization failed. Press + to exit.\n");
+        std::printf("Ntream v0.8.0: graphics/shared font initialization failed. Press + to exit.\n");
         padConfigureInput(1, HidNpadStyleSet_NpadStandard);
         PadState fallbackPad;
         padInitializeDefault(&fallbackPad);
@@ -356,6 +358,12 @@ int main() {
     const bool networkReady = R_SUCCEEDED(sockets) && initializeHttp();
     const bool romfsReady = R_SUCCEEDED(romfsInit());
     DownloadCenter downloads(networkReady);
+    personal::data.load();
+    auto& profileData=personal::data;
+    ChoicePanel panel;
+    std::string searchSource,category,searchFilter;
+    bool localSearch=false;
+    int restoreIndex=-1;
     auto appSettings=settings::load();
     bool settingsOpen=false, settingsSaved=true;
     downloads.setParallelDownloads(appSettings.parallelDownloads);downloads.setCloudGrid(appSettings.cloudGrid);
@@ -412,6 +420,15 @@ int main() {
         return static_cast<std::size_t>(std::find_if(sources.begin(), sources.end(),
             [&](const auto& source) { return source.id == id; }) - sources.begin());
     };
+    auto restorePosition=[&]{
+        page=1;restoreIndex=-1;
+        const auto pos=profileData.positions.find(resolveBrowseSource(sources,mode,prefs));
+        if(pos!=profileData.positions.end()){
+            page=std::clamp(pos->second.first,1u,10000u);
+            restoreIndex=int(std::min(pos->second.second,999u));
+        }
+    };
+    if(profileData.remember)restorePosition();
     auto nativeBrowse = [&] {
         const auto i=sourceIndex();
         return i<sources.size() && !siteRequestUrl(sources[i],prefs,1).empty();
@@ -433,12 +450,34 @@ int main() {
         showingPreviousPage=false;
         if (favoritesOnly) {
             games=collectionView==1?recentGames:favoriteGames;
+            if(collectionView==3)games.erase(std::remove_if(games.begin(),games.end(),[&](const auto& g){
+                for(const auto& item:g.listings){
+                    auto it=profileData.categories.find(item.pageUrl);
+                    if(it!=profileData.categories.end()&&it->second==category)return false;
+                }
+                return true;
+            }),games.end());
             if(collectionView==2)games.erase(std::remove_if(games.begin(),games.end(),[](const auto& g){
-                return g.listings.empty()||!library_status::lookup(library_status::baseId(g.listings.front().id)).present;
+                return g.listings.empty()||!library_status::lookup(listingIdentity(g.listings.front().id,g.listings.front().title)).present;
             }),games.end());
         }
         else {
             games = mode == BrowseMode::Search || !nativeBrowse() ? aggregateGames(loaded, mode, query) : siteGames(loaded);
+            if(mode==BrowseMode::Search&&!searchFilter.empty()){
+                if(searchFilter=="最近更新")std::stable_sort(games.begin(),games.end(),[](const auto& a,const auto& b){return a.updated>b.updated;});
+                else games.erase(std::remove_if(games.begin(),games.end(),[&](const auto& g){
+                    if(searchFilter=="已收藏")return !favorites::has(favoriteGames,g);
+                    for(const auto& item:g.listings){
+                        if(searchFilter=="来源 · "+item.sourceName)return false;
+                        if(searchFilter=="支持中文"&&(item.title.find("中文")!=item.title.npos||item.title.find("汉化")!=item.title.npos))return false;
+                        if(searchFilter=="已安装"||searchFilter=="有更新"){
+                            auto local=library_status::lookup(listingIdentity(item.id,item.title));
+                            if(local.present&&(searchFilter=="已安装"||library_status::revision(item.version)>local.version))return false;
+                        }
+                    }
+                    return true;
+                }),games.end());
+            }
             if (!ntream::favorites::hydrate(favoriteGames,games)) favoriteSaveFailed=true;
         }
         const auto previous = std::find_if(games.begin(), games.end(), [&](const auto& game) {
@@ -447,6 +486,9 @@ int main() {
             });
         });
         if (previous != games.end()) selected = static_cast<std::size_t>(previous - games.begin());
+        if(restoreIndex>=0&&!games.empty()&&!favoritesOnly&&mode!=BrowseMode::Search){
+            selected=std::size_t(restoreIndex);restoreIndex=-1;
+        }
         if (selected >= games.size()) selected = games.empty() ? 0 : games.size() - 1;
         if (games.empty()) { detail = false; detailSource = 0; }
         else if (detailSource >= games[selected].listings.size()) detailSource = 0;
@@ -472,6 +514,7 @@ int main() {
         if (!networkReady) { showingPreviousPage=false; games.clear(); message = "Network initialization failed"; dirty = true; return; }
         const bool force = forceReload; forceReload = false;
         for (const auto& source : sourcesForMode(sources, mode, prefs)) {
+            if(mode==BrowseMode::Search&&localSearch&&!searchSource.empty()&&source.id!=searchSource)continue;
             auto job = std::make_unique<Job>();
             job->source = source; job->mode = mode; job->query = query; job->page = page;
             if (mode != BrowseMode::Search) job->websiteUrl = siteRequestUrl(source, prefs, page);
@@ -525,6 +568,18 @@ int main() {
             ntream::favorites::has(favoriteGames,games[selected]) ? "已收藏" : "已取消收藏";
         dirty=true;
     };
+    auto runSearch=[&](std::string term){
+        if(term.empty())return;
+        personal::Profile::push(profileData.searches,term);profileData.save();
+        favoritesOnly=false;query=term;mode=BrowseMode::Search;page=1;sourceFocus=false;
+        searchFilter.clear();requestReload();dirty=true;
+    };
+    auto searchPanel=[&]{
+        if(mode!=BrowseMode::Search)searchSource=resolveBrowseSource(sources,mode,prefs);
+        std::vector<std::string> rows={"输入游戏名称",localSearch?"范围 · 当前来源":"范围 · 全部来源","清空搜索历史"};
+        rows.insert(rows.end(),profileData.searches.begin(),profileData.searches.end());
+        panel.open(ChoicePanel::Search,"搜索游戏",rows,"A 选择    X 删除记录    B 返回");
+    };
     auto openSearchKeyboard = [&] {
         SwkbdConfig keyboard;
         if (R_SUCCEEDED(swkbdCreate(&keyboard, 0))) {
@@ -535,7 +590,7 @@ int main() {
             char text[129] = {};
             const auto result = swkbdShow(&keyboard, text, sizeof(text));
             swkbdClose(&keyboard);
-            if (R_SUCCEEDED(result) && text[0]) { favoritesOnly = false; query = text; mode = BrowseMode::Search; page = 1; sourceFocus = false; requestReload(); dirty = true; }
+            if (R_SUCCEEDED(result) && text[0])runSearch(text);
         } else { message = "Keyboard unavailable in this mode"; dirty = true; }
     };
     auto switchSource = [&](std::size_t index) {
@@ -544,7 +599,7 @@ int main() {
         favoritesOnly = false;
         if (!selectBrowseSource(sources, mode, sources[index].id, prefs)) return;
         preferenceSaveFailed = !saveBrowsePreferences(prefs);
-        if (changed) { page = 1; requestReload(); }
+        if (changed) { restorePosition(); requestReload(); }
         dirty = true;
     };
     // Compact popover: 4 columns, at most 16 options per page, sized to content.
@@ -682,10 +737,17 @@ int main() {
         }
     };
     ShareSaveMode confirmedShareMode=ShareSaveMode::SaveOnly;
+    int previewType=-1;
     auto previewRows=[&]{
         std::vector<std::size_t> rows;
         for(std::size_t i=0;i<shareJob.selected.size();++i)
-            if(shareJob.preview.nodes[i].parent==previewDirectory)rows.push_back(i);
+            if(previewType<0){
+                if(shareJob.preview.nodes[i].parent==previewDirectory)rows.push_back(i);
+            }else{
+                const auto& entry=shareJob.preview.nodes[i].entry;
+                bool pkg=ntream::isGamePackageName(entry.name);
+                if(!entry.directory&&(previewType==0?pkg:personal::packageKind(entry.name,pkg)==previewType))rows.push_back(i);
+            }
         return rows;
     };
     auto inPreviewBranch=[&](std::size_t child,std::size_t root) {
@@ -720,17 +782,27 @@ int main() {
             const auto& e=shareJob.preview.nodes[i].entry;
             if(e.directory){shareJob.selected[i]=false;continue;}
             if(invert){shareJob.selected[i]=!shareJob.selected[i];continue;}
-            auto name=e.name;
-            for(auto& c:name)if(c>='A'&&c<='Z')c+=32;
-            auto has=[&](const char* text){return name.find(text)!=std::string::npos;};
-            const bool package=ntream::isGamePackageName(name);
-            const int type=!package?4:has("dlc")||has("追加内容")?3:
-                has("update")||has("更新")||has("补丁")?2:has("base")||has("本体")?1:4;
+            const bool package=ntream::isGamePackageName(e.name);
+            const int type=personal::packageKind(e.name,package);
             shareJob.selected[i]=smartMode==0?package:type==smartMode;
         }
         shareHint=std::string("仅已读取文件 · ")+(invert?"反选":labels[smartMode])+" · 请核对选择";
         if(!invert)smartMode=(smartMode+1)%5;
         syncParents();
+    };
+    auto openSelection=[&]{
+        if(shareJob.active||shareJob.selected.empty())return;
+        std::vector<std::string> rows={"游戏文件","本体","更新","DLC","其他及未识别","反选已读取文件","全选分享（含文件夹）","清空选择"};
+        unsigned counts[5]={};std::uint64_t sizes[5]={};bool unknown[5]={};
+        for(const auto& node:shareJob.preview.nodes){
+            const auto& e=node.entry;if(e.directory)continue;
+            bool pkg=ntream::isGamePackageName(e.name);
+            int type=personal::packageKind(e.name,pkg);
+            ++counts[type];sizes[type]+=e.bytes;unknown[type]|=e.bytes==0;
+            if(pkg){++counts[0];sizes[0]+=e.bytes;unknown[0]|=e.bytes==0;}
+        }
+        for(int i=0;i<5;++i)rows[i]+="    "+std::to_string(counts[i])+" 项   ·   "+(unknown[i]?"大小待确认":ntream::formatDownloadBytes(sizes[i]));
+        panel.open(ChoicePanel::Select,"选择分享文件",rows,"A 选择    X 查看分类    仅统计已读取文件");
     };
     auto togglePreview=[&](std::size_t root) {
         shareHint.clear();
@@ -756,7 +828,7 @@ int main() {
     };
     auto resetPreview=[&] {
         previewNames={};shareHint.clear();
-        confirmShareSave=false;previewRequested=false;previewCursor=0;previewDirectory=ntream::QuarkShareRoot;
+        previewType=-1;confirmShareSave=false;previewRequested=false;previewCursor=0;previewDirectory=ntream::QuarkShareRoot;
         shareJob.selected.clear();shareJob.preview={};
     };
     std::vector<std::string> shareLinks;
@@ -873,6 +945,7 @@ int main() {
         else {shareHint="无法启动转存任务，请重试";shareJob.status.clear();}
         dirty=true;
     };
+    std::string preflight;
     auto confirmSaveOptions=[&](ShareSaveMode mode) {
         if(downloads.quarkSession().empty()) {startShareSave(mode);return;}
         if(shareJob.active || !shareJob.preview.error.empty()){shareHint=shareJob.active?"请等待当前请求完成":"请按 A 重新读取分享列表";dirty=true;return;}
@@ -881,12 +954,22 @@ int main() {
             dirty=true;return;
         }
         shareHint.clear();
+        std::vector<std::pair<std::string,std::uint64_t>> files;
+        bool unknown=false;
+        for(std::size_t i=0;i<shareJob.selected.size();++i)if(shareJob.selected[i]){
+            const auto& node=shareJob.preview.nodes[i];
+            if(node.entry.directory){if(!node.expanded)unknown=true;continue;}
+            if(node.parent!=ntream::QuarkShareRoot||!node.entry.bytes)unknown=true;
+            if(node.parent==ntream::QuarkShareRoot)files.emplace_back(node.entry.name,node.entry.bytes);
+        }
+        preflight=downloads.previewDownload(files,unknown);
         confirmedShareMode=mode;
         confirmShareSave=true;
         dirty=true;
     };
     DownloadGame shareGame;
     auto openShareMenu=[&](std::size_t index) {
+        saveTarget=SaveTargetStore::load();
         refreshShareLinks();
         if (shareLinks.empty() || shareJob.active) return;
         const auto& listing=games[selected].listings[detailSource];
@@ -1128,6 +1211,9 @@ int main() {
                 lastSidebarRatePaint = now; dirty = true;
             }
         }
+        if(!detail&&!favoritesOnly&&!pendingLoad&&!busy()&&!showingPreviousPage&&mode!=BrowseMode::Search&&selected<games.size())
+            profileData.positions[resolveBrowseSource(sources,mode,prefs)]={unsigned(page),unsigned(selected)};
+        #include "library_actions.inc"
         const auto stick=padGetStickPos(&pad,0);
         if(std::abs(stick.y)<9000) sidebarStickHeld=false;
         const bool vertical=!sidebarStickHeld && std::abs(stick.y)>20000 && std::abs(stick.y)>std::abs(stick.x);
@@ -1182,6 +1268,7 @@ int main() {
             if(buttons&HidNpadButton_B){switchSidebarTab(0);touchHeld=touching;continue;}
             const int x=theme::contentX+14,w=theme::contentW-28;
             if(!settingsModal){
+                if((buttons&HidNpadButton_StickR)||(newTouch&&touchY<54&&touchX>x+w-250))openPreferences();
                 const char* backup="sdmc:/switch/Ntream/favorites-export.json";
                 if(buttons&HidNpadButton_X){
                     verboseDownloads.store(!verboseDownloads.load());
@@ -1229,7 +1316,7 @@ int main() {
                         for(auto& job:coverJobs)if(job.active)job.cancel.store(true);
                         cache.clear();lastUsed.clear();break;
                     case 5:
-                        if(!confirmClear)storageReport=downloads.storageSummary();
+                        if(!confirmClear){openStorage();break;}
                         if(confirmClear){
                             for(auto& job:coverJobs)if(job.active)job.cancel.store(true);
                             cache.clear();lastUsed.clear();
@@ -1274,6 +1361,7 @@ int main() {
             ui.drawSidebar(3,Version,hints,6,&sp);
             const auto fg=theme::textPrimary,muted=theme::textSecondary;
             ui.text(x,10,"设置",theme::titleSize,fg,300);
+            ui.button({x+w-250,6,248,46},"R3  偏好与诊断",ButtonTone::Neutral);
             std::string preferred="上次使用";
             for(const auto& src:sources)if(src.id==settings::defaultSource)preferred=src.name;
             const char* names[]={"主题","界面动效","启动时折叠侧栏","启动游戏源","高清截图","存储分析与封面缓存","下载完成提醒","Ntream  v","关于与开源许可","恢复默认设置"};
@@ -1604,7 +1692,7 @@ int main() {
                     switchSource(hit);
                 } else if (x >= searchX2 && x < searchX2+searchW) {
                     // Search pill opens the soft keyboard directly (not via '-' key).
-                    openSearchKeyboard();
+                    searchPanel();
                     buttons = 0;
                 } else if (x >= favX2 && x < favX2+favW) {
                     toggleFavoritesView();
@@ -1679,7 +1767,11 @@ int main() {
                     else {shareDirOpen=false;shareActionOpen=true;}
                     dirty=true;
                 } else if (!dirJob.active && shareDirLoaded) {
-                    if ((buttons & HidNpadButton_Up) && shareDirSelected>0) {--shareDirSelected;dirty=true;}
+                    if(buttons&HidNpadButton_X){
+                        std::vector<std::string> rows={"根目录"};
+                        for(const auto& f:profileData.folders)rows.push_back(f.second);
+                        panel.open(ChoicePanel::Folders,"常用转存目录",rows);
+                    }else if ((buttons & HidNpadButton_Up) && shareDirSelected>0) {--shareDirSelected;dirty=true;}
                     else if ((buttons & HidNpadButton_Down) && shareDirSelected+1<shareDirEntries.size()) {++shareDirSelected;dirty=true;}
                     else if (buttons & HidNpadButton_A) {
                         if (shareDirSelected<shareDirEntries.size() && shareDirEntries[shareDirSelected].directory) {
@@ -1694,7 +1786,8 @@ int main() {
             } else if (shareActionOpen) {
                 if(buttons & HidNpadButton_B) {
                     if(shareJob.active)shareJob.cancel.store(true);
-                    if(previewDirectory!=ntream::QuarkShareRoot){
+                    if(previewType>=0){previewType=-1;previewNames={};previewCursor=0;shareHint.clear();dirty=true;}
+                    else if(previewDirectory!=ntream::QuarkShareRoot){
                         previewDirectory=shareJob.preview.nodes[previewDirectory].parent;previewCursor=0;previewNames={};shareHint.clear();
                         dirty=true;
                     }else closeShareMenu();
@@ -1718,10 +1811,8 @@ int main() {
                     else if(buttons & HidNpadButton_R) confirmSaveOptions(ShareSaveMode::SaveAndDownload);
                     else if((buttons & HidNpadButton_Up) && previewCursor>0){--previewCursor;dirty=true;}
                     else if((buttons & HidNpadButton_Down) && previewCursor+1<rows.size()){++previewCursor;dirty=true;}
-                    else if(buttons & HidNpadButton_Y) {
-                        const bool all=std::all_of(shareJob.selected.begin(),shareJob.selected.end(),[](bool b){return b;});
-                        std::fill(shareJob.selected.begin(),shareJob.selected.end(),!all);dirty=true;
-                    } else if((buttons & HidNpadButton_A) && !shareJob.preview.error.empty()) requestSharePreview();
+                    else if(buttons & HidNpadButton_Y) openSelection();
+                    else if((buttons & HidNpadButton_A) && !shareJob.preview.error.empty()) requestSharePreview();
                     else if((buttons & HidNpadButton_A) && downloads.quarkSession().empty() && !downloads.quarkSessionPending())
                         startShareSave(ShareSaveMode::SaveOnly);
                     else if(previewCursor<rows.size()) {
@@ -1749,6 +1840,21 @@ int main() {
                 if(buttons & HidNpadButton_ZL) moveScroll(-440);
                 if(buttons & HidNpadButton_ZR) moveScroll(440);
                 const auto count=games[selected].listings.size();
+                if((buttons&HidNpadButton_StickRUp)&&detailSource<count){
+                    const auto& entry=games[selected].listings[detailSource];
+                    auto id=listingIdentity(entry.id,entry.title);
+                    auto installed=library_status::lookup(id);
+                    char hex[24]{};std::snprintf(hex,sizeof(hex),"%016llX",(unsigned long long)id);
+                    std::vector<std::string> rows={"来源 · "+entry.sourceName,entry.title};
+                    if(!entry.version.empty())rows.push_back("来源版本 · "+entry.version);
+                    if(!entry.updated.empty())rows.push_back("页面更新 · "+entry.updated);
+                    if(id)rows.push_back(std::string("Title ID · ")+hex);
+                    rows.push_back(installed.present?"本机 · 已安装":"本机 · 尚未确认安装状态");
+                    if(installed.present&&installed.version)rows.push_back("本地更新版本 · v"+std::to_string(installed.version));
+                    if(!entry.summary.empty())rows.push_back(entry.summary);
+                    rows.push_back(entry.pageUrl);
+                    panel.open(ChoicePanel::Info,"游戏信息",rows);
+                }
                 if(buttons & HidNpadButton_StickR) toggleFavorite();
                 if((buttons & HidNpadButton_L) && detailSource>0) {--detailSource;resetDetail();}
                 if((buttons & HidNpadButton_R) && detailSource+1<count) {++detailSource;resetDetail();}
@@ -1807,10 +1913,7 @@ int main() {
             if (favoritesOnly && !detail) toggleFavoritesView();
             detail = false; dirty = true;
         }
-        if(favoritesOnly&&(buttons&HidNpadButton_X)){
-            collectionView=(collectionView+1)%3;
-            selected=0;recompute();dirty=true;buttons=0;
-        }
+        if(favoritesOnly&&(buttons&HidNpadButton_X)){openLibrary();buttons=0;}
         if ((buttons & HidNpadButton_X) && !favoritesOnly) {
             if (mode == BrowseMode::Search) {
                 mode = BrowseMode::Latest; page = 1; sourceFocus = false; requestReload();
@@ -1882,11 +1985,13 @@ int main() {
             }
             if ((buttons & HidNpadButton_A) && !showingPreviousPage && !games.empty()) {
                 if (!detail) {
+                    if(profileData.history){
                     const auto& viewed=games[selected];
                     recentGames.erase(std::remove_if(recentGames.begin(),recentGames.end(),[&](const auto& g){return favorites::matches(g,viewed);}),recentGames.end());
                     recentGames.insert(recentGames.begin(),viewed);
                     if(recentGames.size()>50)recentGames.resize(50);
                     if(!favorites::save(recentGames,recentPath))message="浏览记录保存失败";
+                    }
                     detail = true; detailSource = 0; resetDetail(); }
             }
         }
@@ -2092,9 +2197,9 @@ int main() {
             const int activeSidebar = downloads.sidebarIndex();
             if (detail && !games.empty()) refreshShareLinks();
             // Button hints live in the sidebar, per mode and detail state.
-            const char* browseHints[] = {"ZL/ZR  翻页","ZL+ZR  选页","L/R  切源","X  筛选","Y  刷新","A  详情","L+R  收藏","B  返回"};
-            const char* searchHints[] = {"ZL/ZR  换页","X  返回最新","Y  刷新","A  详情","L+R  收藏"};
-            const char* favoriteHints[] = {"ZL/ZR  换页","A  详情","B  返回","X  分类"};
+            const char* browseHints[] = {"ZL/ZR  翻页","ZL+ZR  选页","L/R  切源","X  筛选","Y  刷新","A  详情","L+R  收藏","R3  搜索"};
+            const char* searchHints[] = {"ZL/ZR  换页","X  返回最新","Y  刷新","A  详情","右杆↑ 筛选"};
+            const char* favoriteHints[] = {"ZL/ZR  换页","A  详情","B  返回","X  收藏分类"};
             const char* detailHintsShare[] = {"X  转存分享","←/→  截图","↑/↓  滚动","L/R  来源","R3  收藏","-  折叠侧栏","B  返回"};
             const char* detailHintsPlain[] = {"←/→  截图","↑/↓  滚动","L/R  来源","R3  收藏","-  折叠侧栏","B  返回"};
             const bool detailPlain=detail && shareLinks.empty() &&
@@ -2149,11 +2254,12 @@ int main() {
                     if(detailSource<games[selected].listings.size()){
                         const auto& item=games[selected].listings[detailSource];
                         const auto progress=downloads.gameProgress(item.pageUrl);
-                        if(progress>=0)meta="Y 查看下载 "+std::to_string(progress)+"%  "+meta;
-                        if(const auto id=library_status::baseId(item.id)){
+                        if(progress>=0)meta="Y "+downloads.gameAction(item.pageUrl)+"  "+std::to_string(progress)+"%  "+meta;
+                        meta+="  ·  右杆↑ 更多信息";
+                        if(const auto id=listingIdentity(item.id,item.title)){
                             const auto local=library_status::lookup(id);
-                            meta+=(meta.empty()?"":"  ·  ")+std::string("Title ID ")+item.id;
-                            if(local.present)meta+="  ·  本地 v"+std::to_string(local.version);
+                            if(local.present)meta+="  ·  已安装";
+                            if(local.present&&local.version)meta+="  ·  本地 v"+std::to_string(local.version);
                             if(local.present&&library_status::revision(item.version)>local.version)meta+="  ·  可更新";
                         }
                     }
@@ -2229,7 +2335,7 @@ int main() {
                     ui.roundRect(filterX2, 16, filterW, 40, ntream::theme::radiusSmall, filterActive ?
                         ntream::theme::focus : ntream::theme::card, 220);
                     ui.themedIcon(filterX2+10, 26, 20, favoritesOnly ? muted : filterActive ? white : mint);
-                    ui.text(filterX2+32, 24, favoritesOnly?(collectionView==1?"最近":collectionView==2?"已装":"全部"):applied?"筛选 "+std::to_string(applied):"筛选", 17, favoritesOnly ? muted : filterActive ? white : mint, 52);
+                    ui.text(filterX2+32, 24, favoritesOnly?(collectionView==1?"最近":collectionView==2?"已装":collectionView==3?"分类":"全部"):applied?"筛选 "+std::to_string(applied):"筛选", 17, favoritesOnly ? muted : filterActive ? white : mint, 52);
                     // Page indicator pill, tap to jump. M = furthest known page.
                     ui.roundRect(pageX, 16, pageW, 40, ntream::theme::radiusSmall,
                         pageJumpOpen ? ntream::theme::focus : ntream::theme::card, 220);
@@ -2416,12 +2522,14 @@ int main() {
                     if (ntream::favorites::has(favoriteGames,games[i])) ui.themedIcon(x+8,y+8,15,ntream::theme::gold);
                     if(!games[i].listings.empty()){
                         const auto progress=downloads.gameProgress(games[i].listings.front().pageUrl);
-                        if(progress>=0)ui.meter(x+10,y+coverH-7,coverW-20,4,progress/100.0,theme::accent);
-                        const auto id=library_status::baseId(games[i].listings.front().id);
+                        if(progress>=0&&progress<100)ui.meter(x+10,y+coverH-7,coverW-20,4,progress/100.0,theme::accent);
+                        const auto id=listingIdentity(games[i].listings.front().id,games[i].listings.front().title);
                         const auto installed=library_status::lookup(id);
-                        if(installed.present){
-                            ui.roundRect(x+coverW-72,y+8,64,26,8,theme::card);
-                            ui.text(x+coverW-66,y+11,library_status::revision(games[i].listings.front().version)>installed.version?"可更新":"已安装",15,theme::accent,58);
+                        if(installed.present||progress==100){
+                            bool newer=installed.present&&library_status::revision(games[i].listings.front().version)>installed.version;
+                            ui.roundRect(x+coverW-38,y+8,30,28,10,theme::card);
+                            ui.text(x+coverW-32,y+10,newer?"↑":installed.present?"装":"↓",17,
+                                newer?RGBA8_MAXALPHA(60,151,255):installed.present?RGBA8_MAXALPHA(30,190,120):theme::accent,24);
                         }
                     }
                     const auto caption=ntream::libraryCaption(games[i].title,games[i].version);
@@ -2564,6 +2672,12 @@ int main() {
                     ui.filename(442,294,"保存目录  "+saveTarget.name,18,muted,534);
                     ui.text(426,385,existing?"直接下载会使用网盘中的现有文件。":
                         confirmedShareMode==ShareSaveMode::SaveOnly?"仅保存至网盘，不占用 SD 卡空间。":"转存成功后加入下载队列，完成后可手动安装。",17,muted,568);
+                    if(!existing&&confirmedShareMode!=ShareSaveMode::SaveOnly){
+                        const auto line=preflight.find('\n');
+                        ui.filename(426,416,preflight.substr(0,line),16,muted,564);
+                        if(line!=preflight.npos)ui.filename(426,446,preflight.substr(line+1),16,accent,564);
+                        ui.text(426,476,"仅核对顶层文件，子目录和网盘冲突将在转存时检查",15,muted,566);
+                    }
                     ui.button(controls::shareBack,"B  返回选择");
                     ui.button(controls::shareNext,existing?"A  直接下载":confirmedShareMode==ShareSaveMode::SaveOnly?"A  确认转存":"A  转存并下载",ButtonTone::Primary);
                 } else if(shareDirOpen){
@@ -2598,12 +2712,11 @@ int main() {
                     ui.filename(426,476,shareDirStatus,17,muted,570);
                     ui.rect(424,504,572,1,lineColor);
                     ui.button(controls::folderSelect,"Y  选择当前目录",shareDirLoaded&&!dirJob.active?ButtonTone::Primary:ButtonTone::Disabled);
-                    ui.text(426,580,"↑/↓ 选择   A 进入文件夹   B 返回",16,muted,560);
+                    ui.text(426,580,"↑/↓ 选择   A 进入   X 常用目录   B 返回",16,muted,560);
                 } else if(shareActionOpen){
-                    const bool all=count&&std::all_of(shareJob.selected.begin(),shareJob.selected.end(),[](bool b){return b;});
                     ui.dialogTitle(212,34,275,"分享文件",2);
                     ui.text(480,42,selection,17,count?accent:muted,348,true);
-                    ui.button(controls::shareAll,all?"Y  清空选择":"Y  全选分享",shareJob.active||shareJob.selected.empty()?ButtonTone::Disabled:ButtonTone::Neutral);
+                    ui.button(controls::shareAll,"Y  选择",shareJob.active||shareJob.selected.empty()?ButtonTone::Disabled:ButtonTone::Neutral);
                     ui.viewToggle(controls::shareView,shareGrid,"R3");
                     ui.roundRect(210,84,828,40,9,cardAlt);
                     ui.filename(224,93,"保存到  "+saveTarget.name,16,muted,800);
@@ -2643,12 +2756,12 @@ int main() {
                             else ui.text(1030,center-10,info,15,muted,122,true);
                         }
                         if(rows.empty())ui.text(620,342,"目录为空",18,muted,300);
-                        const auto folder=previewDirectory==ntream::QuarkShareRoot?std::string("分享目录"):shareJob.preview.nodes[previewDirectory].entry.name;
+                        const auto folder=previewType>=0?std::string("分类视图 · B 返回"):previewDirectory==ntream::QuarkShareRoot?std::string("分享目录"):shareJob.preview.nodes[previewDirectory].entry.name;
                         const auto source=shareLinks.size()>1?"ZR 切换 "+std::to_string(shareChoice+1)+"/"+std::to_string(shareLinks.size())+"   ·   ":std::string{};
                         if(shareHint.empty()){
                             ui.filename(216,580,source+folder+"   ·   "+std::to_string(rows.size())+" 项",15,muted,708);
                             ui.filename(216,602,shareGrid&&previewCursor<rows.size()?shareJob.preview.nodes[rows[previewCursor]].entry.name:
-                                "X 勾选   A 打开   右杆↑ 分类选择   ↓ 反选   B 返回",15,white,708);
+                                "X 勾选   A 打开   Y 分类选择   B 返回",15,white,708);
                         }
                         ui.button(controls::sharePrev,"上一页",first?ButtonTone::Neutral:ButtonTone::Disabled);
                         ui.button(controls::shareMore,"下一页",end<rows.size()?ButtonTone::Neutral:ButtonTone::Disabled);
@@ -2696,6 +2809,7 @@ int main() {
         }
         svcSleepThread(16000000);
     }
+    profileData.save();
     if(update.active){update.cancel.store(true);threadWaitForExit(&update.thread);threadClose(&update.thread);}
     for (auto& job : jobs) if (!job->collected) job->cancel.store(true,std::memory_order_relaxed);
     for (auto& job : coverJobs) if (job.active) job.cancel.store(true, std::memory_order_relaxed);

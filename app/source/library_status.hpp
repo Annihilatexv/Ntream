@@ -1,4 +1,5 @@
 #pragma once
+#include "../../core/include/ntream/identity.hpp"
 #include <cstdint>
 #include <string>
 #include <map>
@@ -17,17 +18,7 @@ struct VersionNumber {
         valid=index==2&&digits;
     }
 };
-inline std::uint64_t baseId(const std::string& value){
-    if(value.size()!=16||value.compare(0,3,"010")!=0)return 0;
-    std::uint64_t id=0;
-    for(char c:value){
-        if(c>='A'&&c<='F')c+='a'-'A';
-        if(c>='0'&&c<='9')id=id*16+c-'0';
-        else if(c>='a'&&c<='f')id=id*16+c-'a'+10;
-        else return 0;
-    }
-    return (id&0xfff)==0?id:0;
-}
+inline std::uint64_t baseId(const std::string& value){return ntream::applicationId(value); }
 inline unsigned revision(const std::string& value){
     if(value.size()<2 || value.size()>11 || value.front()!='v')return 0;
     std::uint64_t n=0;

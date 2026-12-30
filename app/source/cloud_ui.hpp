@@ -1,4 +1,6 @@
 #pragma once
+#include "personal.hpp"
+#include "save_target.hpp"
 #include "nro_install.hpp"
 #include "package_inspect.hpp"
 #include "ui.hpp"
@@ -28,7 +30,7 @@ class CloudBrowser {
     struct Crumb { std::string id,name; unsigned returnPage=1; std::size_t returnSelected=0; };
     struct Job {
         int sort=0;
-        std::string session,id,error,operation,destination;
+        std::string session,id,error,operation,destination,keyword;
         std::vector<std::string> names;
         unsigned page=1;
         bool login=false,expand=false,expandInstall=true;
@@ -39,7 +41,6 @@ class CloudBrowser {
     };
     static constexpr const char* sessionFile="sdmc:/switch/Ntream/quark-session.dat";
     static constexpr const char* tempFile="sdmc:/switch/Ntream/quark-session.tmp";
-    std::vector<Crumb> shortcut;
     std::vector<Crumb> path{{"0","根目录"}};
     std::vector<ntream::CloudEntry> entries,originalPage;
     std::string searchTerm,lastQuery;
@@ -109,7 +110,7 @@ class CloudBrowser {
     std::size_t selected=0,restoreSelected=0;
     std::uint64_t generation=1;
     std::set<std::string> marked;
-    enum class Menu { None, Account, File, Batch, Details, Install, InstallBatch, EditConfirm, SignOut };
+    enum class Menu { None, Account, Folders, Queries, File, Batch, Details, Install, InstallBatch, EditConfirm, SignOut };
     std::vector<ntream::CloudEntry> editItems;
     std::vector<std::string> editNames;
     std::string editOperation,editSource,editReport;
@@ -222,21 +223,36 @@ class CloudBrowser {
                 }else j.error=login.error.empty()?"登录已取消":login.error;
                 erase(login.session);
             }else{
-                j.result=ntream::listQuarkFolder(j.session,j.id,j.page,&j.cancel,j.sort);
+                if(j.keyword.empty())j.result=ntream::listQuarkFolder(j.session,j.id,j.page,&j.cancel,j.sort);
+                else{
+                    auto fold=[](std::string s){for(auto& c:s)if(c>='A'&&c<='Z')c+=32;return s;};
+                    const auto needle=fold(j.keyword);
+                    for(unsigned p=1;!j.cancel.load();++p){
+                        auto part=ntream::listQuarkFolder(j.session,j.id,p,&j.cancel,j.sort);
+                        if(!part.ok()){j.result=std::move(part);break;}
+                        for(auto& entry:part.entries)if(fold(entry.name).find(needle)!=std::string::npos){
+                            if(j.result.entries.size()>=512){j.error="匹配超过 512 项，请缩短搜索范围";break;}
+                            j.result.entries.push_back(std::move(entry));
+                        }
+                        if(!j.error.empty()||!part.hasNext)break;
+                        if(p>=ntream::CloudMaxPage){j.error="目录超过分页上限";break;}
+                    }
+                }
                 erase(j.session);
             }
         }catch(...){j.error="网盘后台任务失败";}
         j.done.store(true,std::memory_order_release);
     }
-    void reset(){shortcut.clear();originalPage.clear();lastQuery.clear();searchTerm.clear();fileFilter=0;pathHits.clear();dateOrder=sortMode=0;profile={};avatar={};profilePending=true;profileJob.cancel.store(true);cache.clear();for(auto& p:prefetches)p->cancel.store(true);choosingDestination=false;editItems.clear();editReport.clear();closeMenu();marked.clear();path={{"0","根目录"}};page=1;entries.clear();selected=0;restoreSelected=0;loaded=false;hasNext=false;silentLoading=false;}
+    void reset(){personal::data.folders.clear();personal::data.cloudQueries.clear();personal::data.save();
+        SaveTargetStore::store(SaveTarget{});originalPage.clear();lastQuery.clear();searchTerm.clear();fileFilter=0;pathHits.clear();dateOrder=sortMode=0;profile={};avatar={};profilePending=true;profileJob.cancel.store(true);cache.clear();for(auto& p:prefetches)p->cancel.store(true);choosingDestination=false;editItems.clear();editReport.clear();closeMenu();marked.clear();path={{"0","根目录"}};page=1;entries.clear();selected=0;restoreSelected=0;loaded=false;hasNext=false;silentLoading=false;}
     // forceRefresh=true (Y button) ignores fresh cache and re-reads from server.
-    void start(bool login,bool forceRefresh=false) {
+    void start(bool login,bool forceRefresh=false,std::string keyword={}) {
         if(job)return;
         if(!login&&session.empty()){notice="请先扫码登录";return;}
         closeMenu();marked.clear();originalPage.clear();searchTerm.clear();fileFilter=0;
         const auto key=login?std::string{}:cacheKey(path.back().id,page);
         bool freshCache=false;
-        if(!login){
+        if(!login&&keyword.empty()){
             const auto it=cache.find(key);
             if(it!=cache.end()){
                 const auto age=std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now()-it->second.saved).count();
@@ -256,7 +272,7 @@ class CloudBrowser {
         const bool keepView=!login&&loaded&&!entries.empty();
         silentLoading=keepView;
         auto next=std::make_unique<Job>();
-        next->sort=sortMode;next->login=login;
+        next->sort=sortMode;next->login=login;next->keyword=std::move(keyword);
         if(!login)next->session=session;
         next->id=path.back().id;next->page=page;
         if(R_FAILED(threadCreate(&worker,work,next.get(),nullptr,384*1024,0x2c,-2))){
@@ -373,13 +389,14 @@ public:
             auto& result=job->result;
             if(job->error.empty()&&result.ok()){
                 if(job->login)session.swap(job->session);
-                putCache(job->id,job->page,result);
+                if(job->keyword.empty())putCache(job->id,job->page,result);
                 localSizeSort=result.localSizeSort;entries=std::move(result.entries);orderDates();hasNext=result.hasNext;connected=true;loaded=true;
                 selected=entries.empty()?0:std::min(restoreSelected,entries.size()-1);restoreSelected=0;revealSelection();
                 notice=silentLoading?"远程目录已同步":(page==ntream::CloudMaxPage?"已到本版分页上限":"远程目录已读取");
                 silentLoading=false;
                 if(job->login&&!saveSession(session))notice="登录成功，但会话未能保存；本次仍可使用";
-                schedulePrefetches(job->id,entries,job->page,hasNext);
+                if(job->keyword.empty())schedulePrefetches(job->id,entries,job->page,hasNext);
+                else {searchTerm=job->keyword;originalPage=entries;notice="当前目录搜索完成";}
             }else{
                 silentLoading=false;
                 if(result.authRejected||job->login){
@@ -418,7 +435,17 @@ public:
         return chosen;
     }
     std::vector<std::string> menuLabels() const {
-        if(menu==Menu::Account)return {"搜索本页",fileFilter==0?"仅文件夹":fileFilter==1?"仅游戏包":"全部类型","清除筛选","刷新账户和目录","记住当前目录","前往常用目录","退出登录"};
+        if(menu==Menu::Folders){
+            std::vector<std::string> rows={"收藏或移除当前目录"};
+            for(const auto& f:personal::data.folders)rows.push_back(f.second);
+            return rows;
+        }
+        if(menu==Menu::Queries){
+            std::vector<std::string> rows={"输入文件名","清空搜索记录"};
+            for(const auto& q:personal::data.cloudQueries)rows.push_back(q);
+            return rows;
+        }
+        if(menu==Menu::Account)return {"搜索当前目录",fileFilter==0?"仅文件夹":fileFilter==1?"仅游戏包":"全部类型","清除筛选","刷新账户和目录","常用目录","设为默认转存目录","退出登录"};
         if(menu==Menu::Batch)return {"下载所选文件","下载并批量安装","移动所选项","重命名所选项","删除所选项","清除选择"};
         if(menu==Menu::File&&selected<entries.size()){
             if(entries[selected].directory){
@@ -489,7 +516,27 @@ public:
         if((buttons&HidNpadButton_Down)&&menuIndex+1<labels.size())++menuIndex;
         if(!(buttons&HidNpadButton_A))return true;
         auto action=labels[menuIndex];
-        if(menu==Menu::Account && menuIndex<3){
+        if(menu==Menu::Folders){
+            auto& dirs=personal::data.folders;
+            if(menuIndex==0){
+                auto found=std::find_if(dirs.begin(),dirs.end(),[&](const auto& p){return p.first==path.back().id;});
+                if(found!=dirs.end())dirs.erase(found);
+                else if(dirs.size()<6)dirs.emplace_back(path.back().id,path.back().name);
+                else {notice="最多收藏六个目录";closeMenu();return true;}
+                personal::data.save();return true;
+            }
+            const auto dir=dirs.at(menuIndex-1);closeMenu();
+            path={{"0","根目录"}};
+            if(dir.first!="0")path.push_back({dir.first,dir.second});
+            page=1;selected=restoreSelected=0;request();return true;
+        }
+        if(menu==Menu::Account&&menuIndex==0){openMenu(Menu::Queries);return true;}
+        if(menu==Menu::Queries&&menuIndex==1){personal::data.cloudQueries.clear();personal::data.save();menuIndex=0;return true;}
+        if(menu==Menu::Queries&&menuIndex>=2){
+            auto term=personal::data.cloudQueries.at(menuIndex-2);
+            closeMenu();start(false,true,term);return true;
+        }
+        if(menu==Menu::Queries||(menu==Menu::Account && menuIndex<3)){
             const auto choice=menuIndex;
             closeMenu();
             if(searchTerm.empty()&&!fileFilter)originalPage=entries;
@@ -500,19 +547,18 @@ public:
                 swkbdConfigSetStringLenMax(&keyboard,80);
                 char text[336]={};auto rc=swkbdShow(&keyboard,text,sizeof(text));swkbdClose(&keyboard);
                 if(R_FAILED(rc))return true;
-                searchTerm=lastQuery=text;
+                if(!text[0])return true;
+                lastQuery=text;personal::Profile::push(personal::data.cloudQueries,lastQuery,5);
+                personal::data.save();start(false,true,lastQuery);return true;
             }else if(choice==1)fileFilter=(fileFilter+1)%3;
-            else {fileFilter=0;searchTerm.clear();}
+            else {start(false,true);return true;}
             filterPage();return true;
         }
-        if(action=="刷新账户和目录"){closeMenu();profilePending=true;restoreSelected=selected;start(false,true);return true;}
-        if(action=="记住当前目录"){shortcut=path;closeMenu();notice="本次登录常用目录 · "+path.back().name;return true;}
-        if(action=="前往常用目录"){
-            closeMenu();
-            if(shortcut.empty())notice="请先记住一个目录";
-            else{path=shortcut;page=1;marked.clear();selected=restoreSelected=0;request();}
-            return true;
+        if(action=="常用目录"){openMenu(Menu::Folders);return true;}
+        if(action=="设为默认转存目录"){
+            closeMenu();notice=SaveTargetStore::store({path.back().id,path.back().name,true})?"默认转存目录已保存":"保存失败";return true;
         }
+        if(action=="刷新账户和目录"){closeMenu();profilePending=true;restoreSelected=selected;start(false,true);return true;}
         const bool single=action=="移动"||action=="重命名"||action=="删除";
         if(single)action+="所选项";
         if(action=="取消"){closeMenu();return true;}
@@ -719,6 +765,9 @@ public:
     bool input(u64 buttons,bool touched,int x,int y,const Enqueue& enqueue) {
         if(job && !job->operation.empty())return true;
         if(menu!=Menu::None)return menuInput(buttons,touched,x,y,enqueue);
+        if(connected&&!job&&!choosingDestination&&marked.empty()&&touched&&UiBox{ntream::theme::contentRight-310,26,56,48}.contains(x,y)){
+            openMenu(Menu::Queries);return true;
+        }
         if(connected&&!job&&!choosingDestination&&marked.empty()&&
            ((buttons&HidNpadButton_StickRDown)||(touched&&x>=ntream::theme::contentX&&y>=652&&y<710))){
             openMenu(Menu::Account);return true;
@@ -787,6 +836,8 @@ public:
         }
         if(touched)touchTap(x,y,buttons);
         if(buttons&HidNpadButton_B){
+            if(!marked.empty()){marked.clear();return true;}
+            if(!job&&(!searchTerm.empty()||fileFilter)){start(false,true);return true;}
             if(job){job->cancel.store(true);notice="正在取消；按 X 可重新扫码";return true;}
             if(path.size()>1){goParent();return true;}
             return false;
@@ -829,7 +880,7 @@ public:
         ui.dialog({470,132,610,474});
         const bool valid=selected<entries.size();
         const bool deleting=menu==Menu::EditConfirm && editOperation=="delete";
-        const auto title=menu==Menu::Account?"网盘账户":menu==Menu::SignOut?"退出夸克网盘？":menu==Menu::EditConfirm?"确认网盘操作":
+        const auto title=menu==Menu::Folders?"常用目录":menu==Menu::Queries?"搜索当前目录":menu==Menu::Account?"网盘账户":menu==Menu::SignOut?"退出夸克网盘？":menu==Menu::EditConfirm?"确认网盘操作":
             menu==Menu::Details?"文件属性":menu==Menu::Batch?"批量操作":menu==Menu::Install?"下载并安装":
             menu==Menu::InstallBatch?"读取文件夹":"文件操作";
         ui.dialogTitle(490,148,566,title,menu==Menu::SignOut?23:deleting?18:menu==Menu::Install?3:2,deleting||menu==Menu::SignOut);
@@ -841,7 +892,7 @@ public:
             ui.button(controls::cloudNext,"A  退出登录",ButtonTone::Danger);
             return;
         }
-        const std::string name=menu==Menu::Account?profile.name:menu==Menu::Batch?std::to_string(marked.size())+" 个已选项目":
+        const std::string name=menu==Menu::Folders||menu==Menu::Queries?path.back().name:menu==Menu::Account?profile.name+"    "+sizeText(profile.used)+" / "+sizeText(profile.total):menu==Menu::Batch?std::to_string(marked.size())+" 个已选项目":
             menu==Menu::EditConfirm&&!editItems.empty()?editItems.front().name:valid?entries[selected].name:"";
         if (menu==Menu::Details) {
             const auto elapsed=std::chrono::duration_cast<std::chrono::milliseconds>(
@@ -892,11 +943,11 @@ public:
             panel=ntream::theme::card,focus=ntream::theme::focus;
         const bool dates=hasDates();
         const int left=ntream::theme::contentX,right=ntream::theme::contentRight,width=right-left;
-        ui.text(left+6,20,searchTerm.empty()&&!fileFilter?"我的网盘":"本页筛选 · "+searchTerm,30,white,400);
+        ui.text(left+6,20,searchTerm.empty()&&!fileFilter?"我的网盘":"筛选 · "+searchTerm,30,white,400);
         ui.text(left+6,66,job?(job->login?"扫码登录进行中":"正在更新目录…"):
             connected?"夸克网盘   ·   第 "+std::to_string(page)+" 页   ·   "+std::to_string(entries.size())+" 项":"使用夸克 App 扫码登录",17,muted,720);
-        if(connected&&!choosingDestination)ui.text(right-596,40,loaded && ((dates&&dateOrder)||(sortMode>=2 && localSizeSort))?"仅本页排序   ·   右杆↑ 切换":"右杆↑ 排序   ↓ 账户与搜索",17,muted,330,true);
-        if(connected)ui.viewToggle(viewBox(),gridMode,"R3");
+        if(connected&&!choosingDestination)ui.text(right-650,40,loaded && ((dates&&dateOrder)||(sortMode>=2 && localSizeSort))?"仅本页排序   ·   右杆↑ 切换":"右杆↑ 排序   ↓ 账户与搜索",17,muted,330,true);
+        if(connected){ui.viewToggle(viewBox(),gridMode,"R3");ui.icon(right-298,37,24,1,accent);}
         ui.roundRect(left,102,width-264,48,12,ntream::theme::sidebar);
         pathHits.clear();
         const int visible=static_cast<int>(std::min<std::size_t>(path.size(),5));
