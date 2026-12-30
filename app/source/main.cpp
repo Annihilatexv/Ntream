@@ -372,6 +372,9 @@ int main() {
     std::vector<std::unique_ptr<Job>> jobs;
     std::vector<GameResult> games;
     auto favoriteGames = ntream::favorites::load();
+    const std::string recentPath="sdmc:/switch/Ntream/recent.json";
+    auto recentGames=favorites::load(recentPath,"");
+    int collectionView=0;
     bool favoritesOnly = false, favoriteSaveFailed = false;
     BrowseMode mode = BrowseMode::Latest;
     std::string query, message;
@@ -428,7 +431,12 @@ int main() {
             previousUrl = games[selected].listings.front().pageUrl;
         }
         showingPreviousPage=false;
-        if (favoritesOnly) games = favoriteGames;
+        if (favoritesOnly) {
+            games=collectionView==1?recentGames:favoriteGames;
+            if(collectionView==2)games.erase(std::remove_if(games.begin(),games.end(),[](const auto& g){
+                return g.listings.empty()||!library_status::lookup(library_status::baseId(g.listings.front().id)).present;
+            }),games.end());
+        }
         else {
             games = mode == BrowseMode::Search || !nativeBrowse() ? aggregateGames(loaded, mode, query) : siteGames(loaded);
             if (!ntream::favorites::hydrate(favoriteGames,games)) favoriteSaveFailed=true;
@@ -500,7 +508,7 @@ int main() {
         message.clear(); dirty = true;
     };
     auto toggleFavoritesView = [&] {
-        favoritesOnly = !favoritesOnly; sourceFocus = false; selected = 0;
+        collectionView=0;favoritesOnly = !favoritesOnly; sourceFocus = false; selected = 0;
         filterOpen = false; pageJumpOpen = false; detail = false; page = 1;
         if (favoritesOnly) {
             pendingLoad=false;
@@ -1597,7 +1605,7 @@ int main() {
                     toggleFavoritesView();
                 } else if (x >= filterX2 && x < filterX2+filterW) {
                     pageJumpOpen=false;
-                    openFilter(0);
+                    if(favoritesOnly)buttons|=HidNpadButton_X;else openFilter(0);
                 } else if (!favoritesOnly && mode!=BrowseMode::Search && x >= pageX && x < pageX+pageW) {
                     pageJumpChoice=page;pageJumpOpen=true;wheelTracking=false;wheelOffset=0;dirty=true;
                 }
@@ -1794,6 +1802,10 @@ int main() {
             if (favoritesOnly && !detail) toggleFavoritesView();
             detail = false; dirty = true;
         }
+        if(favoritesOnly&&(buttons&HidNpadButton_X)){
+            collectionView=(collectionView+1)%3;
+            selected=0;recompute();dirty=true;buttons=0;
+        }
         if ((buttons & HidNpadButton_X) && !favoritesOnly) {
             if (mode == BrowseMode::Search) {
                 mode = BrowseMode::Latest; page = 1; sourceFocus = false; requestReload();
@@ -1825,6 +1837,7 @@ int main() {
             bool reload = false;
             bool turningPage=false;
             if (buttons & HidNpadButton_Y) {
+                if(favoritesOnly)library_status::cache.clear();
                 forceReload = !favoritesOnly;
                 // Refresh feed and retry failures, keep good thumbnails.
                 for (auto it = cache.begin(); it != cache.end();) {
@@ -1863,7 +1876,13 @@ int main() {
                 if ((buttons & HidNpadButton_L) && detailSource > 0) { --detailSource; dirty = true; }
             }
             if ((buttons & HidNpadButton_A) && !showingPreviousPage && !games.empty()) {
-                if (!detail) { detail = true; detailSource = 0; resetDetail(); }
+                if (!detail) {
+                    const auto& viewed=games[selected];
+                    recentGames.erase(std::remove_if(recentGames.begin(),recentGames.end(),[&](const auto& g){return favorites::matches(g,viewed);}),recentGames.end());
+                    recentGames.insert(recentGames.begin(),viewed);
+                    if(recentGames.size()>50)recentGames.resize(50);
+                    if(!favorites::save(recentGames,recentPath))message="浏览记录保存失败";
+                    detail = true; detailSource = 0; resetDetail(); }
             }
         }
         if(shareJob.active && shareJob.done.load(std::memory_order_acquire)) {
@@ -2070,7 +2089,7 @@ int main() {
             // Button hints live in the sidebar, per mode and detail state.
             const char* browseHints[] = {"L/R  翻页","L+R  选页","ZL/ZR  切源","X  筛选","Y  刷新","A  详情","ZL+ZR  收藏","B  返回"};
             const char* searchHints[] = {"ZL/ZR  换页","X  返回最新","Y  刷新","A  详情","ZL+ZR  收藏"};
-            const char* favoriteHints[] = {"L/R  换页","A  详情","B  返回","ZL+ZR  收藏"};
+            const char* favoriteHints[] = {"L/R  换页","A  详情","B  返回","X  分类"};
             const char* detailHintsShare[] = {"X  转存分享","←/→  截图","↑/↓  滚动","L/R  来源","R3  收藏","-  折叠侧栏","B  返回"};
             const char* detailHintsPlain[] = {"←/→  截图","↑/↓  滚动","L/R  来源","R3  收藏","-  折叠侧栏","B  返回"};
             const bool detailPlain=detail && shareLinks.empty() &&
@@ -2205,7 +2224,7 @@ int main() {
                     ui.roundRect(filterX2, 16, filterW, 40, ntream::theme::radiusSmall, filterActive ?
                         ntream::theme::focus : ntream::theme::card, 220);
                     ui.themedIcon(filterX2+10, 26, 20, favoritesOnly ? muted : filterActive ? white : mint);
-                    ui.text(filterX2+32, 24, applied?"筛选 "+std::to_string(applied):"筛选", 17, favoritesOnly ? muted : filterActive ? white : mint, 52);
+                    ui.text(filterX2+32, 24, favoritesOnly?(collectionView==1?"最近":collectionView==2?"已装":"全部"):applied?"筛选 "+std::to_string(applied):"筛选", 17, favoritesOnly ? muted : filterActive ? white : mint, 52);
                     // Page indicator pill, tap to jump. M = furthest known page.
                     ui.roundRect(pageX, 16, pageW, 40, ntream::theme::radiusSmall,
                         pageJumpOpen ? ntream::theme::focus : ntream::theme::card, 220);
