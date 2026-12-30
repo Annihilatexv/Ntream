@@ -47,7 +47,7 @@ inline std::string sdSpaceLabel(){
     return bytes<0?"SD 卡空间未知":"可用 "+ntream::formatDownloadBytes(bytes);
 }
 struct DownloadGame {
-    std::string title, cover;
+    std::string title, cover, pageUrl;
 };
 class DownloadCenter {
     using Clock = std::chrono::steady_clock;
@@ -258,6 +258,7 @@ class DownloadCenter {
                 if(!validRelativeDirectory(task->relativeDirectory)) return false;
                 // Older history did not record the originating screen. Never
                 // infer game ownership from a cloud filename or folder.
+                task->game.pageUrl=item.value("pageUrl",std::string{});
                 task->game.title=item.value("gameTitle",std::string{});
                 task->game.cover=item.value("gameCover",std::string{});
                 if(task->game.title.size()>2048)task->game.title.clear();
@@ -321,7 +322,7 @@ class DownloadCenter {
                     task->state == State::Failed ? "failed" :
                     task->state == State::Cancelled ? "cancelled" :
                     task->progress.pause.load() ? "paused" : task->state==State::Waiting ? "waiting" : "interrupted";
-                rows.push_back({{"order",task->order},{"name", task->name}, {"directory", task->relativeDirectory}, {"gameTitle",task->game.title},{"gameCover",task->game.cover}, {"batch", task->batchId}, {"state", status}, {"error", task->state==State::Failed ? task->error : std::string{}}, {"quark", task->fromCloud}, {"keyed",!task->progress.sourceId.empty()}, {"fid", task->fromCloud ? task->cloudFile.id : std::string{}},
+                rows.push_back({{"order",task->order},{"name", task->name}, {"directory", task->relativeDirectory}, {"gameTitle",task->game.title},{"pageUrl",task->game.pageUrl},{"gameCover",task->game.cover}, {"batch", task->batchId}, {"state", status}, {"error", task->state==State::Failed ? task->error : std::string{}}, {"quark", task->fromCloud}, {"keyed",!task->progress.sourceId.empty()}, {"fid", task->fromCloud ? task->cloudFile.id : std::string{}},
                     {"completedAt", task->state==State::Complete ? task->completedAt : 0}, {"received", task->progress.received.load()}, {"total", task->progress.total.load()}});
             }
             const auto data = nlohmann::json{{"schema", 1},{"subdir",newDirectory},{"limit",limitIndex}, {"tasks", std::move(rows)}}.dump();
@@ -1387,6 +1388,24 @@ public:
         return enqueueCloudImpl(files,epoch,message,autoInstall,downloadAgain,game);
     }
     void show(bool tasksTab) { toolsOpen=false;sliderDrag=-1;visible=true;markedTasks.clear();cloudPage=!tasksTab;returnToCloud=false;taskDetails=false;actionMenu=false;markedMenu=false;confirmRemoval=false;confirmInstall=false;showInspection=false;expandedGames.clear();notice.clear();if(cloudPage&&ready)cloud.show(); }
+    int gameProgress(const std::string& url) const {
+        if(url.empty())return -1;
+        std::uint64_t total=0,received=0;
+        bool found=false,complete=true;
+        for(const auto& task:tasks)if(task->game.pageUrl==url&&task->state!=State::Cancelled){
+            found=true;complete&=task->state==State::Complete;
+            total+=task->progress.total.load();received+=task->progress.received.load();
+        }
+        return !found?-1:complete?100:total?std::min(99,int(100.0*received/total)):0;
+    }
+    bool focusGame(const std::string& url){
+        if(url.empty())return false;
+        for(std::size_t i=0;i<tasks.size();++i)if(tasks[i]->game.pageUrl==url&&tasks[i]->state!=State::Cancelled){
+            show(true);filter=Filter::All;queryText.clear();taskSelected=i;
+            expandedGames.insert(gameOf(*tasks[i]));selectedGroupRow=false;return true;
+        }
+        return false;
+    }
     void showQueuedDownloads(const std::string& message) { show(true); notice=message; }
     void hide() { visible=false; }
     void dismissCloudMenu() { cloud.dismissMenu(); }

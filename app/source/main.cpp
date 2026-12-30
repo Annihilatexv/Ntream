@@ -882,6 +882,7 @@ int main() {
         refreshShareLinks();
         if (shareLinks.empty() || shareJob.active) return;
         const auto& listing=games[selected].listings[detailSource];
+        shareGame.pageUrl=listing.pageUrl;
         shareGame.title=games[selected].title.empty()?listing.title:games[selected].title;
         shareGame.cover=detailData.cover.empty()?listing.cover:detailData.cover;
         const auto preview=cache.find(shareGame.cover);
@@ -1738,7 +1739,11 @@ int main() {
                 if(buttons & HidNpadButton_StickR) toggleFavorite();
                 if((buttons & HidNpadButton_L) && detailSource>0) {--detailSource;resetDetail();}
                 if((buttons & HidNpadButton_R) && detailSource+1<count) {++detailSource;resetDetail();}
-                if(buttons & HidNpadButton_Y) {detailCache.erase(detailKey);resetDetail();}
+                if(buttons & HidNpadButton_Y) {
+                    if(detailSource>=count||!downloads.focusGame(games[selected].listings[detailSource].pageUrl)){
+                        detailCache.erase(detailKey);resetDetail();
+                    }
+                }
                 if(buttons & HidNpadButton_A) {
                     const bool galleryVisible=!detailData.screenshots.empty() &&
                         galleryTop+232 > detailTop && galleryTop < 712;
@@ -2119,6 +2124,8 @@ int main() {
                     meta=games[selected].version;
                     if(detailSource<games[selected].listings.size()){
                         const auto& item=games[selected].listings[detailSource];
+                        const auto progress=downloads.gameProgress(item.pageUrl);
+                        if(progress>=0)meta="Y 查看下载 "+std::to_string(progress)+"%  "+meta;
                         if(const auto id=library_status::baseId(item.id)){
                             const auto local=library_status::lookup(id);
                             meta+=(meta.empty()?"":"  ·  ")+std::string("Title ID ")+item.id;
@@ -2384,6 +2391,8 @@ int main() {
                     }
                     if (ntream::favorites::has(favoriteGames,games[i])) ui.themedIcon(x+8,y+8,15,ntream::theme::gold);
                     if(!games[i].listings.empty()){
+                        const auto progress=downloads.gameProgress(games[i].listings.front().pageUrl);
+                        if(progress>=0)ui.meter(x+10,y+coverH-7,coverW-20,4,progress/100.0,theme::accent);
                         const auto id=library_status::baseId(games[i].listings.front().id);
                         const auto installed=library_status::lookup(id);
                         if(installed.present){
