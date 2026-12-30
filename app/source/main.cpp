@@ -694,11 +694,7 @@ int main() {
         }
         return all?2:any?1:0;
     };
-    auto togglePreview=[&](std::size_t root) {
-        shareHint.clear();
-        const bool value=previewMark(root)!=2;
-        for(std::size_t j=root;j<shareJob.selected.size();++j)
-            if(inPreviewBranch(j,root)) shareJob.selected[j]=value;
+    auto syncParents=[&]{
         for(std::size_t i=shareJob.selected.size();i-->0;) {
             bool hasChildren=false, any=false;
             for(std::size_t j=i+1;j<shareJob.selected.size();++j) if(shareJob.preview.nodes[j].parent==i) {
@@ -707,6 +703,32 @@ int main() {
             if(hasChildren)shareJob.selected[i]=any;
         }
         dirty=true;
+    };
+    int smartMode=0;
+    auto smartSelect=[&](bool invert){
+        const char* labels[]={"游戏包","本体","更新","DLC","其他"};
+        for(std::size_t i=0;i<shareJob.selected.size();++i){
+            const auto& e=shareJob.preview.nodes[i].entry;
+            if(e.directory){shareJob.selected[i]=false;continue;}
+            if(invert){shareJob.selected[i]=!shareJob.selected[i];continue;}
+            auto name=e.name;
+            for(auto& c:name)if(c>='A'&&c<='Z')c+=32;
+            auto has=[&](const char* text){return name.find(text)!=std::string::npos;};
+            const bool package=ntream::isGamePackageName(name);
+            const int type=!package?4:has("dlc")||has("追加内容")?3:
+                has("update")||has("更新")||has("补丁")?2:has("base")||has("本体")?1:4;
+            shareJob.selected[i]=smartMode==0?package:type==smartMode;
+        }
+        shareHint=std::string("仅已读取文件 · ")+(invert?"反选":labels[smartMode])+" · 请核对选择";
+        if(!invert)smartMode=(smartMode+1)%5;
+        syncParents();
+    };
+    auto togglePreview=[&](std::size_t root) {
+        shareHint.clear();
+        const bool value=previewMark(root)!=2;
+        for(std::size_t j=root;j<shareJob.selected.size();++j)
+            if(inPreviewBranch(j,root)) shareJob.selected[j]=value;
+        syncParents();
     };
     auto enterPreviewFolder=[&](std::size_t row) {
         if(row>=shareJob.preview.nodes.size() || !shareJob.preview.nodes[row].entry.directory) return;
@@ -1666,7 +1688,9 @@ int main() {
                 } else if(buttons & HidNpadButton_ZL) openShareDir();
                 else if(!shareJob.active) {
                     const auto rows=previewRows();
-                    if(buttons&HidNpadButton_StickR){shareGrid=!shareGrid;saveSettings();dirty=true;}
+                    if(buttons&HidNpadButton_StickRUp)smartSelect(false);
+                    else if(buttons&HidNpadButton_StickRDown)smartSelect(true);
+                    else if(buttons&HidNpadButton_StickR){shareGrid=!shareGrid;saveSettings();dirty=true;}
                     else if(shareGrid&&(buttons&(HidNpadButton_Up|HidNpadButton_Down|HidNpadButton_Left|HidNpadButton_Right))){
                         previewCursor=FileGrid::move(previewCursor,rows.size(),
                             buttons&HidNpadButton_Left?-1:buttons&HidNpadButton_Right?1:0,
@@ -2571,7 +2595,7 @@ int main() {
                         if(shareHint.empty()){
                             ui.filename(216,580,source+folder+"   ·   "+std::to_string(rows.size())+" 项",15,muted,708);
                             ui.filename(216,602,shareGrid&&previewCursor<rows.size()?shareJob.preview.nodes[rows[previewCursor]].entry.name:
-                                "X 勾选    A 打开 / 选择    B 返回",15,white,708);
+                                "X 勾选   A 打开   右杆↑ 分类选择   ↓ 反选   B 返回",15,white,708);
                         }
                         ui.button(controls::sharePrev,"上一页",first?ButtonTone::Neutral:ButtonTone::Disabled);
                         ui.button(controls::shareMore,"下一页",end<rows.size()?ButtonTone::Neutral:ButtonTone::Disabled);

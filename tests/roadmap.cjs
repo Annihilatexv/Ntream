@@ -5,3 +5,4 @@ check(read('settings.hpp').includes('settings.bak')&&read('settings.hpp').includ
 const cloud=read('cloud_ui.hpp')
 check(cloud.includes('Menu::Account')&&!cloud.includes('"清除选择","退出登录"'),'account actions')
 check(cloud.includes('filterPage(')&&cloud.includes('搜索本页'),'page search')
+check(main.includes('smartSelect')&&main.includes('syncParents'),'share selection')
