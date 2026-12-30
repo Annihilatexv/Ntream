@@ -41,7 +41,20 @@ class CloudBrowser {
     static constexpr const char* tempFile="sdmc:/switch/Ntream/quark-session.tmp";
     std::vector<Crumb> shortcut;
     std::vector<Crumb> path{{"0","根目录"}};
-    std::vector<ntream::CloudEntry> entries;
+    std::vector<ntream::CloudEntry> entries,originalPage;
+    std::string searchTerm,lastQuery;
+    int fileFilter=0;
+    void filterPage(){
+        auto fold=[](std::string s){for(auto& c:s)if(c>='A'&&c<='Z')c+=32;return s;};
+        const auto needle=fold(searchTerm);
+        entries.clear();
+        for(const auto& e:originalPage){
+            if(fileFilter==1&&!e.directory)continue;
+            if(fileFilter==2&&(e.directory||!ntream::isGamePackageName(e.name)))continue;
+            if(fold(e.name).find(needle)!=std::string::npos)entries.push_back(e);
+        }
+        selected=restoreSelected=0;scrollY=0;orderDates();
+    }
     std::string session,notice="按 X 使用夸克 App 扫码登录";
     std::unique_ptr<Job> job;
     Thread worker{};
@@ -210,12 +223,12 @@ class CloudBrowser {
         }catch(...){j.error="网盘后台任务失败";}
         j.done.store(true,std::memory_order_release);
     }
-    void reset(){shortcut.clear();pathHits.clear();dateOrder=sortMode=0;profile={};avatar={};profilePending=true;profileJob.cancel.store(true);cache.clear();for(auto& p:prefetches)p->cancel.store(true);choosingDestination=false;editItems.clear();editReport.clear();closeMenu();marked.clear();path={{"0","根目录"}};page=1;entries.clear();selected=0;restoreSelected=0;loaded=false;hasNext=false;silentLoading=false;}
+    void reset(){shortcut.clear();originalPage.clear();lastQuery.clear();searchTerm.clear();fileFilter=0;pathHits.clear();dateOrder=sortMode=0;profile={};avatar={};profilePending=true;profileJob.cancel.store(true);cache.clear();for(auto& p:prefetches)p->cancel.store(true);choosingDestination=false;editItems.clear();editReport.clear();closeMenu();marked.clear();path={{"0","根目录"}};page=1;entries.clear();selected=0;restoreSelected=0;loaded=false;hasNext=false;silentLoading=false;}
     // forceRefresh=true (Y button) ignores fresh cache and re-reads from server.
     void start(bool login,bool forceRefresh=false) {
         if(job)return;
         if(!login&&session.empty()){notice="请先扫码登录";return;}
-        closeMenu();marked.clear();
+        closeMenu();marked.clear();originalPage.clear();searchTerm.clear();fileFilter=0;
         const auto key=login?std::string{}:cacheKey(path.back().id,page);
         bool freshCache=false;
         if(!login){
@@ -400,7 +413,7 @@ public:
         return chosen;
     }
     std::vector<std::string> menuLabels() const {
-        if(menu==Menu::Account)return {"刷新账户和目录","记住当前目录","前往常用目录","退出登录"};
+        if(menu==Menu::Account)return {"搜索本页",fileFilter==0?"仅文件夹":fileFilter==1?"仅游戏包":"全部类型","清除筛选","刷新账户和目录","记住当前目录","前往常用目录","退出登录"};
         if(menu==Menu::Batch)return {"下载所选文件","下载并批量安装","移动所选项","重命名所选项","删除所选项","清除选择"};
         if(menu==Menu::File&&selected<entries.size()){
             if(entries[selected].directory){
@@ -471,6 +484,22 @@ public:
         if((buttons&HidNpadButton_Down)&&menuIndex+1<labels.size())++menuIndex;
         if(!(buttons&HidNpadButton_A))return true;
         auto action=labels[menuIndex];
+        if(menu==Menu::Account && menuIndex<3){
+            const auto choice=menuIndex;
+            closeMenu();
+            if(searchTerm.empty()&&!fileFilter)originalPage=entries;
+            if(choice==0){
+                SwkbdConfig keyboard;
+                if(R_FAILED(swkbdCreate(&keyboard,0)))return true;
+                swkbdConfigMakePresetDefault(&keyboard);swkbdConfigSetInitialText(&keyboard,lastQuery.c_str());
+                swkbdConfigSetStringLenMax(&keyboard,80);
+                char text[336]={};auto rc=swkbdShow(&keyboard,text,sizeof(text));swkbdClose(&keyboard);
+                if(R_FAILED(rc))return true;
+                searchTerm=lastQuery=text;
+            }else if(choice==1)fileFilter=(fileFilter+1)%3;
+            else {fileFilter=0;searchTerm.clear();}
+            filterPage();return true;
+        }
         if(action=="刷新账户和目录"){closeMenu();profilePending=true;restoreSelected=selected;start(false,true);return true;}
         if(action=="记住当前目录"){shortcut=path;closeMenu();notice="本次登录常用目录 · "+path.back().name;return true;}
         if(action=="前往常用目录"){
@@ -858,10 +887,10 @@ public:
             panel=ntream::theme::card,focus=ntream::theme::focus;
         const bool dates=hasDates();
         const int left=ntream::theme::contentX,right=ntream::theme::contentRight,width=right-left;
-        ui.text(left+6,20,"我的网盘",30,white,400);
+        ui.text(left+6,20,searchTerm.empty()&&!fileFilter?"我的网盘":"本页筛选 · "+searchTerm,30,white,400);
         ui.text(left+6,66,job?(job->login?"扫码登录进行中":"正在更新目录…"):
             connected?"夸克网盘   ·   第 "+std::to_string(page)+" 页   ·   "+std::to_string(entries.size())+" 项":"使用夸克 App 扫码登录",17,muted,720);
-        if(connected&&!choosingDestination)ui.text(right-596,40,loaded && ((dates&&dateOrder)||(sortMode>=2 && localSizeSort))?"仅本页排序   ·   右杆↑ 切换":"右杆↑  切换排序",17,muted,330,true);
+        if(connected&&!choosingDestination)ui.text(right-596,40,loaded && ((dates&&dateOrder)||(sortMode>=2 && localSizeSort))?"仅本页排序   ·   右杆↑ 切换":"右杆↑ 排序   ↓ 账户与搜索",17,muted,330,true);
         if(connected)ui.viewToggle(viewBox(),gridMode,"R3");
         ui.roundRect(left,102,width-264,48,12,ntream::theme::sidebar);
         pathHits.clear();
