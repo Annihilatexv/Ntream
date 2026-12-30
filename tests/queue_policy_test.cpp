@@ -1,6 +1,10 @@
 #include "../app/source/queue_policy.hpp"
 #include <cassert>
+#include "../app/source/library_status.hpp"
 int main(){
+ assert(library_status::baseId("0100123456789000")==0x0100123456789000ULL);
+ assert(!library_status::baseId("0100123456789800"));
+ assert(!library_status::baseId("slug"));
  using namespace queue_policy;
  InstallSummary result;
  result.add(true);result.add(false);result.add(false);

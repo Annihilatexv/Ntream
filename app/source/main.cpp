@@ -7,6 +7,7 @@
 #include "settings.hpp"
 #include "favorites.hpp"
 #include "download_ui.hpp"
+#include "library_status.hpp"
 #include "save_target.hpp"
 #include <map>
 #include <array>
@@ -2373,6 +2374,13 @@ int main() {
                         }
                     }
                     if (ntream::favorites::has(favoriteGames,games[i])) ui.themedIcon(x+8,y+8,15,ntream::theme::gold);
+                    if(!games[i].listings.empty()){
+                        const auto id=library_status::baseId(games[i].listings.front().id);
+                        if(library_status::lookup(id).present){
+                            ui.roundRect(x+coverW-72,y+8,64,26,8,theme::card);
+                            ui.text(x+coverW-66,y+11,"已安装",15,theme::accent,58);
+                        }
+                    }
                     const auto caption=ntream::libraryCaption(games[i].title,games[i].version);
                     const auto& title=caption.name;
                     int edge=x+coverW-7;
