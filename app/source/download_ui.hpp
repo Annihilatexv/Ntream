@@ -221,7 +221,7 @@ class DownloadCenter {
     bool readHistory(const char* path) {
         auto* file = std::fopen(path, "rb");
         if (!file) return false;
-        std::vector<char> data(786433);
+        std::vector<char> data(3145729);
         const auto size = std::fread(data.data(), 1, data.size(), file);
         const bool readOk = !std::ferror(file);
         std::fclose(file);
@@ -229,7 +229,7 @@ class DownloadCenter {
         try {
             const auto doc = nlohmann::json::parse(data.data(), data.data()+size, nullptr, false);
             if (!doc.is_object() || !doc.contains("schema") || doc["schema"] != 1 ||
-                !doc.contains("tasks") || !doc["tasks"].is_array() || doc["tasks"].size() > 160) return false;
+                !doc.contains("tasks") || !doc["tasks"].is_array() || doc["tasks"].size() > 512) return false;
             std::vector<std::unique_ptr<Task>> restored;
             for (const auto& item : doc["tasks"]) {
                 if (!item.is_object()) return false;
@@ -325,7 +325,7 @@ class DownloadCenter {
                     {"completedAt", task->state==State::Complete ? task->completedAt : 0}, {"received", task->progress.received.load()}, {"total", task->progress.total.load()}});
             }
             const auto data = nlohmann::json{{"schema", 1},{"subdir",newDirectory},{"limit",limitIndex}, {"tasks", std::move(rows)}}.dump();
-            if (data.size() > 786432) return false;
+            if (data.size() > 3145728) return false;
             auto* file = std::fopen(historyTemp, "wb");
             if (!file) return false;
             const bool written = std::fwrite(data.data(), 1, data.size(), file) == data.size();
@@ -608,11 +608,7 @@ class DownloadCenter {
             message="文件已存在或已有任务，请检查下载管理（跳过 "+std::to_string(skipped)+" 项）";
             notice=message;return false;
         }
-        const auto active=std::count_if(tasks.begin(),tasks.end(),[](const auto& t){
-            return t->state==State::Running||t->state==State::Waiting;
-        });
-        if(active+accepted.size()>32){message="同时排队和运行最多 32 项";return false;}
-        if(tasks.size()+accepted.size()>160){message="历史记录已满，请移除已完成记录";return false;}
+        if(tasks.size()+accepted.size()>512){message="历史记录已满，请移除已完成记录";return false;}
         if(autoInstall){
             for(const auto& e:accepted){
                 if(!ntream::isNroName(e.name)&&!ntream::isGamePackageName(e.name)){
@@ -1461,11 +1457,13 @@ public:
         // Launch up to kMaxConcurrentDownloads tasks in parallel.
         {
             int active=static_cast<int>(std::count_if(workers.begin(),workers.end(),[](const auto& slot){return slot.task!=nullptr;}));
+            int queueWindow=32-active;
             for (auto& t:tasks) {
                 if(active>=parallelDownloads)break;
                 if(t->state!=State::Waiting || t->progress.pause.load() ||
                    (!pendingGameGroupDeletion.empty() && gameOf(*t)==pendingGameGroupDeletion)) continue;
                 if(!t->localMerge && (!ready || (t->fromCloud && cloud.sessionCheckPending())))continue;
+                if(!t->waitingSpace && queueWindow--<=0)break;
                 auto freeSlot=std::find_if(workers.begin(),workers.end(),[](const auto& w){return !w.task;});
                 if(freeSlot==workers.end())break;
                 auto& slot=*freeSlot;

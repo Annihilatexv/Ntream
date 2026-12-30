@@ -166,19 +166,24 @@ class CloudBrowser {
                 found.push_back(e);
             }
         }
-        while(!queue.empty()&&found.size()<32){
+        while(!queue.empty()){
             if(cancel&&cancel->load()){error="已取消";return {};}
             const auto item=queue.front();queue.erase(queue.begin());
             if(item.second>4)continue;
-            const auto listing=ntream::listQuarkFolder(session,item.first,1,cancel);
-            if(!listing.ok()){error=listing.error;break;}
+            for(unsigned p=1;;++p){
+            const auto listing=ntream::listQuarkFolder(session,item.first,p,cancel);
+            if(!listing.ok()){error=listing.error;return {};}
             for(const auto& e:listing.entries){
                 if(e.directory){
                     if(ntream::validCloudId(e.id)&&seenDirs.insert(e.id).second&&queue.size()<128)
                         queue.emplace_back(e.id,item.second+1);
                 }else if(ntream::isInstallableCloudName(e.name)&&ntream::validCloudId(e.id)&&seenFiles.insert(e.id).second){
-                    if(found.size()<32)found.push_back(e);
+                    if(found.size()>=512){error="超过 512 个文件，请分批选择";return {};}
+                    found.push_back(e);
                 }
+            }
+            if(!listing.hasNext)break;
+            if(p>=ntream::CloudMaxPage){error="超过分页上限";return {};}
             }
         }
         return found;

@@ -728,7 +728,7 @@ std::vector<CloudEntry> collectQuarkDownloads(const std::string& session,const s
                     if(!self(self,entry.id,prefix.empty()?entry.name:prefix+"/"+entry.name,depth+1))
                         return false;
                 } else {
-                    if(files.size()>=32)return false;
+                    if(files.size()>=512)return false;
                     entry.relativeDirectory=prefix;
                     files.push_back(std::move(entry));
                 }
@@ -738,7 +738,7 @@ std::vector<CloudEntry> collectQuarkDownloads(const std::string& session,const s
         return false;
     };
     if(names.empty() || !walk(walk,parent,"",0)) {
-        if(error.empty())error="无法完整读取下载文件夹，或超过 32 个文件";
+        if(error.empty())error="无法完整读取下载文件夹，或超过 512 个文件";
         return {};
     }
     return files;
@@ -792,23 +792,27 @@ std::vector<CloudEntry> collectQuarkInstallables(const std::string& session,
             out.push_back(e);
         }
     }
-    while (!queue.empty() && out.size() < 32) {
+    while (!queue.empty()) {
         if (cancel && cancel->load()) return fail("已取消");
         const auto item = queue.front();
         queue.erase(queue.begin());
         if (item.second > 4) continue;
-        const auto listing = listQuarkFolder(session, item.first, 1, cancel);
+        for(unsigned page=1;;++page){
+        const auto listing = listQuarkFolder(session, item.first, page, cancel);
         if (!listing.ok()) {
-            if (error) *error = "展开文件夹失败：" + listing.error;
-            break;
+            return fail("展开文件夹失败：" + listing.error);
         }
         for (const auto& e : listing.entries) {
             if (e.directory) {
                 if (validCloudId(e.id) && seenDirs.insert(e.id).second && queue.size() < 128)
                     queue.emplace_back(e.id, item.second + 1);
             } else if (isInstallableCloudName(e.name) && validCloudId(e.id) && seenFiles.insert(e.id).second) {
-                if (out.size() < 32) out.push_back(e);
+                if (out.size()>=512) return fail("超过 512 个文件，请分批选择");
+                out.push_back(e);
             }
+        }
+        if(!listing.hasNext)break;
+        if(page>=CloudMaxPage)return fail("文件夹分页超过上限");
         }
     }
     return out;
