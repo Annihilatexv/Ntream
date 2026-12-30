@@ -1,4 +1,25 @@
 // Native panels share the same touch hit boxes and controller navigation.
+auto openSearchFilters=[&]{
+    std::vector<std::string> rows={"全部"};
+    bool starred=false,installed=false,updated=false,chinese=false,dated=false;
+    std::set<std::string> names;
+    for(const auto& result:loaded)for(const auto& item:result.games){
+        names.insert(item.sourceName);
+        dated|=!item.updated.empty();
+        chinese|=item.title.find("中文")!=item.title.npos||item.title.find("汉化")!=item.title.npos;
+        auto local=library_status::lookup(listingIdentity(item.id,item.title));
+        installed|=local.present;
+        updated|=local.present&&library_status::revision(item.version)>local.version;
+        if(!starred)starred=favorites::has(favoriteGames,GameResult{item.title,item.version,item.updated,{item}});
+    }
+    if(starred)rows.push_back("已收藏");
+    if(installed)rows.push_back("已安装");
+    if(updated)rows.push_back("有更新");
+    if(chinese)rows.push_back("支持中文");
+    if(dated)rows.push_back("最近更新");
+    for(const auto& name:names)if(!name.empty())rows.push_back("来源 · "+name);
+    panel.open(ChoicePanel::Filter,"筛选搜索结果",rows);
+};
 auto openLibrary=[&]{
     std::vector<std::string> rows={"全部收藏","最近浏览","已安装","为选中游戏分类","清空最近浏览","想要下载","正在游玩","已通关"};
     for(const auto& item:profileData.categories)
@@ -23,6 +44,17 @@ auto openStorage=[&]{
         "清理七天前的诊断日志   ·   总计 "+formatDownloadBytes(storage_report::logs(false).first)},
         "分段和临时文件仅检查，不自动删除");
 };
+if(favoriteCheck.active&&favoriteCheck.done.load(std::memory_order_acquire)){
+    favoriteCheck.join();
+    if(favoriteCheck.results.empty())favoriteCheck.results.push_back("未获得可用检查结果");
+    panel.open(ChoicePanel::Info,"收藏检查 · 仅核对原站页面",favoriteCheck.results,"检测到入口不代表分享仍有效   B 返回");
+}
+if(panel.kind==ChoicePanel::Checking&&favoriteCheck.active){
+    if(buttons&HidNpadButton_Plus)break;
+    if(newTouch||(buttons&HidNpadButton_B))favoriteCheck.cancel=true;
+    panel.options[0]=favoriteCheck.cancel.load()?"正在取消…":"已检查 "+std::to_string(favoriteCheck.completed.load())+" / "+std::to_string(favoriteCheck.entries.size());
+    panel.draw(ui);touchHeld=touching;dirty=true;svcSleepThread(33000000);continue;
+}
 if(panel.kind!=ChoicePanel::None){
     if(buttons&HidNpadButton_Plus)break;
     auto kind=panel.kind;
@@ -36,7 +68,19 @@ if(panel.kind!=ChoicePanel::None){
     }
     if(choice>=0){
         panel.kind=ChoicePanel::None;
-        if(kind==ChoicePanel::Folders){
+        if(kind==ChoicePanel::Upgrade&&choice==1&&!update.active&&!update.asset.url.empty()){
+            update.installing=true;update.done=false;
+            if(R_SUCCEEDED(threadCreate(&update.thread,checkUpdate,&update,nullptr,256*1024,0x2c,-2))){
+                update.active=R_SUCCEEDED(threadStart(&update.thread));
+                if(!update.active)threadClose(&update.thread);
+            }
+            if(!update.active)update.installing=false;
+            updateLabel=update.active?"正在校验并安装…":"无法启动更新";
+        }else if(kind==ChoicePanel::Check&&choice==1){
+            if(networkReady&&favoriteCheck.start(favoriteGames))
+                panel.open(ChoicePanel::Checking,"检查收藏更新",{"正在读取…"},"B 取消");
+            else panel.open(ChoicePanel::Info,"无法检查",{"请检查网络或收藏的来源是否支持原生详情"});
+        }else if(kind==ChoicePanel::Folders){
             shareDirPath.clear();
             if(choice>0&&std::size_t(choice)<=profileData.folders.size()){
                 const auto& folder=profileData.folders[choice-1];
@@ -113,11 +157,14 @@ if(panel.kind!=ChoicePanel::None){
     svcSleepThread(16000000);continue;
 }
 if(!settingsOpen&&!downloads.open()&&!detail&&!filterOpen&&!loginOpen&&!pageJumpOpen){
+    if(favoritesOnly&&(buttons&HidNpadButton_Y)){
+        library_status::cache.clear();
+        panel.open(ChoicePanel::Check,"检查收藏的公开详情页？",{"返回","检查全部收藏 · "+std::to_string(favoriteGames.size())+" 款"},"仅在确认后访问原站   B 返回");
+        buttons=0;
+    }
     if(buttons&HidNpadButton_StickR){searchPanel();buttons=0;}
     if(buttons&HidNpadButton_StickRDown){openLibrary();buttons=0;}
     if(mode==BrowseMode::Search&&(buttons&HidNpadButton_StickRUp)){
-        std::vector<std::string> rows={"全部","已收藏","已安装","有更新","支持中文","最近更新"};
-        for(const auto& src:sources)rows.push_back("来源 · "+src.name);
-        panel.open(ChoicePanel::Filter,"筛选搜索结果",rows);buttons=0;
+        openSearchFilters();buttons=0;
     }
 }

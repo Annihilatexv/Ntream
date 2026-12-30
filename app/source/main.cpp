@@ -6,11 +6,13 @@
 #include "theme.hpp"
 #include "settings.hpp"
 #include "personal.hpp"
+#include "favorite_check.hpp"
 #include "choice_panel.hpp"
 #include "favorites.hpp"
 #include "download_ui.hpp"
 #include "library_status.hpp"
 #include "save_target.hpp"
+#include "release_update.hpp"
 #include <map>
 #include <array>
 #include <chrono>
@@ -34,7 +36,7 @@
 
 namespace {
 using namespace ntream;
-constexpr const char* Version = "0.8.0";
+constexpr const char* Version = "0.8.1";
 std::string readFile(const std::string& path, std::size_t limit) {
     std::ifstream file(path, std::ios::binary);
     if (!file) throw std::runtime_error("Cannot open configuration/resource file");
@@ -331,7 +333,7 @@ int main() {
     if (!ui.initialize()) {
         ui.close();
         consoleInit(nullptr);
-        std::printf("Ntream v0.8.0: graphics/shared font initialization failed. Press + to exit.\n");
+        std::printf("Ntream v0.8.1: graphics/shared font initialization failed. Press + to exit.\n");
         padConfigureInput(1, HidNpadStyleSet_NpadStandard);
         PadState fallbackPad;
         padInitializeDefault(&fallbackPad);
@@ -361,6 +363,7 @@ int main() {
     personal::data.load();
     auto& profileData=personal::data;
     ChoicePanel panel;
+    favorite_check::Worker favoriteCheck;
     std::string searchSource,category,searchFilter;
     bool localSearch=false;
     int restoreIndex=-1;
@@ -558,7 +561,7 @@ int main() {
             for (auto& job:jobs) if (!job->collected) job->cancel.store(true,std::memory_order_relaxed);
             loaded.clear(); showingPreviousPage=false; detailSource=0; message.clear();
             recompute();
-        } else requestReload();
+        } else {if(mode!=BrowseMode::Search)restorePosition();requestReload();}
         dirty = true;
     };
     auto toggleFavorite = [&] {
@@ -1037,7 +1040,7 @@ int main() {
             detail = false;
             if (downloads.open()) downloads.hide();
             if (mode != BrowseMode::Latest || favoritesOnly) {
-                mode = BrowseMode::Latest; favoritesOnly = false; page = 1; sourceFocus = false;
+                mode = BrowseMode::Latest; favoritesOnly = false; restorePosition(); sourceFocus = false;
                 requestReload();
             }
         } else if (tab == 1) {
@@ -1072,11 +1075,24 @@ int main() {
         Thread thread{}; bool active=false;
         std::atomic<bool> done{false},cancel{false};
         std::string result;
+        release_update::Asset asset;
+        bool installing=false;
     } update;
     auto checkUpdate=[](void* context){
         auto& job=*static_cast<Update*>(context);
         job.result="检查失败，请稍后再试";
         try{
+            if(job.installing){
+                job.result=release_update::install(job.asset,job.cancel);
+                job.done.store(true,std::memory_order_release);return;
+            }
+            job.asset={};
+            auto release=httpsGet("https://api.github.com/repos/Annihilatexv/Ntream/releases/latest",{},262144,false,&job.cancel);
+            if(release.ok())job.asset=release_update::parse(release.body,Version);
+            if(!job.asset.url.empty()){
+                job.result="可安装 v"+job.asset.version+" · 按 A 确认";
+                job.done.store(true,std::memory_order_release);return;
+            }
             const auto r=httpsGet("https://api.github.com/repos/Annihilatexv/Ntream/actions/workflows/build.yml/runs?branch=main&status=success&event=push&per_page=1",{},131072,false,&job.cancel);
             if(r.ok()){
                 const auto json=nlohmann::json::parse(r.body);
@@ -1089,7 +1105,7 @@ int main() {
                     const auto& run=json.at("workflow_runs").at(0);
                     if(remote.valid&&local.valid&&run.at("head_branch")=="main"&&run.at("conclusion")=="success"){
                         const auto number=run.at("run_number").get<unsigned>();
-                        job.result=(remote.parts>local.parts?"可更新至 v"+available:remote.parts==local.parts?
+                        job.result=(remote.parts>local.parts?"最新构建 v"+available:remote.parts==local.parts?
                             std::string("已是最新版本"):std::string("当前版本较新"))+" · #"+std::to_string(number);
                     }
                 }
@@ -1253,6 +1269,7 @@ int main() {
         if(update.active && update.done.load(std::memory_order_acquire)){
             threadWaitForExit(&update.thread);threadClose(&update.thread);
             update.active=false;updateLabel=update.result;
+            if(update.installing){update.asset={};update.installing=false;}
         }
         if(!settingsOpen){wasSettings=false;confirmDefaults=confirmClear=showLicenses=false;settingsFeedback.clear();}
         if(settingsOpen){
@@ -1328,6 +1345,10 @@ int main() {
                     case 6:settings::notify=!settings::notify;break;
                     case 7:
                         if(!update.active && networkReady){
+                            if(!update.asset.url.empty()){
+                                panel.open(ChoicePanel::Upgrade,"安装正式版 v"+update.asset.version+"？",{"返回","下载、校验并安装新版（保留当前版本）"},"安装后从 Homebrew Menu 打开新版");
+                                break;
+                            }
                             update.done.store(false);
                             if(R_SUCCEEDED(threadCreate(&update.thread,checkUpdate,&update,nullptr,256*1024,0x2c,-2))){
                                 update.active=R_SUCCEEDED(threadStart(&update.thread));
@@ -1691,14 +1712,14 @@ int main() {
                     sourceFocus = true;
                     switchSource(hit);
                 } else if (x >= searchX2 && x < searchX2+searchW) {
-                    // Search pill opens the soft keyboard directly (not via '-' key).
+                    // Search history and scope share the keyboard entry point.
                     searchPanel();
                     buttons = 0;
                 } else if (x >= favX2 && x < favX2+favW) {
                     toggleFavoritesView();
                 } else if (x >= filterX2 && x < filterX2+filterW) {
                     pageJumpOpen=false;
-                    if(favoritesOnly)buttons|=HidNpadButton_X;else openFilter(0);
+                    if(favoritesOnly)buttons|=HidNpadButton_X;else if(mode==BrowseMode::Search)openSearchFilters();else openFilter(0);
                 } else if (!favoritesOnly && mode!=BrowseMode::Search && x >= pageX && x < pageX+pageW) {
                     pageJumpChoice=page;pageJumpOpen=true;wheelTracking=false;wheelOffset=0;dirty=true;
                 }
@@ -1916,7 +1937,7 @@ int main() {
         if(favoritesOnly&&(buttons&HidNpadButton_X)){openLibrary();buttons=0;}
         if ((buttons & HidNpadButton_X) && !favoritesOnly) {
             if (mode == BrowseMode::Search) {
-                mode = BrowseMode::Latest; page = 1; sourceFocus = false; requestReload();
+                mode = BrowseMode::Latest; restorePosition(); sourceFocus = false; requestReload();
             } else { openFilter(0); buttons = 0; }
         }
         if (!detail && !favoritesOnly && mode != BrowseMode::Search && !sources.empty()) {
@@ -2199,7 +2220,7 @@ int main() {
             // Button hints live in the sidebar, per mode and detail state.
             const char* browseHints[] = {"ZL/ZR  翻页","ZL+ZR  选页","L/R  切源","X  筛选","Y  刷新","A  详情","L+R  收藏","R3  搜索"};
             const char* searchHints[] = {"ZL/ZR  换页","X  返回最新","Y  刷新","A  详情","右杆↑ 筛选"};
-            const char* favoriteHints[] = {"ZL/ZR  换页","A  详情","B  返回","X  收藏分类"};
+            const char* favoriteHints[] = {"ZL/ZR  换页","A  详情","B  返回","X  收藏分类","Y  检查更新"};
             const char* detailHintsShare[] = {"X  转存分享","←/→  截图","↑/↓  滚动","L/R  来源","R3  收藏","-  折叠侧栏","B  返回"};
             const char* detailHintsPlain[] = {"←/→  截图","↑/↓  滚动","L/R  来源","R3  收藏","-  折叠侧栏","B  返回"};
             const bool detailPlain=detail && shareLinks.empty() &&
@@ -2211,7 +2232,7 @@ int main() {
                 const auto sum = downloads.progressSummary();
                 sp.show = true; sp.active = sum.active; sp.waiting = sum.waiting; sp.bytesPerSecond = sum.bytesPerSecond; sp.percent=sum.percent;
                 ui.drawSidebar(activeSidebar, Version, hints,
-                    detail ? (detailPlain ? 6 : 7) : (favoritesOnly ? 4 : mode == BrowseMode::Search ? 5 : 8), &sp);
+                    detail ? (detailPlain ? 6 : 7) : (favoritesOnly ? 5 : mode == BrowseMode::Search ? 5 : 8), &sp);
             }
             if(detail)ui.section(screenshotViewer?5:4);
             if(pageJumpOpen||loginOpen||shareActionOpen||shareDirOpen)ui.modal();
@@ -2288,7 +2309,7 @@ int main() {
                 // Search results share the browse layout; show the active query
                 // and per-source status inside the filter row instead of a
                 // separate page header.
-                std::string status="聚合搜索 · "+query;
+                std::string status=(localSearch?"当前来源 · ":"聚合搜索 · ")+query+(searchFilter.empty()?"":" · "+searchFilter);
                 for(const auto& result:loaded)
                     status+="  ·  "+result.source.name+" "+(result.error.empty()?std::to_string(result.games.size())+" 条":"失败");
                 ui.roundRect(ntream::theme::contentX, browseFilterY(), ntream::theme::contentW, 38,
@@ -2327,7 +2348,9 @@ int main() {
                         ntream::theme::focus : ntream::theme::card, 220);
                     ui.themedIcon(favX2+10, 26, 15, favoritesOnly ? white : ntream::theme::gold);
                     ui.text(favX2+34, 24, "收藏", 18, favoritesOnly ? white : ntream::theme::gold, 52);
-                    if (mode != BrowseMode::Search || favoritesOnly) {
+                    if (mode==BrowseMode::Search&&!favoritesOnly){
+                        ui.button({filterX2,16,filterW,40},"筛选",ButtonTone::Neutral);
+                    }else{
                     // Single 筛选 pill opens the grouped filter popover.
                     int applied=0;
                     if(!favoritesOnly)for(const auto& filter:currentFilters())if(siteFilterIndex(filter,prefs))++applied;
@@ -2810,6 +2833,7 @@ int main() {
         svcSleepThread(16000000);
     }
     profileData.save();
+    if(favoriteCheck.active){favoriteCheck.cancel=true;favoriteCheck.join();}
     if(update.active){update.cancel.store(true);threadWaitForExit(&update.thread);threadClose(&update.thread);}
     for (auto& job : jobs) if (!job->collected) job->cancel.store(true,std::memory_order_relaxed);
     for (auto& job : coverJobs) if (job.active) job.cancel.store(true, std::memory_order_relaxed);

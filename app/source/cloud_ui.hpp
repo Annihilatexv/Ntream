@@ -110,7 +110,7 @@ class CloudBrowser {
     std::size_t selected=0,restoreSelected=0;
     std::uint64_t generation=1;
     std::set<std::string> marked;
-    enum class Menu { None, Account, Folders, Queries, File, Batch, Details, Install, InstallBatch, EditConfirm, SignOut };
+    enum class Menu { None, Account, Folders, Queries, Summary, File, Batch, Details, Install, InstallBatch, EditConfirm, SignOut };
     std::vector<ntream::CloudEntry> editItems;
     std::vector<std::string> editNames;
     std::string editOperation,editSource,editReport;
@@ -424,7 +424,7 @@ public:
         if(selected>=entries.size())return;
         const auto& id=entries[selected].id;
         if(!marked.erase(id)){
-            if(marked.size()>=32){notice="最多选择 32 项";return;}
+            if(marked.size()>=512){notice="最多选择 512 项";return;}
             marked.insert(id);
         }
         notice="已选择 "+std::to_string(marked.size())+" 项";
@@ -446,7 +446,7 @@ public:
             return rows;
         }
         if(menu==Menu::Account)return {"搜索当前目录",fileFilter==0?"仅文件夹":fileFilter==1?"仅游戏包":"全部类型","清除筛选","刷新账户和目录","常用目录","设为默认转存目录","退出登录"};
-        if(menu==Menu::Batch)return {"下载所选文件","下载并批量安装","移动所选项","重命名所选项","删除所选项","清除选择"};
+        if(menu==Menu::Batch)return {"下载所选文件","下载并批量安装","移动所选项","重命名所选项","删除所选项","清除选择","查看所选信息"};
         if(menu==Menu::File&&selected<entries.size()){
             if(entries[selected].directory){
                 std::vector<std::string> out={"查看属性","下载文件夹","下载文件夹并批量安装",
@@ -471,8 +471,13 @@ public:
         }
         if(touched && (menu==Menu::Install||menu==Menu::EditConfirm||menu==Menu::SignOut)
            && controls::cloudBack.contains(x,y))buttons|=HidNpadButton_B;
-        if(buttons&HidNpadButton_B){if(menu==Menu::Details||menu==Menu::Install)openMenu(Menu::File);else closeMenu();return true;}
+        if(buttons&HidNpadButton_B){if(menu==Menu::Details||menu==Menu::Install)openMenu(Menu::File);else if(menu==Menu::Summary)openMenu(Menu::Batch);else closeMenu();return true;}
+        if(menu==Menu::Summary){
+            if(touched||(buttons&HidNpadButton_A))openMenu(Menu::Batch);
+            return true;
+        }
         if(menu==Menu::SignOut){
+            if(buttons&HidNpadButton_X){closeMenu();login();return true;}
             if((buttons&HidNpadButton_A)||(touched&&controls::cloudNext.contains(x,y))){closeMenu();logout();}
             return true;
         }
@@ -561,7 +566,6 @@ public:
         if(action=="刷新账户和目录"){closeMenu();profilePending=true;restoreSelected=selected;start(false,true);return true;}
         const bool single=action=="移动"||action=="重命名"||action=="删除";
         if(single)action+="所选项";
-        if(action=="取消"){closeMenu();return true;}
         if(action=="退出登录"){openMenu(Menu::SignOut);return true;}
         if(action=="下载并安装"){openMenu(Menu::Install);return true;}
         if(action=="下载文件夹") {startExpand({entries[selected]},false);return true;}
@@ -575,6 +579,7 @@ public:
             else startExpand(chosen);
             return true;
         }
+        if(action=="查看所选信息"){openMenu(Menu::Summary);return true;}
         if(action=="查看属性"){openMenu(Menu::Details);return true;}
         if(action=="勾选此文件"||action=="取消勾选"||
            action=="勾选此文件夹"||action=="取消勾选文件夹"){toggleMark();closeMenu();return true;}
@@ -880,12 +885,22 @@ public:
         ui.dialog({470,132,610,474});
         const bool valid=selected<entries.size();
         const bool deleting=menu==Menu::EditConfirm && editOperation=="delete";
-        const auto title=menu==Menu::Folders?"常用目录":menu==Menu::Queries?"搜索当前目录":menu==Menu::Account?"网盘账户":menu==Menu::SignOut?"退出夸克网盘？":menu==Menu::EditConfirm?"确认网盘操作":
+        const auto title=menu==Menu::Summary?"所选项目信息":menu==Menu::Folders?"常用目录":menu==Menu::Queries?"搜索当前目录":menu==Menu::Account?"网盘账户":menu==Menu::SignOut?"退出夸克网盘？":menu==Menu::EditConfirm?"确认网盘操作":
             menu==Menu::Details?"文件属性":menu==Menu::Batch?"批量操作":menu==Menu::Install?"下载并安装":
             menu==Menu::InstallBatch?"读取文件夹":"文件操作";
         ui.dialogTitle(490,148,566,title,menu==Menu::SignOut?23:deleting?18:menu==Menu::Install?3:2,deleting||menu==Menu::SignOut);
         ui.rect(490,232,570,1,ntream::theme::separator);
+        if(menu==Menu::Summary){
+            unsigned folders=0;std::uint64_t bytes=0;
+            const auto chosen=batch();
+            for(const auto& e:chosen)if(e.directory)++folders;else bytes+=e.bytes;
+            ui.text(490,254,"文件 "+std::to_string(chosen.size()-folders)+" 项 · 文件夹 "+std::to_string(folders)+" 项",20,white,560);
+            ui.text(490,308,"文件大小 "+sizeText(bytes),20,accent,560);
+            ui.text(490,364,"不包含未展开文件夹中的内容",16,muted,560);
+            ui.button(controls::cloudDetails,"A / B  返回",ButtonTone::Primary);return;
+        }
         if(menu==Menu::SignOut){
+            ui.text(490,354,"X  退出并重新扫码登录",18,accent,562);
             ui.text(490,251,"退出后需重新扫码才能访问网盘。",20,white,562);
             ui.text(490,300,"本地文件将保留，未完成的网盘任务可能需要重新授权。",17,muted,563);
             ui.button(controls::cloudBack,"B  返回");

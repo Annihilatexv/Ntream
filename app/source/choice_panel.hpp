@@ -1,7 +1,7 @@
 #pragma once
 #include "ui.hpp"
 struct ChoicePanel {
-    enum Kind {None,Folders,Search,Select,Library,Group,Settings,Storage,Filter,ClearRecent,ClearLogs,Info,ConfirmPackage};
+    enum Kind {None,Upgrade,Check,Checking,Folders,Search,Select,Library,Group,Settings,Storage,Filter,ClearRecent,ClearLogs,Info,ConfirmPackage};
     Kind kind=None;
     int index=0;
     std::string title,help;
